@@ -491,7 +491,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
 
     // Ctrl+F opens and activates the Find results panel and focuses the query.
     h.press_key(InputKey::Char('f'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.run_timers();
     let dock_handle = h.app().dock;
     assert_eq!(
@@ -565,7 +565,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
     assert_eq!(h.app().find.results.len(), results_len);
 
     // The two columns fill the list width (no header stub after Match).
-    let _ = h.render();
+    h.paint();
     {
         let list = h.app().find.widgets.list;
         let rect = h.widget_rect(list).expect("find list in the dock");
@@ -626,7 +626,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
         "activating the result selects the field text"
     );
     assert_eq!(h.app().find.current, Some(record_row));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m5-b-focused-field.png");
 
     // Activate a map sign/spawn result: opens the map centred on the tile with highlight.
@@ -686,7 +686,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
 
     // A help page result opens a read-only text document selected at the matched line.
     h.press_key(InputKey::Char('f'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.run_timers();
     h.type_text("admins");
     drive_find(&mut h);
@@ -742,7 +742,7 @@ fn find_quest_result_opens_quest_at_the_matched_line() {
     }
 
     h.press_key(InputKey::Char('f'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.run_timers();
     h.type_text("Pjedro");
     drive_find(&mut h);
@@ -757,7 +757,7 @@ fn find_quest_result_opens_quest_at_the_matched_line() {
         (key.clone(), *line)
     };
     h.send(Msg::Find(FindMsg::Activate(row)));
-    let _ = h.render();
+    h.paint();
     let quest_doc = DocKey::Quest(quest_key.clone());
     let index = doc_index(&h, &quest_doc);
     assert_eq!(
@@ -818,14 +818,14 @@ fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes()
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         h.press_key(InputKey::Char('f'), command_modifiers());
-        let _ = h.render();
+        h.paint();
         h.run_timers();
         h.type_text("wraith");
         drive_find(&mut h);
-        let _ = h.render();
+        h.paint();
 
         let tables_check = h.app().find.widgets.tables;
         let status_label = h.app().find.widgets.status;
@@ -926,10 +926,10 @@ fn r2_find_f3_keeps_place_after_an_edit_and_reruns_do_not_log() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
 
     h.press_key(InputKey::Char('f'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.run_timers();
     h.type_text("Wraith");
     drive_find(&mut h);
@@ -939,7 +939,7 @@ fn r2_find_f3_keeps_place_after_an_edit_and_reruns_do_not_log() {
         "enough results for position: {result_count}"
     );
     h.send(Msg::Find(FindMsg::Activate(0)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().find.current, Some(0));
     let first_location = {
         let result_index = h.app().find.view_rows[0];
@@ -965,7 +965,7 @@ fn r2_find_f3_keeps_place_after_an_edit_and_reruns_do_not_log() {
         value: "Guard".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     drive_find(&mut h);
     let current = h.app().find.current.expect("current match kept");
     let current_location = &h.app().find.results[h.app().find.view_rows[current]].location;
@@ -982,7 +982,7 @@ fn r2_find_f3_keeps_place_after_an_edit_and_reruns_do_not_log() {
 
     // F3 continues from that match instead of restarting at the first result.
     h.press_key(InputKey::F(3), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().find.current,
         Some(1),

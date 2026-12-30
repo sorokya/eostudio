@@ -120,7 +120,7 @@ fn m47_v1_menu_shot(
 ) -> bool {
     m47_v1_close_menus(h);
     h.press_key(InputKey::Char(key), Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     let items = h.menu_items();
     if items.is_empty() {
         tour.skip(
@@ -153,7 +153,7 @@ fn m47_v1_recent_submenu_shot(
     for downs in 1..=6 {
         m47_v1_close_menus(h);
         h.press_key(InputKey::Char('f'), Modifiers::ALT);
-        let _ = h.render();
+        h.paint();
         if h.menu_items().is_empty() {
             break;
         }
@@ -161,7 +161,7 @@ fn m47_v1_recent_submenu_shot(
             h.press_key(InputKey::Down, Modifiers::NONE);
         }
         h.press_key(InputKey::Right, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         let items = h.menu_items();
         let is_recent = items.iter().any(|(caption, _)| {
             let caption = caption.replace('&', "");
@@ -191,7 +191,7 @@ fn m47_v1_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
         .map(|editor| editor.scroll)
     {
         h.ui()[scroll].scroll_to(Point::new(0, 0));
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -221,7 +221,7 @@ fn m47_v1_capture_editor_tabs(
             continue;
         }
         m47_v1_scroll_top(h, doc);
-        let _ = h.render();
+        h.paint();
         let what = format!("{prefix}-{}", m47_v1_slug(&tab));
         let desc = format!("{description} — {tab} page.");
         tour.shot(h, area, &what, &desc);
@@ -246,7 +246,7 @@ fn m47_v1_used_by_shot(
         return false;
     };
     let scroll = editor.scroll;
-    let _ = h.render();
+    h.paint();
     tour.shot(
         h,
         area,
@@ -254,7 +254,7 @@ fn m47_v1_used_by_shot(
         &format!("{description} — References list in the Record panel."),
     );
     h.ui()[scroll].scroll_to(Point::new(0, 0));
-    let _ = h.render();
+    h.paint();
     true
 }
 
@@ -264,7 +264,7 @@ fn m47_v1_tree_expand(h: &mut Harness<App>, key: &str) -> bool {
         return false;
     };
     h.send(Msg::Tree(TreeMsg::Expand(node)));
-    let _ = h.render();
+    h.paint();
     true
 }
 
@@ -285,9 +285,9 @@ fn m47_v1_tree_tooltip_shot(
         return false;
     };
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     let shown = h.ui().has_tooltip();
     if shown {
         let text = h.ui().tooltip_text().unwrap_or("").replace('\n', " / ");
@@ -296,7 +296,7 @@ fn m47_v1_tree_tooltip_shot(
         tour.shot(h, "tree", what, &description);
     }
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
     shown
 }
 
@@ -321,7 +321,7 @@ fn m47_v1_context_menu_shot(
         return false;
     };
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     let items = h.menu_items();
     let opened = !items.is_empty();
     if opened {
@@ -349,18 +349,18 @@ fn m47_v1_map_hover_shot(
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    let _ = h.render();
+    h.paint();
     let Some((point, rect)) = m47_v1_map_tile_point(h, doc, tile) else {
         return false;
     };
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     // The first move updates the map's hint after bevel has captured the tooltip
     // content; a second move over the same tile picks up the live hover text.
     h.pointer_move(Point::new(point.x + 1, point.y));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     let hint_viewport = m47_v1_map_doc(h, doc).map(|map| map.viewport);
     let hint = hint_viewport
         .map(|viewport| h.ui()[viewport].hint_text().to_owned())
@@ -378,7 +378,7 @@ fn m47_v1_map_hover_shot(
         &format!("{description} Hovering tile {tile:?} (viewport rect {rect:?}); tooltip shown: {shown}; text: {detail}"),
     );
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
     true
 }
 
@@ -409,7 +409,7 @@ fn m47_v1_screenshot_tour() {
     {
         let hooks = TestHooks::set(Some(config.clone()), None);
         let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "startup",
@@ -438,8 +438,8 @@ fn m47_v1_screenshot_tour() {
         }
         m47_v1_close_menus(&mut h);
         h.send(Msg::Menu(MenuMsg::NewProject));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if h.app().new_project_dialog.is_some() {
             tour.shot(
                 &mut h,
@@ -448,7 +448,7 @@ fn m47_v1_screenshot_tour() {
                 "File > New Project dialog: Folder, Name, schema Preset, git init option and Create / Cancel.",
             );
             h.send(Msg::Work(WorkMsg::NewProjectResult(ModalResult::Cancel)));
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip(
                 "New Project dialog",
@@ -456,8 +456,8 @@ fn m47_v1_screenshot_tour() {
             );
         }
         h.send(Msg::Menu(MenuMsg::OpenProject));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         tour.shot(
             &mut h,
             "dialogs",
@@ -465,7 +465,7 @@ fn m47_v1_screenshot_tour() {
             "File > Open Project modal path dialog ('Project folder' edit, OK, Cancel).",
         );
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         m47_v1_menu_shot(
             &mut tour,
             &mut h,
@@ -493,7 +493,7 @@ fn m47_v1_screenshot_tour() {
         );
     }
     let source = h.app().bitmaps.clone().expect("bitmap source");
-    let _ = h.render();
+    h.paint();
     tour.shot(
         &mut h,
         "startup",
@@ -619,7 +619,7 @@ fn m47_v1_screenshot_tour() {
             && let Some(point) = m47_v1_tree_point(&mut h, node)
         {
             h.right_click(point);
-            let _ = h.render();
+            h.paint();
             if h.menu_items().is_empty() {
                 tour.skip(
                     "Project tree context menu (table node)",
@@ -671,9 +671,9 @@ fn m47_v1_screenshot_tour() {
                 h.send(Msg::Tree(TreeMsg::Collapse(node)));
             }
         }
-        let _ = h.render();
+        h.paint();
         if m47_v1_tree_expand(&mut h, &format!("table:{table}")) {
-            let _ = h.render();
+            h.paint();
             tour.shot(
                 &mut h,
                 "tree",
@@ -696,11 +696,11 @@ fn m47_v1_screenshot_tour() {
         let filter = h.app().tree.filter_edit();
         h.focus_widget(filter);
         h.type_text("potion");
-        let _ = h.render();
+        h.paint();
         if h.app().tree.filter_text().is_empty() {
             m47_v1_tree_set_filter(&mut h, "potion");
         }
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "tree",
@@ -708,7 +708,7 @@ fn m47_v1_screenshot_tour() {
             "Project tree filter box in use with 'potion' typed: matching records across tables are shown.",
         );
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         m47_v1_tree_clear_filter(&mut h);
     }
 
@@ -780,9 +780,9 @@ fn m47_v1_screenshot_tour() {
                 );
             } else if let Some(point) = m47_v1_tree_point(&mut h, node) {
                 h.pointer_move(point);
-                let _ = h.render();
+                h.paint();
                 h.run_timers_after(Duration::from_millis(800));
-                let _ = h.render();
+                h.paint();
                 if h.ui().has_tooltip() {
                     let text = h.ui().tooltip_text().unwrap_or("").replace('\n', " / ");
                     tour.shot(
@@ -798,7 +798,7 @@ fn m47_v1_screenshot_tour() {
                     );
                 }
                 h.pointer_leave();
-                let _ = h.render();
+                h.paint();
             }
         } else {
             tour.skip(
@@ -975,7 +975,7 @@ fn m47_v1_screenshot_tour() {
             shop_key.as_str()
         );
         m47_v1_scroll_top(&mut h, &doc);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "records",
@@ -987,7 +987,7 @@ fn m47_v1_screenshot_tour() {
             path: FieldPath::new("crafts"),
             row: craft_index,
         }));
-        let _ = h.render();
+        h.paint();
         if let Some(crafts) = h
             .app()
             .documents
@@ -998,9 +998,9 @@ fn m47_v1_screenshot_tour() {
             .map(|grid| grid.grid)
         {
             h.ui()[crafts].select(Some((craft_index, 1)));
-            let _ = h.render();
+            h.paint();
         }
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "records",
@@ -1044,8 +1044,8 @@ fn m47_v1_screenshot_tour() {
             path: FieldPath::new("skills"),
             row: master_row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         tour.shot(&mut h, "records", "skill-master-row-selected", &desc);
         let requires_button = h
             .app()
@@ -1066,8 +1066,8 @@ fn m47_v1_screenshot_tour() {
             });
         if let Some(requires_button) = requires_button {
             h.click_widget(requires_button);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             tour.shot(
                 &mut h,
                 "records",
@@ -1078,7 +1078,7 @@ fn m47_v1_screenshot_tour() {
                 doc: doc.clone(),
                 text: "Heal".into(),
             }));
-            let _ = h.render();
+            h.paint();
             tour.shot(
                 &mut h,
                 "pickers",
@@ -1089,7 +1089,7 @@ fn m47_v1_screenshot_tour() {
                 doc: doc.clone(),
                 result: bevel::ModalResult::Cancel,
             }));
-            let _ = h.render();
+            h.paint();
             if !m47_v1_used_by_shot(
                 &mut tour,
                 &mut h,
@@ -1145,8 +1145,8 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             path: FieldPath::new("graphic_id"),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if h.app().gfx_picker.is_some() {
             tour.shot(
                 &mut h,
@@ -1155,7 +1155,7 @@ fn m47_v1_screenshot_tour() {
                 "Smart graphic picker opened from the Item editor Graphic field: thumbnail grid, filter and Used-by panel.",
             );
             h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip(
                 "Graphic picker",
@@ -1165,13 +1165,13 @@ fn m47_v1_screenshot_tour() {
     }
     if let Some((shop_doc, _)) = shop_doc_for_pickers.clone() {
         h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Ref(RefMsg::OpenPicker {
             doc: shop_doc.clone(),
             path: FieldPath::new("class_requirement"),
             filter: None,
         }));
-        let _ = h.render();
+        h.paint();
         let pick_list = h.app().ref_ui.picker.pick_list();
         if h.ui()[pick_list].is_open() {
             tour.shot(
@@ -1181,7 +1181,7 @@ fn m47_v1_screenshot_tour() {
                 "Record reference picker (searchable class list) opened from the Shop editor Class requirement reference field.",
             );
             h.send(Msg::Ref(RefMsg::Cancelled));
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip(
                 "Record reference picker",
@@ -1191,13 +1191,13 @@ fn m47_v1_screenshot_tour() {
     }
     if let Some((inn_doc, _)) = inn_doc_for_picker.clone() {
         h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Ref(RefMsg::OpenPicker {
             doc: inn_doc.clone(),
             path: FieldPath::new("spawn_map"),
             filter: None,
         }));
-        let _ = h.render();
+        h.paint();
         let pick_list = h.app().ref_ui.picker.pick_list();
         if h.ui()[pick_list].is_open() {
             tour.shot(
@@ -1207,7 +1207,7 @@ fn m47_v1_screenshot_tour() {
                 "Map reference picker (searchable map list) opened from the Inn editor Spawn map reference field.",
             );
             h.send(Msg::Ref(RefMsg::Cancelled));
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip("Map picker", "map reference picker did not open");
         }
@@ -1222,8 +1222,8 @@ fn m47_v1_screenshot_tour() {
         m47_v1_close_all_docs(&mut h);
         let qdoc = DocKey::Quest(quest_key.clone());
         h.send(Msg::Document(DocumentMsg::Open(qdoc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         tour.shot(
             &mut h,
             "quests",
@@ -1252,7 +1252,7 @@ fn m47_v1_screenshot_tour() {
         let doc = m47_v1_open_map(&mut h, &map_key);
         let map_name = f7_record_name(&project, "maps", &map_key);
         let base = format!("Map document for {map_name} (`{}`)", map_key.as_str());
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "maps",
@@ -1290,7 +1290,7 @@ fn m47_v1_screenshot_tour() {
                     + crate::map_edit::layers::ROW_HEIGHT / 2,
             );
             h.click(toggle);
-            let _ = h.render();
+            h.paint();
             tour.shot(
                 &mut h,
                 "maps",
@@ -1298,13 +1298,13 @@ fn m47_v1_screenshot_tour() {
                 &format!("{base} — layer-list visibility checkbox for '{label}' switched off."),
             );
             h.click(toggle);
-            let _ = h.render();
+            h.paint();
         }
         h.send(Msg::Map(MapMsg::ToggleGrid {
             doc: doc.clone(),
             visible: true,
         }));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "maps",
@@ -1319,7 +1319,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             visible: true,
         }));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "maps",
@@ -1335,7 +1335,7 @@ fn m47_v1_screenshot_tour() {
                 doc: doc.clone(),
                 zoom,
             }));
-            let _ = h.render();
+            h.paint();
             tour.shot(
                 &mut h,
                 "maps",
@@ -1347,7 +1347,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             zoom: 100,
         }));
-        let _ = h.render();
+        h.paint();
     } else {
         tour.skip("Map documents", "no maps in the test data");
     }
@@ -1398,11 +1398,11 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             tile: Some(warp_tile),
         }));
-        let _ = h.render();
+        h.paint();
         if let Some((point, _)) = m47_v1_map_tile_point(&h, &doc, warp_tile) {
             h.double_click(point);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             let dest_doc = DocKey::Map(dest_key.clone());
             let opened = h
                 .app()
@@ -1466,7 +1466,7 @@ fn m47_v1_screenshot_tour() {
             .find(|document| document.key == doc)
             .and_then(|document| document.gfx.as_ref())
             .and_then(|gfx| gfx.selected);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "gfx",
@@ -1489,7 +1489,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             direction: Direction::Left,
         }));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "gfx",
@@ -1503,7 +1503,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             row: 1,
         }));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "gfx",
@@ -1521,7 +1521,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             male: true,
         }));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "gfx",
@@ -1532,7 +1532,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             raw: true,
         }));
-        let _ = h.render();
+        h.paint();
         let raw_row = h
             .app()
             .documents
@@ -1545,7 +1545,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             row: raw_row,
         }));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "gfx",
@@ -1556,7 +1556,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             raw: false,
         }));
-        let _ = h.render();
+        h.paint();
     }
     if !project.gfx_ids("gfx025").is_empty() {
         let doc = m47_v1_open_gfx(&mut h, "gfx025");
@@ -1564,7 +1564,7 @@ fn m47_v1_screenshot_tour() {
             doc: doc.clone(),
             hovered: true,
         }));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "gfx",
@@ -1575,7 +1575,7 @@ fn m47_v1_screenshot_tour() {
             doc,
             hovered: false,
         }));
-        let _ = h.render();
+        h.paint();
     }
     if !project.gfx_ids("gfx003").is_empty() {
         let usage_index = MapUsageIndex::build(&project);
@@ -1599,7 +1599,7 @@ fn m47_v1_screenshot_tour() {
                     row,
                 }));
                 w2_settle_thumbs(&mut h);
-                let _ = h.render();
+                h.paint();
                 tour.shot(
                     &mut h,
                     "gfx",
@@ -1639,7 +1639,7 @@ fn m47_v1_screenshot_tour() {
         if let Some(node) = h.ui()[tree].find(node_key) {
             h.ui()[tree].select(Some(node));
             h.send(Msg::Tree(TreeMsg::Activate(node)));
-            let _ = h.render();
+            h.paint();
             let status = h.app().status;
             let message = h.ui()[status].text(0).unwrap_or("").to_owned();
             tour.shot(
@@ -1657,7 +1657,7 @@ fn m47_v1_screenshot_tour() {
         if let Some(node) = h.ui()[tree].find(node_key) {
             h.ui()[tree].select(Some(node));
             h.send(Msg::Tree(TreeMsg::Activate(node)));
-            let _ = h.render();
+            h.paint();
             let status = h.app().status;
             let message = h.ui()[status].text(0).unwrap_or("").to_owned();
             tour.shot(
@@ -1679,8 +1679,8 @@ fn m47_v1_screenshot_tour() {
     m47_v1_close_all_docs(&mut h);
     m47_v1_tree_clear_filter(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if let Some(formula) = h
         .app()
         .documents
@@ -1696,7 +1696,7 @@ fn m47_v1_screenshot_tour() {
             doc: DocKey::Formulas,
             row,
         }));
-        let _ = h.render();
+        h.paint();
     }
     tour.shot(
         &mut h,
@@ -1727,12 +1727,12 @@ fn m47_v1_screenshot_tour() {
             },
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(320));
-        let _ = h.render();
+        h.paint();
         let problems_panel = h.app().problems_panel;
         h.ui().activate_panel(problems_panel);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "problems",
@@ -1756,7 +1756,7 @@ fn m47_v1_screenshot_tour() {
                 Severity::Info,
                 show_info,
             )));
-            let _ = h.render();
+            h.paint();
             let problems_list = h.app().problems_list;
             let visible_rows = h.ui()[problems_list].len();
             tour.shot(
@@ -1769,11 +1769,11 @@ fn m47_v1_screenshot_tour() {
         for severity in [Severity::Error, Severity::Warning, Severity::Info] {
             h.send(Msg::Problems(ProblemsMsg::SetSeverity(severity, true)));
         }
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(320));
-        let _ = h.render();
+        h.paint();
     } else {
         tour.skip(
             "Problems warning state",
@@ -1784,7 +1784,7 @@ fn m47_v1_screenshot_tour() {
     // Output pane.
     let output_panel = h.app().output_panel;
     h.ui().activate_panel(output_panel);
-    let _ = h.render();
+    h.paint();
     tour.shot(
         &mut h,
         "panels",
@@ -1793,7 +1793,7 @@ fn m47_v1_screenshot_tour() {
     );
     let problems_panel = h.app().problems_panel;
     h.ui().activate_panel(problems_panel);
-    let _ = h.render();
+    h.paint();
     tour.skip(
         "Git panel",
         "the tour project is not a Git repository; in a repository the Git panel shows changed files, branch switching, the commit box, and opens history and semantic diff documents",
@@ -1805,8 +1805,8 @@ fn m47_v1_screenshot_tour() {
 
     // About dialog.
     h.send(Msg::Help(HelpMsg::About));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if h.find::<Button<Msg>>("OK").is_some() {
         tour.shot(
             &mut h,
@@ -1815,7 +1815,7 @@ fn m47_v1_screenshot_tour() {
             "Help > About EO Studio information message box (EO Studio version and bevel version).",
         );
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     } else {
         tour.skip("About dialog", "Help > About did not open a message box");
     }
@@ -1854,10 +1854,10 @@ fn m47_v1_screenshot_tour() {
             value: format!("{old_name} (tour edit)"),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         h.press_key(InputKey::F(4), command_modifiers());
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if h.find::<Button<Msg>>("Save").is_some() {
             tour.shot(
                 &mut h,
@@ -1866,7 +1866,7 @@ fn m47_v1_screenshot_tour() {
                 "Prompt shown when closing a dirty item document with Ctrl+F4, listing the unsaved document with Save / Don't Save / Cancel.",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             prompt_doc = Some((doc, FieldPath::new("name"), old_name));
         } else {
             tour.skip(
@@ -1874,7 +1874,7 @@ fn m47_v1_screenshot_tour() {
                 "Ctrl+F4 on a dirty document did not open the save prompt",
             );
             h.send(Msg::Menu(MenuMsg::Undo));
-            let _ = h.render();
+            h.paint();
         }
     }
 
@@ -1884,14 +1884,14 @@ fn m47_v1_screenshot_tour() {
     if let Some((doc, path, old_name)) = prompt_doc {
         // Undo the prompt edit first so the document is clean, then make a new edit.
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
             path: path.clone(),
             value: format!("{old_name} (edit menu state)"),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         m47_v1_menu_shot(
             &mut tour,
             &mut h,
@@ -1901,7 +1901,7 @@ fn m47_v1_screenshot_tour() {
             "Edit menu after an edit: Undo is enabled, Redo disabled.",
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         m47_v1_menu_shot(
             &mut tour,
             &mut h,
@@ -1911,9 +1911,9 @@ fn m47_v1_screenshot_tour() {
             "Edit menu after Undo: Undo is disabled (single edit) and Redo is enabled.",
         );
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
     } else {
         tour.skip(
             "Edit menu Undo/Redo state",
@@ -1932,7 +1932,7 @@ fn m47_v1_screenshot_tour() {
         if let Some(map_key) = find_town_map(&project) {
             let _ = m47_v1_open_map(&mut h, &map_key);
         }
-        let _ = h.render();
+        h.paint();
         let _ = m47_v1_menu_shot(
             &mut tour,
             &mut h,
@@ -1994,8 +1994,8 @@ fn m47_v1_screenshot_tour() {
         let main_form = sh.app().form;
         sh.ui()
             .set_form_size(main_form, width as i32, height as i32);
-        let _ = sh.render();
-        let _ = sh.render();
+        sh.paint();
+        sh.paint();
         for (name, table, key, primary_tab) in &size_editors {
             let Some(key) = key else {
                 tour.skip(
@@ -2009,8 +2009,8 @@ fn m47_v1_screenshot_tour() {
                 let _ = m47_v1_select_tab(&mut sh, &doc, tab);
             }
             m47_v1_scroll_top(&mut sh, &doc);
-            let _ = sh.render();
-            let _ = sh.render();
+            sh.paint();
+            sh.paint();
             let record_name = f7_record_name(&project, table, key);
             tour.shot(
                 &mut sh,
@@ -2250,7 +2250,7 @@ fn m11_center_on(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn m11_send_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
@@ -2258,7 +2258,7 @@ fn m11_send_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
         doc: doc.clone(),
         edit,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -2288,7 +2288,7 @@ fn m11_final_tour() {
     {
         let hooks = TestHooks::set(Some(config.clone()), None);
         let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
-        let _ = h.render();
+        h.paint();
         if h.app().welcome_panel.is_some() {
             tour.shot(
                 &mut h,
@@ -2300,8 +2300,8 @@ fn m11_final_tour() {
         }
 
         h.send(Msg::Menu(MenuMsg::NewProject));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if let Some((folder_edit, name_edit)) = h
             .app()
             .new_project_dialog
@@ -2317,14 +2317,14 @@ fn m11_final_tour() {
             h.send(Msg::Work(WorkMsg::NewProjectName(
                 "Final Tour Project".to_owned(),
             )));
-            let _ = h.render();
+            h.paint();
             tour.shot(
                 &mut h,
                 "new-project-dialog",
                 "File > New Project dialog with Folder and Name filled in, schema Preset, git init option, validation and Create/Cancel.",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             if h.app().new_project_dialog.is_some() {
                 tour.skip(
                     "New Project dialog close",
@@ -2339,8 +2339,8 @@ fn m11_final_tour() {
         }
 
         h.send(Msg::Menu(MenuMsg::ImportProject));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if let Some((target_edit, ok)) = h
             .app()
             .import_dialog
@@ -2355,7 +2355,7 @@ fn m11_final_tour() {
             m11_set_edit(&mut h, target_edit, &target);
             h.send(Msg::Work(WorkMsg::ImportProjectFolder(target)));
             h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![server.clone()])));
-            let _ = h.render();
+            h.paint();
             let _ = ok;
             tour.shot(
                 &mut h,
@@ -2363,7 +2363,7 @@ fn m11_final_tour() {
                 "Project > Import dialog with Add Files/Add Folder, detected data-set rows with include checkboxes, formats, conflicts and the new project fields.",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             if h.app().import_dialog.is_some() {
                 tour.skip("Import dialog close", "Esc did not close the Import dialog");
             }
@@ -2386,13 +2386,13 @@ fn m11_final_tour() {
     let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
     m11_wait_until(&mut h, "project load", |app| app.open.is_some());
     h.send(Msg::Git(crate::msg::GitMsg::Refresh));
-    let _ = h.render();
+    h.paint();
     m11_wait_until(&mut h, "git status refresh", |app| {
         app.git.status_task.is_none() && !app.git.rows.is_empty()
     });
     let project = h.app().open.as_ref().expect("project open").project.clone();
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // ------------------------------------------------------------------
     // Project tree expanded
@@ -2401,7 +2401,7 @@ fn m11_final_tour() {
     m47_v1_tree_expand(&mut h, "table:classes");
     m47_v1_tree_expand(&mut h, "table:inns");
     m47_v1_tree_expand(&mut h, "table:skill_masters");
-    let _ = h.render();
+    h.paint();
     tour.shot(
         &mut h,
         "project-tree-expanded",
@@ -2421,7 +2421,7 @@ fn m11_final_tour() {
         }
         m47_v1_scroll_top(&mut h, &doc);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "item-editor-weapon",
@@ -2447,7 +2447,7 @@ fn m11_final_tour() {
         }
         m47_v1_scroll_top(&mut h, &doc);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "npc-editor",
@@ -2472,7 +2472,7 @@ fn m11_final_tour() {
         }
         m47_v1_scroll_top(&mut h, &doc);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "spell-editor",
@@ -2491,7 +2491,7 @@ fn m11_final_tour() {
         let doc = m47_v1_open_record(&mut h, "classes", &key);
         m47_v1_scroll_top(&mut h, &doc);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "class-editor",
@@ -2513,7 +2513,7 @@ fn m11_final_tour() {
         let doc = m47_v1_open_record(&mut h, "shops", &key);
         m47_v1_scroll_top(&mut h, &doc);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "shop-editor",
@@ -2534,7 +2534,7 @@ fn m11_final_tour() {
         let doc = m47_v1_open_record(&mut h, "inns", &key);
         m47_v1_scroll_top(&mut h, &doc);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "inn-editor",
@@ -2574,8 +2574,8 @@ fn m11_final_tour() {
             row,
         }));
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         tour.shot(
             &mut h,
             "skill-master-editor",
@@ -2595,8 +2595,8 @@ fn m11_final_tour() {
     // Formulas editor.
     m47_v1_close_all_docs(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if let Some(row) = h
         .app()
         .documents
@@ -2614,7 +2614,7 @@ fn m11_final_tour() {
             doc: DocKey::Formulas,
             row,
         }));
-        let _ = h.render();
+        h.paint();
     }
     if h.app()
         .documents
@@ -2634,8 +2634,8 @@ fn m11_final_tour() {
     m47_v1_close_all_docs(&mut h);
     let schema_doc = DocKey::Schema("items".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if h.app()
         .documents
         .iter()
@@ -2659,7 +2659,7 @@ fn m11_final_tour() {
                 doc: schema_doc.clone(),
                 row,
             }));
-            let _ = h.render();
+            h.paint();
         }
         tour.shot(
             &mut h,
@@ -2696,7 +2696,7 @@ fn m11_final_tour() {
                 row: 4,
             }));
             w2_settle_thumbs(&mut h);
-            let _ = h.render();
+            h.paint();
         }
         tour.shot(
             &mut h,
@@ -2723,10 +2723,10 @@ fn m11_final_tour() {
     if let Some(key) = strings_key {
         let doc = DocKey::Text(key.clone());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if h.app().documents.iter().any(|document| document.key == doc) {
-            let _ = h.render();
+            h.paint();
             tour.shot(
                 &mut h,
                 "client-strings-editor",
@@ -2760,8 +2760,8 @@ fn m11_final_tour() {
     if let Some(key) = help_key {
         let doc = DocKey::Text(key.clone());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if h.app().documents.iter().any(|document| document.key == doc) {
             tour.shot(
                 &mut h,
@@ -2793,8 +2793,8 @@ fn m11_final_tour() {
     if let (Some(quest_key), Some(item_key)) = (quest_key, item_key) {
         let qdoc = DocKey::Quest(quest_key.clone());
         h.send(Msg::Document(DocumentMsg::Open(qdoc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if let Some((memo, original_source)) = h
             .app()
             .documents
@@ -2812,7 +2812,7 @@ fn m11_final_tour() {
                 doc: qdoc.clone(),
                 text: sample.clone(),
             }));
-            let _ = h.render();
+            h.paint();
             let token = format!("@item:{}", item_key.as_str());
             if let Some(token_byte) = sample.find(&token) {
                 let token_start = sample[..token_byte].chars().count();
@@ -2824,7 +2824,7 @@ fn m11_final_tour() {
                 for _ in 0..10 {
                     let _ = h.wait_for_message(Duration::from_millis(25));
                 }
-                let _ = h.render();
+                h.paint();
                 let completion_open = h.ui()[memo].completion_open();
                 if completion_open {
                     tour.shot(
@@ -2839,7 +2839,7 @@ fn m11_final_tour() {
                     );
                 }
                 h.press_key(InputKey::Escape, Modifiers::NONE);
-                let _ = h.render();
+                h.paint();
             } else {
                 tour.skip(
                     "Quest editor completion popup",
@@ -2851,7 +2851,7 @@ fn m11_final_tour() {
                 doc: qdoc,
                 text: original_source,
             }));
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip("Quest editor", "quest document did not open");
         }
@@ -2875,15 +2875,15 @@ fn m11_final_tour() {
     if let Some(key) = graph_key {
         let doc = DocKey::Quest(key.clone());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         h.send(Msg::Quest(QuestMsg::TabSelected {
             doc: doc.clone(),
             index: 1,
         }));
         let mut ready = false;
         for _ in 0..80 {
-            let _ = h.render();
+            h.paint();
             ready = h
                 .app()
                 .documents
@@ -2896,7 +2896,7 @@ fn m11_final_tour() {
             }
             let _ = h.wait_for_message(Duration::from_millis(10));
         }
-        let _ = h.render();
+        h.paint();
         if ready {
             tour.shot(
                 &mut h,
@@ -2926,7 +2926,7 @@ fn m11_final_tour() {
     if let Some(map_key) = map_key {
         let doc = m47_v1_open_map(&mut h, &map_key);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         m11_send_map_edit(
             &mut h,
             &doc,
@@ -2938,9 +2938,9 @@ fn m11_final_tour() {
         );
         if let (Some(props_panel), Some(entity_panel)) = docks {
             h.ui().activate_panel(props_panel);
-            let _ = h.render();
+            h.paint();
             h.ui().activate_panel(entity_panel);
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip(
                 "Map Properties / Entity List docks",
@@ -2948,7 +2948,7 @@ fn m11_final_tour() {
             );
         }
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "map-editor-town",
@@ -2975,21 +2975,21 @@ fn m11_final_tour() {
             h.mouse_button(MouseButton::Left, true);
             h.pointer_move(p2);
             h.mouse_button(MouseButton::Left, false);
-            let _ = h.render();
+            h.paint();
             w2_settle_thumbs(&mut h);
             let viewport = m47_v1_map_doc(&h, &doc).map(|map| map.viewport);
             if let Some(viewport) = viewport {
                 h.focus_widget(viewport);
-                let _ = h.render();
+                h.paint();
                 h.press_key(InputKey::Char('c'), command_modifiers());
                 h.press_key(InputKey::Char('v'), command_modifiers());
-                let _ = h.render();
+                h.paint();
                 m11_center_on(&mut h, &doc, (center.0 + 2, center.1 + 1));
                 if let Some((target, _)) =
                     m47_v1_map_tile_point(&h, &doc, (center.0 + 2, center.1 + 1))
                 {
                     h.pointer_move(target);
-                    let _ = h.render();
+                    h.paint();
                     tour.shot(
                         &mut h,
                         "map-selection-paste",
@@ -3005,7 +3005,7 @@ fn m11_final_tour() {
                     );
                 }
                 h.press_key(InputKey::Escape, Modifiers::NONE);
-                let _ = h.render();
+                h.paint();
             } else {
                 tour.skip(
                     "Map selection + paste preview",
@@ -3024,7 +3024,7 @@ fn m11_final_tour() {
         m11_center_on(&mut h, &doc, center);
         if let Some((point, _)) = m47_v1_map_tile_point(&h, &doc, center) {
             h.right_click(point);
-            let _ = h.render();
+            h.paint();
             if !h.menu_items().is_empty() {
                 tour.shot(
                     &mut h,
@@ -3051,7 +3051,7 @@ fn m11_final_tour() {
         // Brush shape drop-down on the main toolbar.
         if m47_v1_map_doc(&h, &doc).is_some() {
             click_toolbar_button_arrow(&mut h, crate::shell::toolbar::SHAPE);
-            let _ = h.render();
+            h.paint();
             tour.shot(
                 &mut h,
                 "map-brush-shape",
@@ -3061,7 +3061,7 @@ fn m11_final_tour() {
                 ),
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip("Brush shape drop-down", "map document was not open");
         }
@@ -3075,19 +3075,19 @@ fn m11_final_tour() {
     m47_v1_close_all_docs(&mut h);
     let problems_panel = h.app().problems_panel;
     h.ui().activate_panel(problems_panel);
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(200));
-    let _ = h.render();
+    h.paint();
     if h.app().problem_state.view.is_empty() {
         h.send(Msg::Menu(MenuMsg::Validate));
         h.run_timers_after(Duration::from_millis(300));
-        let _ = h.render();
+        h.paint();
     }
     let problem_rows = h.app().problem_state.view.len();
     if problem_rows > 0 {
         let list = h.app().problem_state.list;
         h.ui()[list].select(Some(0));
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "problems-panel",
@@ -3106,7 +3106,7 @@ fn m11_final_tour() {
     // Find results
     // ------------------------------------------------------------------
     h.press_key(InputKey::Char('f'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.run_timers();
     let query = h.app().find.widgets.query;
     h.focus_widget(query);
@@ -3120,7 +3120,7 @@ fn m11_final_tour() {
         assert!(Instant::now() < deadline, "find thumbnails did not arrive");
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
-    let _ = h.render();
+    h.paint();
     let find_results = h.app().find.results.len();
     if find_results > 0 {
         tour.shot(
@@ -3140,11 +3140,11 @@ fn m11_final_tour() {
     let git_panel = h.app().git_panel;
     h.ui().activate_panel(git_panel);
     h.send(Msg::Git(crate::msg::GitMsg::Refresh));
-    let _ = h.render();
+    h.paint();
     m11_wait_until(&mut h, "git status refresh for diff screens", |app| {
         app.git.status_task.is_none() && !app.git.rows.is_empty()
     });
-    let _ = h.render();
+    h.paint();
     let git_rows = h.app().git.rows.len();
     if git_rows > 0 {
         tour.shot(
@@ -3178,10 +3178,10 @@ fn m11_final_tour() {
                 .iter()
                 .any(|document| document.key == diff_doc)
         });
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "record-diff",
@@ -3210,10 +3210,10 @@ fn m11_final_tour() {
                 .iter()
                 .any(|document| document.key == diff_doc)
         });
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         tour.shot(
             &mut h,
             "map-diff",
@@ -3227,7 +3227,7 @@ fn m11_final_tour() {
     // Build dialog (the four default targets) and EOSERV export
     // ------------------------------------------------------------------
     h.send(Msg::Menu(MenuMsg::BuildProject));
-    let _ = h.render();
+    h.paint();
     if h.app().build_dialog.is_some() {
         tour.shot(
             &mut h,
@@ -3235,14 +3235,14 @@ fn m11_final_tour() {
             "Build Project dialog listing the four default targets (Client, Vanilla Server, EOSERV Server, Deep Server) with output folders, summary and Build, Build All and Cancel.",
         );
         h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));
-        let _ = h.render();
+        h.paint();
     } else {
         tour.skip("Build dialog", "Build Project dialog did not open");
     }
 
     let out_dir = temp.path.join("out_eoserv");
     h.send(Msg::Menu(MenuMsg::ExportProject(2)));
-    let _ = h.render();
+    h.paint();
     if let Some((output_edit, ok)) = h
         .app()
         .export_dialog
@@ -3252,13 +3252,13 @@ fn m11_final_tour() {
         let out_text = out_dir.to_string_lossy().into_owned();
         m11_set_edit(&mut h, output_edit, &out_text);
         h.send(Msg::Work(WorkMsg::ExportOutput(out_text)));
-        let _ = h.render();
+        h.paint();
         h.click_widget(ok);
         let deadline = Instant::now() + Duration::from_secs(240);
         loop {
             if let Some(yes) = m11_dialog_button(&mut h, "Build Anyway") {
                 h.click_widget(yes);
-                let _ = h.render();
+                h.paint();
                 break;
             }
             if h.app().export_dialog.is_none() {
@@ -3278,8 +3278,8 @@ fn m11_final_tour() {
                     .iter()
                     .any(|document| document.key == DocKey::LossReport)
         });
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if h.app()
             .documents
             .iter()
@@ -3305,8 +3305,8 @@ fn m11_final_tour() {
     // ------------------------------------------------------------------
     m47_v1_close_all_docs(&mut h);
     h.send(Msg::Menu(MenuMsg::Options));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if h.app().settings_dialog.is_some() {
         tour.shot(
             &mut h,
@@ -3314,7 +3314,7 @@ fn m11_final_tour() {
             "Tools > Options (Settings) dialog with Default Folders, Recent Projects and Reset Layout.",
         );
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         if h.app().settings_dialog.is_some() {
             tour.skip(
                 "Settings dialog close",
@@ -3326,8 +3326,8 @@ fn m11_final_tour() {
     }
 
     h.send(Msg::Help(HelpMsg::About));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if h.find::<Button<Msg>>("OK").is_some() {
         tour.shot(
             &mut h,
@@ -3335,7 +3335,7 @@ fn m11_final_tour() {
             "Help > About EO Studio information message box with product/version details and OK.",
         );
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     } else {
         tour.skip("About box", "Help > About did not open a message box");
     }
@@ -3350,8 +3350,8 @@ fn m11_final_tour() {
             action: TreeAction::Delete,
             node_key: format!("record:items:{}", key.as_str()),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if h.app().delete_dialog.is_some() {
             tour.shot(
                 &mut h,
@@ -3362,7 +3362,7 @@ fn m11_final_tour() {
                 ),
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
         } else {
             tour.skip(
                 "References dialog on delete",
@@ -3478,7 +3478,7 @@ impl UxTour {
         let slug = ux_tour_slug(screen);
         let filename = format!("r5-look-{}-{:02}-{}.png", self.size, self.counter, slug);
         let path = self.dir.join(&filename);
-        let _ = h.render();
+        h.paint();
         let image = h.render();
         assert_eq!(
             (image.width, image.height),
@@ -3557,8 +3557,8 @@ impl Drop for UxTour {
 }
 
 fn ux_tour_settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn ux_tour_close_all(h: &mut Harness<App>) {
@@ -3588,7 +3588,7 @@ fn ux_tour_drive_find(h: &mut Harness<App>) {
 fn ux_tour_wait_graph(h: &mut Harness<App>, doc: &DocKey) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let _ = h.render();
+        h.paint();
         let ready = h
             .app()
             .documents
@@ -3601,7 +3601,7 @@ fn ux_tour_wait_graph(h: &mut Harness<App>, doc: &DocKey) {
         }
         let _ = h.wait_for_message(Duration::from_millis(20));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn ux_tour_layer_with_tile(

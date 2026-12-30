@@ -81,8 +81,8 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (icon_viewport, ground_viewport, character_viewport) = {
         let document = h
             .app()
@@ -183,7 +183,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         vec!["General", "Requirements", "Equipment"]
     );
     h.ui()[scroll].scroll_to(Point::new(0, 1000));
-    let _ = h.render();
+    h.paint();
     let size_rect = h
         .widget_rect(size_widget)
         .expect("inventory size widget visible");
@@ -198,7 +198,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         doc: doc.clone(),
         width: 1200,
     }));
-    let _ = h.render();
+    h.paint();
     let wide_subtype = h.widget_rect(subtype_widget).expect("subtype visible");
     let wide_special = h.widget_rect(special_widget).expect("special visible");
     assert!(
@@ -209,7 +209,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         doc: doc.clone(),
         width: 850,
     }));
-    let _ = h.render();
+    h.paint();
     let narrow_subtype = h.widget_rect(subtype_widget).expect("subtype visible");
     let narrow_special = h.widget_rect(special_widget).expect("special visible");
     assert_eq!(narrow_special.x, narrow_subtype.x, "one column when narrow");
@@ -277,7 +277,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         key: spell_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let spell_viewport = {
         let document = h
             .app()
@@ -329,13 +329,13 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         key: shop_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::SectionTab {
         doc: shop_doc.clone(),
         tab: 0,
         section: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let crafts_grid = {
         let document = h
             .app()
@@ -385,7 +385,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         "",
         "empty slot amount cell is quiet"
     );
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "f5-shop-crafts.png");
 }
 
@@ -418,7 +418,7 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    h.render();
+    h.paint();
     let (has_equipment, icon_viewport, ground_viewport, char_viewport) = {
         let document = h
             .app()
@@ -524,7 +524,7 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
         key: spell_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
-    h.render();
+    h.paint();
     let (spell_playing, spell_looping, spell_viewport) = {
         let document = h
             .app()
@@ -590,7 +590,7 @@ fn w1_item_editor_layout_fits_and_fills_both_sizes_and_screenshots() {
         w2_settle_thumbs(&mut h);
         select_doc_tab(&mut h, &doc, "General");
         w2_scroll_top(&mut h, &doc);
-        let _ = h.render();
+        h.paint();
         assert_editor_layout_fits(&mut h, &doc, &format!("item {size}"));
         let editor = w2_editor(&h, &doc);
         let preview_rect = h
@@ -619,8 +619,8 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (char_viewport, direction_buttons, pose_buttons, controls_panel, outfit_button) = {
         let editor = w2_editor(&h, &doc);
         let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
@@ -639,8 +639,8 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         "pose and outfit controls visible"
     );
     h.click_widget(outfit_button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().outfit_dialog.is_some(),
         "Outfit... opens the Preview Outfit dialog"
@@ -664,7 +664,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         doc: doc.clone(),
         direction: Direction::Left,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[direction_buttons[1]].is_checked());
     assert!(!h.ui()[direction_buttons[0]].is_checked());
     let left_scene = h.ui()[char_viewport].renderer().scene().clone();
@@ -674,7 +674,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         doc: doc.clone(),
         direction: Direction::Down,
     }));
-    let _ = h.render();
+    h.paint();
 
     // Walk, attack and sit poses are toggle buttons; each changes the frame
     // and leaves exactly its own button selected.
@@ -692,7 +692,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
             doc: doc.clone(),
             action,
         }));
-        let _ = h.render();
+        h.paint();
         let scene = h.ui()[char_viewport].renderer().scene().clone();
         assert_ne!(
             scene, current,
@@ -712,7 +712,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         doc: doc.clone(),
         action: eostudio_render::CharacterAction::Stand,
     }));
-    let _ = h.render();
+    h.paint();
     current = h.ui()[char_viewport].renderer().scene().clone();
     assert!(h.ui()[pose_buttons[0]].is_checked());
     assert!(
@@ -727,7 +727,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         doc: doc.clone(),
         male: true,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().bitmaps.as_ref().unwrap().project_outfit().male,
         Some(true)
@@ -743,7 +743,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         doc: doc.clone(),
         skin: 3,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().bitmaps.as_ref().unwrap().project_outfit().skin, 3);
     let skin_scene = h.ui()[char_viewport].renderer().scene().clone();
     assert_ne!(skin_scene, current, "skin row changes the body crop");
@@ -755,7 +755,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         doc: doc.clone(),
         style: 1,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app()
             .bitmaps
@@ -772,7 +772,7 @@ fn w7_item_equipment_preview_shows_appearance_and_poses_with_selected_state() {
         doc: doc.clone(),
         colour: 1,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app()
             .bitmaps
@@ -809,8 +809,8 @@ fn w7_item_equipment_preview_screenshots_both_sizes() {
             doc: doc.clone(),
             action: eostudio_render::CharacterAction::Attack,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-item.png"));
     }
 }
@@ -859,8 +859,8 @@ fn r3_paint_hat_item_with_hair_style_preview_screenshot() {
         .unwrap_or_else(|| candidates[0].clone());
     assert_eq!(doll.slot, Some(eostudio_render::EquipSlot::Hat));
     let doc = m47_v1_open_record(&mut h, "items", &item_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
     h.send(Msg::Preview(PreviewMsg::ItemHair {
         doc: doc.clone(),
@@ -870,8 +870,8 @@ fn r3_paint_hat_item_with_hair_style_preview_screenshot() {
         doc: doc.clone(),
         colour: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     let RecordPreview::Item(preview) = editor.preview.as_ref().expect("item preview") else {
         panic!("item preview");
@@ -957,8 +957,8 @@ fn open_outfit_dialog_with_button(h: &mut Harness<App>, doc: &DocKey) -> bevel::
     }
     let button = outfit_button_for_item(h, doc);
     h.click_widget(button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.app()
         .outfit_dialog
         .as_ref()
@@ -969,8 +969,8 @@ fn open_outfit_dialog_with_button(h: &mut Harness<App>, doc: &DocKey) -> bevel::
 fn close_outfit_dialog(h: &mut Harness<App>) {
     if h.app().outfit_dialog.is_some() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
     }
     assert!(
         h.app().outfit_dialog.is_none(),
@@ -991,7 +991,7 @@ pub(super) fn pick_outfit_with_picker(
         doc: doc.clone(),
         slot,
     }));
-    let _ = h.render();
+    h.paint();
     let entries = h
         .app()
         .outfit_dialog
@@ -1015,8 +1015,8 @@ pub(super) fn pick_outfit_with_picker(
         doc: doc.clone(),
         row: index,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if opened {
         close_outfit_dialog(h);
     }
@@ -1042,8 +1042,8 @@ fn r6_outfit_picks_each_piece_with_normal_picker_and_clear() {
     let base_slot = OutfitSlot::Armor;
     let base_key = candidates[base_slot.index()].1[0].clone();
     let doc = m47_v1_open_record(&mut h, "items", &base_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
     let (character_viewport, outfit_button) = {
         let editor = w2_editor(&h, &doc);
@@ -1109,7 +1109,7 @@ fn r6_outfit_picks_each_piece_with_normal_picker_and_clear() {
         doc: doc.clone(),
         colour: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let with_appearance = source.project_outfit();
     assert_eq!(with_appearance.male, Some(true));
     assert_eq!(with_appearance.skin, 1);
@@ -1127,8 +1127,8 @@ fn r6_outfit_picks_each_piece_with_normal_picker_and_clear() {
     h.send(Msg::Preview(PreviewMsg::ItemOutfitClear {
         doc: doc.clone(),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(source.project_outfit(), OutfitSettings::default());
     assert_eq!(
         h.app().settings.outfit_for(&project_key),
@@ -1166,12 +1166,12 @@ fn r6_outfit_piece_updates_live_for_every_equipment_slot() {
     for slot in OutfitSlot::ALL {
         let key = candidates[slot.index()].1[0].clone();
         let doc = m47_v1_open_record(&mut h, "items", &key);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         h.send(Msg::Preview(PreviewMsg::ItemOutfitClear {
             doc: doc.clone(),
         }));
-        let _ = h.render();
+        h.paint();
         let character_viewport = {
             let editor = w2_editor(&h, &doc);
             let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
@@ -1223,16 +1223,16 @@ fn r6_outfit_piece_updates_live_for_every_equipment_slot() {
             path: FieldPath::new(field),
             value: new_value,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let edited_scene = h.ui()[character_viewport].renderer().scene().clone();
         assert_ne!(
             edited_scene, outfit_scene,
             "editing the {slot:?} piece updates its preview live with the outfit"
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_eq!(
             h.ui()[character_viewport].renderer().scene(),
             &outfit_scene,
@@ -1281,8 +1281,8 @@ fn r6_outfit_screenshots_both_sizes() {
         let base_slot = OutfitSlot::Armor;
         let base_key = candidates[base_slot.index()].1[0].clone();
         let doc = m47_v1_open_record(&mut h, "items", &base_key);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         w2_settle_thumbs(&mut h);
         for slot in [
             OutfitSlot::Hat,
@@ -1309,8 +1309,8 @@ fn r6_outfit_screenshots_both_sizes() {
             doc: doc.clone(),
             colour: 1,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_editor_layout_fits(&mut h, &doc, &format!("r6 outfit {size}"));
         let (outfit_button, preview_group) = {
             let editor = w2_editor(&h, &doc);
@@ -1320,8 +1320,8 @@ fn r6_outfit_screenshots_both_sizes() {
             (item.outfit_button, item.group)
         };
         h.click_widget(outfit_button);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let dialog_form = h
             .app()
             .outfit_dialog
@@ -1343,13 +1343,13 @@ fn r6_outfit_screenshots_both_sizes() {
             doc: doc.clone(),
             slot: OutfitSlot::Hat,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r6-outfit-picker-{size}.png"));
         h.send(Msg::Preview(PreviewMsg::ItemOutfitPickCancelled {
             doc: doc.clone(),
         }));
-        let _ = h.render();
+        h.paint();
         close_outfit_dialog(&mut h);
     }
 }
@@ -1418,8 +1418,8 @@ fn r6_outfit_kept_per_project_loads_on_reopen() {
         "saved project outfit loads when the project reopens"
     );
     let doc = m47_v1_open_record(&mut h, "items", &base_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (character_viewport, state_gender, state_appearance) = {
         let editor = w2_editor(&h, &doc);
         let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
@@ -1454,14 +1454,14 @@ fn choose_combo_with_keyboard(
 ) {
     assert!(h.has_focus(combo), "combo has keyboard focus");
     h.press_key(InputKey::F(4), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[combo].is_dropped_down(), "F4 drops the combo list");
     h.press_key(InputKey::Home, Modifiers::NONE);
     for _ in 0..target_row {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui()[combo].is_dropped_down(),
         "Enter commits the combo choice"
@@ -1488,8 +1488,8 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     let base_slot = OutfitSlot::Armor;
     let base_key = candidates[base_slot.index()].1[0].clone();
     let doc = m47_v1_open_record(&mut h, "items", &base_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
     let (character_viewport, outfit_button, preview_group) = {
         let editor = w2_editor(&h, &doc);
@@ -1517,8 +1517,8 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
         "Tab reaches Outfit... (stopped after {tabs} tabs)"
     );
     h.press_key(InputKey::Space, Modifiers::NONE);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (dialog_form, gender, skin, hair, colour, clear, pieces) = {
         let dialog = h
             .app()
@@ -1587,7 +1587,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     current = scene;
 
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(skin), "Tab reaches Skin");
     choose_combo_with_keyboard(&mut h, skin, 1);
     assert_eq!(source.project_outfit().skin, 1);
@@ -1596,7 +1596,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     current = scene;
 
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(hair), "Tab reaches Hair");
     choose_combo_with_keyboard(&mut h, hair, 1);
     assert_ne!(
@@ -1610,7 +1610,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     current = scene;
 
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(colour), "Tab reaches Color");
     choose_combo_with_keyboard(&mut h, colour, 1);
     assert_eq!(source.project_outfit().hair_color, 1);
@@ -1623,7 +1623,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
 
     // Tab skips the disabled edited piece and reaches the Hat picker field.
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let hat = &pieces[OutfitSlot::Hat.index()];
     assert!(
         h.has_focus(hat.focus),
@@ -1646,18 +1646,18 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
         })
         .expect("a uniquely named hat item");
     h.press_key(InputKey::Space, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let dialog_picker = h.app().outfit_dialog.as_ref().expect("dialog open").picker;
     assert!(
         h.ui()[dialog_picker].is_open(),
         "Space on Hat opens the normal record picker"
     );
     h.type_text(&hat_name);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Home, Modifiers::NONE);
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(source.project_outfit().key(OutfitSlot::Hat), Some(&hat_key));
     assert!(
         h.app().outfit_dialog.is_some(),
@@ -1686,8 +1686,8 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     }
     assert!(h.has_focus(clear), "Tab reaches Clear");
     h.press_key(InputKey::Space, Modifiers::NONE);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(source.project_outfit(), OutfitSettings::default());
     assert!(
         h.app().outfit_dialog.is_some(),
@@ -1712,16 +1712,16 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
 
     // Escape closes and returns focus to Outfit...; Enter closes too.
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().outfit_dialog.is_none(), "Escape closes the dialog");
     assert!(
         h.has_focus(outfit_button),
         "focus returns to Outfit... after Escape"
     );
     h.press_key(InputKey::Space, Modifiers::NONE);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let reopened_gender = h
         .app()
         .outfit_dialog
@@ -1730,8 +1730,8 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
         .gender;
     assert!(h.has_focus(reopened_gender));
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().outfit_dialog.is_none(), "Enter closes the dialog");
     assert!(
         h.has_focus(outfit_button),
@@ -1759,7 +1759,7 @@ fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
         .next()
         .expect("hat item");
     let doc = m47_v1_open_record(&mut h, "items", &base_key);
-    let _ = h.render();
+    h.paint();
     pick_outfit_with_picker(&mut h, &doc, &project, OutfitSlot::Hat, &hat_key);
     assert_eq!(source.project_outfit().key(OutfitSlot::Hat), Some(&hat_key));
     let project_key = h.app().current_project_key.clone().expect("project key");
@@ -1775,8 +1775,8 @@ fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
         command,
         coalesce: false,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         source.project_outfit().key(OutfitSlot::Hat),
         Some(&renamed),
@@ -1799,8 +1799,8 @@ fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
         command,
         coalesce: false,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         source.project_outfit().key(OutfitSlot::Hat),
         Some(&renamed),
@@ -1827,8 +1827,8 @@ fn r6_outfit_follows_rename_and_keeps_deleted_key_for_undo() {
     let tree = h.app().project_tree;
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         source.project_outfit().key(OutfitSlot::Hat),
         Some(&renamed),
@@ -1866,8 +1866,8 @@ fn r6_item_preview_frame_encloses_pose_controls_and_matches_record() {
                 };
                 if let Some(font) = font.clone() {
                     h.ui().set_font(font);
-                    let _ = h.render();
-                    let _ = h.render();
+                    h.paint();
+                    h.paint();
                 }
                 let items = project.tables.get("items").expect("items");
                 let target_key = m47_v1_sorted_keys(&project, "items")
@@ -1887,12 +1887,12 @@ fn r6_item_preview_frame_encloses_pose_controls_and_matches_record() {
                 let doc = m47_v1_open_record(&mut h, "items", &target_key);
                 if split {
                     let _filler = m47_v1_open_record(&mut h, "items", &filler_key);
-                    let _ = h.render();
+                    h.paint();
                     h.send(Msg::Menu(MenuMsg::SplitEditor));
                 }
                 w2_settle_thumbs(&mut h);
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
                 let editor = w2_editor(&h, &doc);
                 let Some(RecordPreview::Item(item)) = editor.preview.as_ref() else {
                     panic!("item preview");
@@ -1988,11 +1988,11 @@ fn r5_split_item_preview_wraps_without_scrollbars() {
             .expect("another item");
         let doc = m47_v1_open_record(&mut h, "items", &target_key);
         let _filler = m47_v1_open_record(&mut h, "items", &filler_key);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::SplitEditor));
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let dock = h.app().dock;
         assert!(h.ui()[dock].is_document_area_split());
         let (editor, group, host, controls_panel) = {

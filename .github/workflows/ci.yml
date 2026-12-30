@@ -15,11 +15,14 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   fmt:
     name: Format
     runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'ci/') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -36,6 +39,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'ci/') }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -58,12 +62,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Run tests
         if: ${{ !cancelled() }}
+        timeout-minutes: 25
         shell: bash
         run: |
           set -o pipefail
           cargo test --workspace --locked --no-fail-fast -- --nocapture 2>&1 | tee test-output.log
       - name: Test summary and skipped tests
-        if: always()
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           if [ -f test-output.log ]; then
@@ -73,14 +78,14 @@ jobs:
             echo "$skipped tests skipped: no game data or optional tools"
           fi
       - name: Show failed tests
-        if: failure()
+        if: ${{ failure() && !cancelled() }}
         shell: bash
         run: |
           if [ -f test-output.log ]; then
             awk '/^failures:$/ { show = 1 } show' test-output.log | tail -200 || true
           fi
       - name: Upload test log
-        if: failure()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-log-${{ matrix.os }}
@@ -90,6 +95,7 @@ jobs:
   render:
     name: Renderer (gpu feature)
     runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'ci/') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -112,6 +118,7 @@ jobs:
   wasm:
     name: WASM build
     runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'ci/') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -133,6 +140,7 @@ jobs:
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'ci/') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -153,6 +161,7 @@ jobs:
   release-build:
     name: Release build warnings
     runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'ci/') }}
     timeout-minutes: 60
     env:
       RUSTFLAGS: "-D warnings"

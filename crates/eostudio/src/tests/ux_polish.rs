@@ -3,8 +3,8 @@
 use super::harness::*;
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn shot(h: &mut Harness<App>, size: &str, name: &str) {
@@ -274,14 +274,14 @@ fn r4_text_editor_screenshots() {
             return;
         };
         let shot = |h: &mut Harness<App>, name: &str| {
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             save_app_screenshot(h, &format!("r4-text-{name}-{size}.png"));
         };
 
         // Formulas: long expression wraps, helper list and level comparison.
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-        let _ = h.render();
+        h.paint();
         if let Some(row) = h
             .app()
             .documents
@@ -303,7 +303,7 @@ fn r4_text_editor_screenshots() {
                 doc: DocKey::Formulas,
                 text: "1".to_owned(),
             }));
-            let _ = h.render();
+            h.paint();
             h.send(Msg::Menu(MenuMsg::Save));
         }
         shot(&mut h, "formulas");
@@ -329,7 +329,7 @@ fn r4_text_editor_screenshots() {
                 doc: DocKey::Formulas,
                 text: "accuracy + nope".to_owned(),
             }));
-            let _ = h.render();
+            h.paint();
             h.run_timers_after(Duration::from_millis(300));
             let deadline = Instant::now() + Duration::from_secs(10);
             while !h
@@ -363,9 +363,9 @@ fn r4_text_editor_screenshots() {
             h.send(Msg::Formula(FormulaMsg::ResetDefault {
                 doc: DocKey::Formulas,
             }));
-            let _ = h.render();
+            h.paint();
             h.send(Msg::Menu(MenuMsg::Save));
-            let _ = h.render();
+            h.paint();
             h.run_timers_after(Duration::from_millis(300));
         }
         m47_v1_close_all_docs(&mut h);
@@ -374,7 +374,7 @@ fn r4_text_editor_screenshots() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(
             "strings/dat005.toml".to_owned(),
         ))));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "strings");
         m47_v1_close_all_docs(&mut h);
 
@@ -382,21 +382,21 @@ fn r4_text_editor_screenshots() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(
             "help/index.txt".to_owned(),
         ))));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "help");
         m47_v1_close_all_docs(&mut h);
 
         // Schema fields table and the Add Field dialog.
         let schema = DocKey::Schema("items".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(schema.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         shot(&mut h, "schema");
         h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
             doc: schema.clone(),
             name: None,
         }));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
             doc: schema.clone(),
             key: crate::msg::AddFieldOption::Label,
@@ -412,8 +412,8 @@ fn r4_text_editor_screenshots() {
             key: crate::msg::AddFieldOption::Store,
             value: "vanilla".to_owned(),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert!(
             h.app()
                 .documents
@@ -428,7 +428,7 @@ fn r4_text_editor_screenshots() {
             doc: schema.clone(),
             result: bevel::ModalResult::Cancel,
         }));
-        let _ = h.render();
+        h.paint();
         m47_v1_close_all_docs(&mut h);
     }
 }

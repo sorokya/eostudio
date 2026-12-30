@@ -3986,6 +3986,108 @@ pub fn run_save_ops(fs: &dyn Fs, root: &str, ops: &[SaveOp], bulk: bool) -> Save
     run_save_ops_tracking(fs, root, ops, bulk, None)
 }
 
+fn save_error_message(error: &ProjectError) -> String {
+    match error {
+        ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
+        ProjectError::Fs(FsError::NotFound { .. }) => "file not found".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// Checks and writes a run of consecutive normal saves. Files whose bytes
+/// already match are skipped; the remaining temporary files are created first
+/// and sent to [`Fs::write_many`] so a native filesystem can flush them in
+/// parallel before replacing any target.
+fn run_write_ops(
+    fs: &dyn Fs,
+    root: &str,
+    run: &[SaveOp],
+    seen: Option<&SeenContentTracker>,
+    report: &mut SaveRunReport,
+) {
+    struct Pending<'a> {
+        index: usize,
+        path: String,
+        full: String,
+        bytes: &'a [u8],
+        previous: Option<Option<Option<String>>>,
+    }
+
+    let mut statuses = vec![Ok::<(), String>(()); run.len()];
+    let mut hashes = Vec::with_capacity(run.len());
+    let mut pending = Vec::new();
+    for (index, op) in run.iter().enumerate() {
+        let SaveAction::Write(bytes) = &op.action else {
+            continue;
+        };
+        let hash = hash_bytes(bytes);
+        hashes.push(hash.clone());
+        let previous = seen.map(|seen| {
+            let previous = seen.value(&op.path);
+            seen.set(&op.path, Some(hash));
+            previous
+        });
+        let full = join(root, &op.path);
+        let check = (|| -> Result<bool, ProjectError> {
+            if fs.exists(&full)? && fs.read(&full)? == *bytes {
+                return Ok(false);
+            }
+            if let Some(parent) = fs::parent_dir(&full) {
+                fs.create_dir_all(parent)?;
+            }
+            Ok(true)
+        })();
+        match check {
+            Ok(false) => {}
+            Ok(true) => pending.push(Pending {
+                index,
+                path: op.path.clone(),
+                full,
+                bytes,
+                previous,
+            }),
+            Err(error) => {
+                if let (Some(seen), Some(previous)) = (seen, previous) {
+                    seen.restore(&op.path, previous);
+                }
+                statuses[index] = Err(save_error_message(&error));
+            }
+        }
+    }
+    if !pending.is_empty() {
+        let writes: Vec<(&str, &[u8])> = pending
+            .iter()
+            .map(|pending| (pending.full.as_str(), pending.bytes))
+            .collect();
+        let results = fs.write_many(&writes);
+        assert_eq!(
+            results.len(),
+            pending.len(),
+            "write_many must return one result per write"
+        );
+        for (pending, result) in pending.iter().zip(results) {
+            if let Err(error) = result {
+                if let (Some(seen), Some(previous)) = (seen, pending.previous.clone()) {
+                    seen.restore(&pending.path, previous);
+                }
+                statuses[pending.index] = Err(save_error_message(&ProjectError::Fs(error)));
+            }
+        }
+    }
+    for (index, op) in run.iter().enumerate() {
+        match &statuses[index] {
+            Ok(()) => {
+                report
+                    .saved
+                    .insert(op.path.clone(), Some(hashes[index].clone()));
+            }
+            Err(message) => {
+                report.failures.push((op.path.clone(), message.clone()));
+            }
+        }
+    }
+}
+
 /// Like [`run_save_ops`], and records each path's expected disk content in
 /// `seen` before replacing or deleting it so the watcher ignores our own save.
 pub fn run_save_ops_tracking(
@@ -3996,14 +4098,11 @@ pub fn run_save_ops_tracking(
     seen: Option<&SeenContentTracker>,
 ) -> SaveRunReport {
     let mut report = SaveRunReport::default();
-    let message_for = |error: &ProjectError| match error {
-        ProjectError::Fs(FsError::Other { message, .. }) => message.clone(),
-        ProjectError::Fs(FsError::NotFound { .. }) => "file not found".to_owned(),
-        other => other.to_string(),
-    };
-    for op in ops {
+    let mut index = 0;
+    while index < ops.len() {
+        let op = &ops[index];
         match &op.action {
-            SaveAction::Write(bytes) => {
+            SaveAction::Write(bytes) if bulk => {
                 let hash = hash_bytes(bytes);
                 let previous = seen.map(|seen| {
                     let previous = seen.value(&op.path);
@@ -4018,9 +4117,19 @@ pub fn run_save_ops_tracking(
                         if let (Some(seen), Some(previous)) = (seen, previous) {
                             seen.restore(&op.path, previous);
                         }
-                        report.failures.push((op.path.clone(), message_for(&error)));
+                        report
+                            .failures
+                            .push((op.path.clone(), save_error_message(&error)));
                     }
                 }
+                index += 1;
+            }
+            SaveAction::Write(_) => {
+                let start = index;
+                while index < ops.len() && matches!(ops[index].action, SaveAction::Write(_)) {
+                    index += 1;
+                }
+                run_write_ops(fs, root, &ops[start..index], seen, &mut report);
             }
             SaveAction::Delete => {
                 let previous = seen.map(|seen| {
@@ -4036,14 +4145,20 @@ pub fn run_save_ops_tracking(
                         if let (Some(seen), Some(previous)) = (seen, previous) {
                             seen.restore(&op.path, previous);
                         }
-                        report.failures.push((op.path.clone(), message_for(&error)));
+                        report
+                            .failures
+                            .push((op.path.clone(), save_error_message(&error)));
                     }
                 }
+                index += 1;
             }
             SaveAction::SaveError(message) => {
                 report.failures.push((op.path.clone(), message.clone()));
+                index += 1;
             }
-            SaveAction::Unavailable => {}
+            SaveAction::Unavailable => {
+                index += 1;
+            }
         }
     }
     report

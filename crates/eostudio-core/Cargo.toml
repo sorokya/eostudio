@@ -6,6 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Test-only switch: NativeFs skips its per-file fsync. Enabled by the app's
+# dev-dependency for tests (which throw their projects away); never a release
+# feature and never set by the shipped program.
+test-no-sync = []
+
 [lints]
 workspace = true
 

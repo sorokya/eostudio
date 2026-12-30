@@ -8,8 +8,8 @@ use std::path::Path;
 use crate::msg::StartMsg;
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn wait_open(h: &mut Harness<App>) {

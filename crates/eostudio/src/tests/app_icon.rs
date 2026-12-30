@@ -5,8 +5,8 @@ use super::harness::*;
 use bevel::{FormId, ImageView, Rect};
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 /// The open About dialog, found by its own form caption.

@@ -182,7 +182,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
     };
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let toolbar = h.app().toolbar;
     for &index in crate::shell::toolbar::MAP_BUTTONS
         .iter()
@@ -272,7 +272,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
 
     // Radio group tool selection and icon toggle state.
     click_toolbar_button(&mut h, crate::shell::toolbar::TOOL_SELECT);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         m47_v1_map_doc(&h, &doc).expect("map open").edit.tool,
         crate::map_edit::tools::Tool::Select
@@ -280,11 +280,11 @@ fn fb2_toolbar_map_and_record_screenshots() {
     assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_SELECT));
     assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
     click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
-    let _ = h.render();
+    h.paint();
     assert!(m47_v1_map_doc(&h, &doc).expect("map open").show_iso_grid);
     assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::GRID));
     click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
-    let _ = h.render();
+    h.paint();
     assert!(!m47_v1_map_doc(&h, &doc).expect("map open").show_iso_grid);
 
     // Brush shape drop-down presets are in the main toolbar.
@@ -308,7 +308,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         m47_v1_map_doc(&h, &doc)
             .expect("map open")
@@ -327,7 +327,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
         .cloned();
     if let Some(other_key) = other_key {
         let other_doc = m47_v1_open_map(&mut h, &other_key);
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             m47_v1_map_doc(&h, &other_doc).expect("other map").edit.tool,
             crate::map_edit::tools::Tool::Select
@@ -335,7 +335,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
         assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_SELECT));
         assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
         h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             m47_v1_map_doc(&h, &doc).expect("map open").edit.tool,
             crate::map_edit::tools::Tool::Select
@@ -344,14 +344,14 @@ fn fb2_toolbar_map_and_record_screenshots() {
     }
     // Leave the map showing the default Brush radio for the review shot.
     click_toolbar_button(&mut h, crate::shell::toolbar::TOOL_BRUSH);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "fb2-icons-toolbar-map.png");
     save_app_screenshot(&mut h, "fb2-icons2-toolbar.png");
 
     // Record tab: map controls hide, file/edit commands stay visible.
     let (table, key, _name) = first_record_with_name(&project);
     let _record_doc = m47_v1_open_record(&mut h, &table, &key);
-    let _ = h.render();
+    h.paint();
     for &index in crate::shell::toolbar::MAP_BUTTONS {
         assert!(
             !h.ui()[toolbar].is_button_visible(index),

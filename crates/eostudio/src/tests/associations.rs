@@ -271,14 +271,14 @@ fn m5_d_reference_groups_and_links() {
     );
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // NPC references: spawn maps with tile/count grouped, no outgoing Shop row.
     let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &npc_doc);
-    let _ = h.render();
+    h.paint();
     let (npc_groups, npc_captions) = references_groups(&h, &npc_doc);
     let expected_heading = format!("Spawns on ({})", spawn_rows.len());
     assert!(
@@ -338,8 +338,8 @@ fn m5_d_reference_groups_and_links() {
     };
     let spawn_link = npc_editor.references.links[0];
     h.click_widget(spawn_link);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let map_doc = DocKey::Map(map_key);
     let opened_map = h
         .app()
@@ -359,7 +359,7 @@ fn m5_d_reference_groups_and_links() {
     let item_ref_count = refs.count_refs_to("items", &item_key);
     let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
     w2_scroll_top(&mut h, &item_doc);
-    let _ = h.render();
+    h.paint();
     let (item_groups, item_captions) = references_groups(&h, &item_doc);
     let used_heading = format!("Used by ({item_ref_count})");
     assert!(
@@ -377,7 +377,7 @@ fn m5_d_reference_groups_and_links() {
     let shop_doc = m47_v1_open_record(&mut h, "shops", &shop_key);
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &shop_doc);
-    let _ = h.render();
+    h.paint();
     let (shop_groups, shop_captions) = references_groups(&h, &shop_doc);
     let shop_host_name = test_display_name(&initial, "npcs", &shop_host_key);
     assert!(
@@ -394,8 +394,8 @@ fn m5_d_reference_groups_and_links() {
     let hosted_link = w2_editor(&h, &shop_doc).references.links[0];
     let before_docs = h.app().documents.len();
     h.click_widget(hosted_link);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().documents.len() > before_docs
             && h.app().documents.iter().any(|document| {
@@ -412,7 +412,7 @@ fn m5_d_reference_groups_and_links() {
     w2_close_all(&mut h);
     let inn_doc = m47_v1_open_record(&mut h, "inns", &inn_key);
     w2_scroll_top(&mut h, &inn_doc);
-    let _ = h.render();
+    h.paint();
     let (inn_groups, inn_captions) = references_groups(&h, &inn_doc);
     assert!(
         inn_groups.contains(&"Hosted by (1)".to_owned()),
@@ -566,8 +566,8 @@ fn m5_d_class_curve_values_and_recompute() {
     );
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
     {
         let editor = w2_editor(&h, &class_doc);
@@ -579,7 +579,7 @@ fn m5_d_class_curve_values_and_recompute() {
         assert!(editor.preview.is_none(), "class preview box is removed");
     }
     select_doc_tab(&mut h, &class_doc, "Stat Curve");
-    let _ = h.render();
+    h.paint();
 
     let canvas = {
         let editor = w2_editor(&h, &class_doc);
@@ -623,7 +623,7 @@ fn m5_d_class_curve_values_and_recompute() {
         doc: class_doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let editor = w2_editor(&h, &class_doc);
         let curve = editor.stat_curve.as_ref().expect("class curve");
@@ -649,7 +649,7 @@ fn m5_d_class_curve_values_and_recompute() {
         doc: class_doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
 
     // Hover readout at level 100 for the screenshot.
     let (canvas_rect, plot_width) = {
@@ -662,7 +662,7 @@ fn m5_d_class_curve_values_and_recompute() {
     };
     let hover_x = 54 + (((100 - 1) as f64 / 252.0) * plot_width as f64).round() as i32;
     h.pointer_move(Point::new(canvas_rect.x + hover_x, canvas_rect.y + 80));
-    let _ = h.render();
+    h.paint();
     let (curve_canvas, curve_container) = {
         let editor = w2_editor(&h, &class_doc);
         let curve = editor.stat_curve.as_ref().expect("class curve");
@@ -712,7 +712,7 @@ fn m5_d_class_curve_values_and_recompute() {
         path: FieldPath::new(&str_field),
         value: old_str + 10,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = h.app().open.as_ref().unwrap().project.clone();
         let record = &project.tables["classes"][&class_key];
@@ -764,7 +764,7 @@ fn m5_d_class_curve_values_and_recompute() {
         path: FieldPath::new(&group_field),
         value: new_group_value,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = h.app().open.as_ref().unwrap().project.clone();
         let record = &project.tables["classes"][&class_key];
@@ -819,17 +819,17 @@ fn m5_d_class_curve_values_and_recompute() {
         .expect("stat group damage formula row");
     let formulas_doc = DocKey::Formulas;
     h.send(Msg::Document(DocumentMsg::Open(formulas_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Formula(FormulaMsg::Select {
         doc: formulas_doc.clone(),
         row: formula_row,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
         doc: formulas_doc.clone(),
         text: new_formula.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = h.app().open.as_ref().unwrap().project.clone();
         assert_eq!(
@@ -857,7 +857,7 @@ fn m5_d_class_curve_values_and_recompute() {
     }
     // Undo the formula edit from the Formulas document.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let project = h.app().open.as_ref().unwrap().project.clone();
         assert_eq!(
@@ -912,12 +912,12 @@ fn m5_d_class_curve_900_screenshot() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 900, 700);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
     select_doc_tab(&mut h, &class_doc, "Stat Curve");
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &class_doc);
     assert!(
         editor.preview.is_none(),
@@ -957,8 +957,8 @@ fn m5_d_class_curve_900_screenshot() {
         canvas_rect.x + hover_x,
         canvas_rect.y + canvas_rect.height / 2,
     ));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     save_app_screenshot(&mut h, "m5-d-class-curve-900.png");
 }
 
@@ -1031,12 +1031,12 @@ fn m5_f_references_refresh_after_edit_in_another_document() {
     assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
     w2_scroll_top(&mut h, &item_doc);
-    let _ = h.render();
+    h.paint();
     let before_count = h
         .app()
         .open
@@ -1051,8 +1051,8 @@ fn m5_f_references_refresh_after_edit_in_another_document() {
         key: source_target.key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // Edit the referencing record in another document.
     let command = Command::SetValue {
@@ -1066,7 +1066,7 @@ fn m5_f_references_refresh_after_edit_in_another_document() {
         command,
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let after_count = h
         .app()
         .open
@@ -1101,8 +1101,8 @@ fn m5_f_references_refresh_after_edit_in_another_document() {
     // Show the refreshed list in the item document for the screenshot.
     h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let heading = w2_editor(&h, &item_doc).references.heading;
     assert!(
         h.ui()[heading].caption().starts_with("Referenced by ("),
@@ -1112,10 +1112,10 @@ fn m5_f_references_refresh_after_edit_in_another_document() {
 
     // Undo the edit in the source document; the item's references come back.
     h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -1254,10 +1254,10 @@ fn reference_row_rects(h: &mut Harness<App>, doc: &DocKey) -> ReferenceListLayou
         })
         .count();
     h.ui()[scroll].scroll_to(Point::new(0, 10_000));
-    let _ = h.render();
+    h.paint();
     let max_scroll = h.ui()[scroll].position().y;
     h.ui()[scroll].scroll_to(Point::new(0, 0));
-    let _ = h.render();
+    h.paint();
     ReferenceListLayout {
         rows,
         scroll: (
@@ -1300,12 +1300,12 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
     assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
     w2_scroll_top(&mut h, &item_doc);
-    let _ = h.render();
+    h.paint();
     let before_editor = w2_editor(&h, &item_doc);
     let before_count = before_editor.references.links.len();
     let old_headings = before_editor.references.group_headings.clone();
@@ -1319,8 +1319,8 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
         key: source_target.key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let command = Command::SetValue {
         target: source_target.clone(),
         path: source_path,
@@ -1332,7 +1332,7 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
         command,
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     for heading in old_headings {
         assert!(
             h.ui().get(heading).is_none(),
@@ -1354,8 +1354,8 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
     );
 
     h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let refreshed = reference_row_rects(&mut h, &item_doc);
     assert_eq!(
         w2_editor(&h, &item_doc).references.links.len(),
@@ -1365,13 +1365,13 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
     // Save the edit, close all tabs and reopen the item for a fresh layout to
     // compare against the refreshed list.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     w2_close_all(&mut h);
-    let _ = h.render();
+    h.paint();
     let fresh_doc = m47_v1_open_record(&mut h, "items", &item_key);
     w2_scroll_top(&mut h, &fresh_doc);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let fresh = reference_row_rects(&mut h, &fresh_doc);
     assert_eq!(
         refreshed.rows, fresh.rows,
@@ -1452,21 +1452,21 @@ fn r5_reference_heading_and_attach_button_do_not_overlap_narrow() {
             .unwrap_or_else(|| panic!("a {table} record"));
         // Normal width at 1024x768.
         h.send(Msg::Document(DocumentMsg::CloseAll));
-        let _ = h.render();
+        h.paint();
         let doc = m47_v1_open_record(&mut h, table, &key);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if check(&mut h, &doc, &format!("{table} at 1024")) {
             checked += 1;
         }
         // Narrow split group: the record sits in the left half.
         let filler = m47_v1_open_record(&mut h, "items", &filler_key);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::SplitEditor));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let dock = h.app().dock;
         assert!(h.ui()[dock].is_document_area_split());
         assert!(
@@ -1474,7 +1474,7 @@ fn r5_reference_heading_and_attach_button_do_not_overlap_narrow() {
             "{table}: references panel visible in split view"
         );
         h.send(Msg::Menu(MenuMsg::CloseSplit));
-        let _ = h.render();
+        h.paint();
         let _ = (filler, doc);
         checked += 1;
     }
@@ -1509,8 +1509,8 @@ fn r5_short_record_box_references_use_the_free_width() {
         .expect("a class with references");
     let doc = m47_v1_open_record(&mut h, "classes", &key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     let group_rect = h
         .widget_rect(editor.record_group())

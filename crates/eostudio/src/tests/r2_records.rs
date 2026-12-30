@@ -29,14 +29,14 @@ fn open_r2_project(
     }
     let form = h.app().form;
     h.ui().set_form_size(form, width, height);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     Some((h, temp, hooks))
 }
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn enum_row(project: &Project, table: &str, enum_name: &str, variant: &str) -> usize {
@@ -2511,7 +2511,7 @@ fn open_r5_typing_pause_project(label: &str) -> Option<R5TypingPauseFixture> {
     }
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
-    let _ = h.render();
+    h.paint();
     Some((h, temp, hooks, npc_key, other_npc, shop_key, quest_key))
 }
 
@@ -2844,7 +2844,7 @@ fn r5_perf_typing_name_fields_full_project() {
         |h: &mut Harness<App>, edit: bevel::Handle<bevel::Edit<Msg>>, text: &str| -> f64 {
             h.focus_widget(edit);
             h.ui()[edit].select_all();
-            let _ = h.render();
+            h.paint();
             let started = Instant::now();
             h.type_text(text);
             started.elapsed().as_secs_f64() * 1000.0 / text.chars().count().max(1) as f64
@@ -2912,7 +2912,7 @@ fn r5_typing_record_name_keeps_title_tree_and_usages_correct() {
     let tree = h.app().project_tree;
     if let Some(root) = h.ui()[tree].find("table:npcs") {
         h.send(Msg::Tree(TreeMsg::Expand(root)));
-        let _ = h.render();
+        h.paint();
     }
     let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
     let npc_doc = m47_v1_open_record(&mut h, "npcs", &item_npc);
@@ -2982,7 +2982,7 @@ fn r5_typing_quest_title_updates_tree_row() {
     let tree = h.app().project_tree;
     let root = h.ui()[tree].find("table:quests").expect("Quests root");
     h.send(Msg::Tree(TreeMsg::Expand(root)));
-    let _ = h.render();
+    h.paint();
     let doc = DocKey::Quest(quest_key.clone());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     settle(&mut h);

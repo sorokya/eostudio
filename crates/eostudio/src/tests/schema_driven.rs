@@ -57,8 +57,8 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     );
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let (project, refs, source) = {
         let open = h.app().open.as_ref().expect("open project");
@@ -107,12 +107,12 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &item_doc, "General");
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &item_doc);
-    let _ = h.render();
+    h.paint();
     assert_editor_audits(&mut h, &item_doc, "item General 1600");
     {
         let editor = w2_editor(&h, &item_doc);
@@ -196,12 +196,12 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &npc_doc, "General");
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &npc_doc);
-    let _ = h.render();
+    h.paint();
     assert_editor_audits(&mut h, &npc_doc, "NPC General 1600");
     {
         let editor = w2_editor(&h, &npc_doc);
@@ -228,12 +228,12 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &spell_doc, "General");
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &spell_doc);
-    let _ = h.render();
+    h.paint();
     assert_editor_audits(&mut h, &spell_doc, "spell General 1600");
     save_app_screenshot(&mut h, "m48-b-spell-general.png");
 
@@ -244,11 +244,11 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(class_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &class_doc);
-    let _ = h.render();
+    h.paint();
     assert_editor_audits(&mut h, &class_doc, "class 1600");
     save_app_screenshot(&mut h, "m48-b-class.png");
 
@@ -258,11 +258,11 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &inn_doc);
-    let _ = h.render();
+    h.paint();
     assert_editor_audits(&mut h, &inn_doc, "inn 1600");
     {
         let editor = w2_editor(&h, &inn_doc);
@@ -283,11 +283,11 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &shop_doc);
-    let _ = h.render();
+    h.paint();
     assert_editor_audits(&mut h, &shop_doc, "shop Trades 1600");
     save_app_screenshot(&mut h, "m48-b-shop-trades.png");
 
@@ -299,12 +299,12 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(many_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &many_doc, "General");
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &many_doc);
-    let _ = h.render();
+    h.paint();
     assert_editor_audits(&mut h, &many_doc, "many references 1600");
     let (references_scroll, first_link, reference_count) = {
         let editor = w2_editor(&h, &many_doc);
@@ -329,17 +329,17 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     assert!(reference_count > 4, "list has more than four references");
     save_app_screenshot(&mut h, "m48-b-many-references.png");
     h.ui()[references_scroll].scroll_to(Point::new(0, 1000));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[references_scroll].position().y > 0,
         "many-reference list scrolls vertically"
     );
     h.ui()[references_scroll].scroll_to(Point::new(0, 0));
-    let _ = h.render();
+    h.paint();
     let before = h.app().documents.len();
     h.click_widget(first_link);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().documents.len() > before,
         "clicking a reference link opens the referencing record or map"
@@ -358,8 +358,8 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     }
     let small_form = small.app().form;
     small.ui().set_form_size(small_form, 900, 700);
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     let all_docs = [
         ("item", item_doc.clone()),
         ("npc", npc_doc.clone()),
@@ -371,8 +371,8 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     for (label, doc) in &all_docs {
         w2_close_all(&mut small);
         small.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = small.render();
-        let _ = small.render();
+        small.paint();
+        small.paint();
         if w2_editor(&small, doc)
             .tab_captions()
             .iter()
@@ -382,7 +382,7 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
         }
         w2_settle_thumbs(&mut small);
         w2_scroll_top(&mut small, doc);
-        let _ = small.render();
+        small.paint();
         let editor = w2_editor(&small, doc);
         let violations = editor.layout_violations(small.ui(), 4);
         assert!(
@@ -495,8 +495,8 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
     );
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let project = h.app().open.as_ref().expect("open project").project.clone();
 
     let item_type_row = |variant: &str| -> usize {
@@ -514,18 +514,18 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
     let close_all_discard = |h: &mut Harness<App>| {
         for _ in 0..32 {
             h.send(Msg::Document(DocumentMsg::CloseAll));
-            let _ = h.render();
+            h.paint();
             if h.app().documents.is_empty() {
                 break;
             }
             if h.app().pending_close.is_some() {
                 h.press_key(InputKey::Char('n'), Modifiers::NONE);
-                let _ = h.render();
+                h.paint();
             } else {
                 break;
             }
         }
-        let _ = h.render();
+        h.paint();
     };
     let open_general = |h: &mut Harness<App>, table: &str, key: &Key| -> DocKey {
         let doc = DocKey::Record {
@@ -534,8 +534,8 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         };
         close_all_discard(h);
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = w2_editor(h, &doc);
         if editor
             .tab_captions()
@@ -546,7 +546,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         }
         w2_settle_thumbs(h);
         w2_scroll_top(h, &doc);
-        let _ = h.render();
+        h.paint();
         doc
     };
 
@@ -645,7 +645,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             doc: teleport_doc.clone(),
             index: stats_index,
         }));
-        let _ = h.render();
+        h.paint();
         assert_eq!(w2_editor(&h, &teleport_doc).active_tab_caption(), "General");
     }
     save_app_screenshot(&mut h, "m48-b2-item-teleport-general.png");
@@ -655,7 +655,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         path: FieldPath::new("spec1"),
         filter: None,
     }));
-    let _ = h.render();
+    h.paint();
     let map_entries = {
         let pick = h.app().ref_ui.picker.pick_list();
         assert!(h.ui()[pick].is_open(), "teleport map picker opens");
@@ -675,7 +675,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
     .expect("spec1 value");
     if map_entries > 2 {
         h.send(Msg::Ref(RefMsg::Picked(map_entries - 1)));
-        let _ = h.render();
+        h.paint();
         let spec1_after = edit::value_at(
             h.app().open.as_ref().unwrap().project.as_ref(),
             &RecordRef::new("items", teleport_key.clone()),
@@ -688,12 +688,12 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         );
         if spec1_after != spec1_before {
             h.send(Msg::Menu(MenuMsg::Undo));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
         }
     } else {
         h.send(Msg::Ref(RefMsg::Cancelled));
-        let _ = h.render();
+        h.paint();
     }
     // Live type change updates cases, applies and labels, and undo restores them.
     h.send(Msg::Editor(EditorMsg::Enum {
@@ -701,8 +701,8 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         path: FieldPath::new("type"),
         row: item_type_row("Armor"),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let editor = w2_editor(&h, &teleport_doc);
         assert_eq!(
@@ -736,8 +736,8 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
     }
     assert_editor_audits(&mut h, &teleport_doc, "Armor after live switch");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let editor = w2_editor(&h, &teleport_doc);
         assert_eq!(
@@ -760,8 +760,8 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         path: FieldPath::new("spec2"),
         value: 0,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_editor_audits(&mut h, &armor_doc, "Armor 1600");
     {
         let editor = w2_editor(&h, &armor_doc);
@@ -813,7 +813,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         doc: armor_doc.clone(),
         path: FieldPath::new("spec1"),
     }));
-    let _ = h.render();
+    h.paint();
     {
         let picker = h.app().gfx_picker.as_ref().expect("armor picker open");
         let files = picker.entry_files();
@@ -827,7 +827,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
     }
     save_app_screenshot(&mut h, "m48-b2-picker-female-armor.png");
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
 
     // Switch gender to male: live label/thumbnail/preview update and undo restores.
     h.send(Msg::Editor(EditorMsg::Int {
@@ -835,8 +835,8 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         path: FieldPath::new("spec2"),
         value: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let editor = w2_editor(&h, &armor_doc);
         let spec1_button = editor.gfx_picker_buttons[&FieldPath::new("spec1")];
@@ -864,7 +864,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         doc: armor_doc.clone(),
         path: FieldPath::new("spec1"),
     }));
-    let _ = h.render();
+    h.paint();
     {
         let picker = h.app().gfx_picker.as_ref().expect("male armor picker open");
         let files = picker.entry_files();
@@ -877,12 +877,12 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         );
     }
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let editor = w2_editor(&h, &armor_doc);
         let spec1_button = editor.gfx_picker_buttons[&FieldPath::new("spec1")];
@@ -892,8 +892,8 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         );
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // 3. Weapon: male thumbnail, male+female side-by-side picker.
     let weapon_doc = open_general(&mut h, "items", &weapon_key);
@@ -913,7 +913,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         doc: weapon_doc.clone(),
         path: FieldPath::new("spec1"),
     }));
-    let _ = h.render();
+    h.paint();
     {
         let picker = h.app().gfx_picker.as_ref().expect("weapon picker open");
         let files = picker.entry_files();
@@ -931,7 +931,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
     }
     save_app_screenshot(&mut h, "m48-b2-picker-weapon.png");
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
 
     // 4. NPC Quest: Combat and Drops tabs disabled; General enabled.
     let quest_doc = open_general(&mut h, "npcs", &quest_npc);

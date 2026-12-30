@@ -40,8 +40,8 @@ fn m49_e_npc_combat_flag_drives_editor() {
             key: Key::new("reserved3_test").expect("key"),
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = w2_editor(h, &doc);
         let hp_enabled = match editor.fields.get(&FieldPath::new("hp")) {
             Some(FieldBinding::IntSpin { widget }) => h.ui()[*widget].is_enabled(),
@@ -83,8 +83,8 @@ fn m49_e_npc_combat_flag_drives_editor() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let (reserved3_doc, hp_enabled, combat_enabled, _collapsed) = open_reserved3_editor(&mut h);
     assert!(
@@ -98,7 +98,7 @@ fn m49_e_npc_combat_flag_drives_editor() {
     select_doc_tab(&mut h, &reserved3_doc, "Combat");
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &reserved3_doc);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m49-e-npc-reserved3-combat.png");
     drop(h);
 
@@ -112,8 +112,8 @@ fn m49_e_npc_combat_flag_drives_editor() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let (_reserved3_doc, hp_enabled, combat_enabled, whose) = open_reserved3_editor(&mut h);
     assert!(
@@ -298,8 +298,8 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // Plate (renamed Armor) female: preview and thumbnail use gfx014.
     let plate_doc = DocKey::Record {
@@ -307,10 +307,10 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         key: plate_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(plate_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let plate_editor = w2_editor(&h, &plate_doc);
     {
         let spec1_button = plate_editor.gfx_picker_buttons[&FieldPath::new("spec1")];
@@ -341,7 +341,7 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         doc: plate_doc.clone(),
         path: FieldPath::new("spec1"),
     }));
-    let _ = h.render();
+    h.paint();
     {
         let picker = h.app().gfx_picker.as_ref().expect("Plate picker open");
         let files = picker.entry_files();
@@ -354,7 +354,7 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         );
     }
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
 
     // Switch Plate to male live: thumbnail and preview use gfx013.
     h.send(Msg::Editor(EditorMsg::Int {
@@ -362,8 +362,8 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         path: FieldPath::new("spec2"),
         value: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let plate_editor = w2_editor(&h, &plate_doc);
     {
         let spec1_button = plate_editor.gfx_picker_buttons[&FieldPath::new("spec1")];
@@ -389,8 +389,8 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         );
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // Cape has no gender_field: picker pairs male and female sheets, the
     // preview is visible, and all three requested panes appear.
@@ -399,10 +399,10 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         key: cape_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(cape_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let cape_editor = w2_editor(&h, &cape_doc);
     {
         let RecordPreview::Item(preview) = cape_editor.preview.as_ref().expect("item preview")
@@ -432,7 +432,7 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         doc: cape_doc.clone(),
         path: FieldPath::new("spec1"),
     }));
-    let _ = h.render();
+    h.paint();
     {
         let picker = h.app().gfx_picker.as_ref().expect("Cape picker open");
         let files = picker.entry_files();
@@ -450,7 +450,7 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
     }
     save_app_screenshot(&mut h, "m49-f-cape-picker.png");
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
 }
 
 // ---------------------------------------------------------------------------
@@ -765,8 +765,8 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let _ = item_key;
     let _ = class_key;
@@ -803,8 +803,8 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             key: key.clone(),
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = w2_editor(&h, &doc);
         assert!(
             editor.fields.contains_key(&FieldPath::new("extra_int")),
@@ -833,13 +833,13 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             path: int_path.clone(),
             value: 42,
         }));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(&h, table, key, "extra_int", &Value::Int(42));
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(&h, table, key, "extra_int", &Value::Int(0));
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(&h, table, key, "extra_int", &Value::Int(42));
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -847,13 +847,13 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             value: "saved".into(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(&h, table, key, "extra_str", &Value::Str("saved".into()));
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(&h, table, key, "extra_str", &Value::Str(String::new()));
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(&h, table, key, "extra_str", &Value::Str("saved".into()));
         checks.push((
             (*table).to_owned(),
@@ -895,7 +895,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
                 path: int_path.clone(),
                 value: 77,
             }));
-            let _ = h.render();
+            h.paint();
             m49h_assert_record_value(
                 &h,
                 "skill_masters",
@@ -904,7 +904,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
                 &Value::Int(77),
             );
             h.send(Msg::Menu(MenuMsg::Undo));
-            let _ = h.render();
+            h.paint();
             m49h_assert_record_value(
                 &h,
                 "skill_masters",
@@ -913,14 +913,14 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
                 &Value::Int(0),
             );
             h.send(Msg::Menu(MenuMsg::Redo));
-            let _ = h.render();
+            h.paint();
             h.send(Msg::Editor(EditorMsg::Str {
                 doc: doc.clone(),
                 path: str_path.clone(),
                 value: "extra".into(),
                 coalesce: false,
             }));
-            let _ = h.render();
+            h.paint();
             m49h_assert_record_value(
                 &h,
                 "skill_masters",
@@ -929,7 +929,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
                 &Value::Str("extra".into()),
             );
             h.send(Msg::Menu(MenuMsg::Undo));
-            let _ = h.render();
+            h.paint();
             m49h_assert_record_value(
                 &h,
                 "skill_masters",
@@ -938,7 +938,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
                 &Value::Str(String::new()),
             );
             h.send(Msg::Menu(MenuMsg::Redo));
-            let _ = h.render();
+            h.paint();
             checks.push((
                 "skill_masters".to_owned(),
                 key.clone(),
@@ -985,15 +985,15 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
                 col: int_col,
                 text: "66".into(),
             }));
-            let _ = h.render();
+            h.paint();
             let int_value_path = format!("{value_base}.extra_int");
             let str_value_path = format!("{value_base}.extra_str");
             m49h_assert_record_value(&h, table, key, &int_value_path, &Value::Int(66));
             h.send(Msg::Menu(MenuMsg::Undo));
-            let _ = h.render();
+            h.paint();
             m49h_assert_record_value(&h, table, key, &int_value_path, &Value::Int(0));
             h.send(Msg::Menu(MenuMsg::Redo));
-            let _ = h.render();
+            h.paint();
             h.send(Msg::Editor(EditorMsg::Cell {
                 doc: doc.clone(),
                 path: FieldPath::new(grid_path),
@@ -1001,13 +1001,13 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
                 col: str_col,
                 text: "cell".into(),
             }));
-            let _ = h.render();
+            h.paint();
             m49h_assert_record_value(&h, table, key, &str_value_path, &Value::Str("cell".into()));
             h.send(Msg::Menu(MenuMsg::Undo));
-            let _ = h.render();
+            h.paint();
             m49h_assert_record_value(&h, table, key, &str_value_path, &Value::Str(String::new()));
             h.send(Msg::Menu(MenuMsg::Redo));
-            let _ = h.render();
+            h.paint();
             checks.push((
                 (*table).to_owned(),
                 key.clone(),
@@ -1029,8 +1029,8 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
         key: m49h_key("npc_a"),
     };
     h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     for (table, scalar_prefix, grid_path, value_base) in [
         ("drops", "drops[0]", "drops[0].drops", "drops[0].drops[0]"),
         ("talk", "talk[0]", "talk[0].messages", "talk[0].messages[0]"),
@@ -1040,7 +1040,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &npc_doc,
             if table == "drops" { "Drops" } else { "Talk" },
         );
-        let _ = h.render();
+        h.paint();
         let editor = w2_editor(&h, &npc_doc);
         let int_path = FieldPath::new(format!("{scalar_prefix}.extra_int"));
         let str_path = FieldPath::new(format!("{scalar_prefix}.extra_str"));
@@ -1065,7 +1065,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             path: int_path.clone(),
             value: 55,
         }));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(
             &h,
             "npcs",
@@ -1074,7 +1074,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Int(55),
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(
             &h,
             "npcs",
@@ -1083,14 +1083,14 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Int(0),
         );
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Editor(EditorMsg::Str {
             doc: npc_doc.clone(),
             path: str_path.clone(),
             value: "att".into(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(
             &h,
             "npcs",
@@ -1099,7 +1099,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Str("att".into()),
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(
             &h,
             "npcs",
@@ -1108,7 +1108,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Str(String::new()),
         );
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         checks.push((
             "npcs".to_owned(),
             m49h_key("npc_a"),
@@ -1153,7 +1153,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             col: int_col,
             text: "33".into(),
         }));
-        let _ = h.render();
+        h.paint();
         let int_value_path = format!("{value_base}.extra_int");
         let str_value_path = format!("{value_base}.extra_str");
         m49h_assert_record_value(
@@ -1164,7 +1164,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Int(33),
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(
             &h,
             "npcs",
@@ -1173,7 +1173,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Int(0),
         );
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Editor(EditorMsg::Cell {
             doc: npc_doc.clone(),
             path: FieldPath::new(grid_path),
@@ -1181,7 +1181,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             col: str_col,
             text: "msg".into(),
         }));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(
             &h,
             "npcs",
@@ -1190,7 +1190,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Str("msg".into()),
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         m49h_assert_record_value(
             &h,
             "npcs",
@@ -1199,7 +1199,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             &Value::Str(String::new()),
         );
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         checks.push((
             "npcs".to_owned(),
             m49h_key("npc_a"),
@@ -1216,8 +1216,8 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
 
     // Save and reload from disk: every added field is stored in record TOML.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     drop(h);
     drop(hooks);
     let root = project_dir.to_string_lossy().into_owned();
@@ -1260,19 +1260,19 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let shop_key = m49h_key("shop_a");
     let doc = DocKey::Record {
         table: "shops".to_owned(),
         key: shop_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &doc, "Trades");
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     let md = editor
         .master_details
@@ -1315,7 +1315,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         path: FieldPath::new("trades[0].buy_price"),
         value: 250,
     }));
-    let _ = h.render();
+    h.paint();
     m49h_assert_record_value(
         &h,
         "shops",
@@ -1324,7 +1324,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         &Value::Int(250),
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     m49h_assert_record_value(
         &h,
         "shops",
@@ -1338,8 +1338,8 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         key: m49h_key("master_a"),
     };
     h.send(Msg::Document(DocumentMsg::Open(master_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &master_doc);
     let list_path = FieldPath::new("skills");
     let button = editor
@@ -1353,8 +1353,8 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         .expect("required spells button");
     assert!(h.ui()[button].caption().starts_with("Required spells ("));
     h.click_widget(button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let modal = h
         .app()
         .documents
@@ -1383,7 +1383,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         doc: master_doc.clone(),
         text: "Heal".into(),
     }));
-    let _ = h.render();
+    h.paint();
     let filtered = h
         .app()
         .documents
@@ -1410,14 +1410,14 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         row: 0,
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::RefListResult {
         doc: master_doc.clone(),
         result: bevel::ModalResult::Ok,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     m49h_assert_record_value(
         &h,
         "skill_masters",
@@ -1550,8 +1550,8 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
         }
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
         if let Some(grid) = h
             .app()
@@ -1569,11 +1569,11 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
             path: FieldPath::new("skills"),
             row: master_row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, name);
         let editor = w2_editor(&h, &doc);
         let violations = editor.layout_violations(h.ui(), 4);
@@ -1617,12 +1617,12 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let shop_doc = m47_v1_open_record(&mut h, "shops", &shop_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &shop_doc);
     let trades = editor
         .grids
@@ -1638,8 +1638,8 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
 
     let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
     select_doc_tab(&mut h, &npc_doc, "Drops");
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &npc_doc);
     let drops_grid = editor
         .grids
@@ -1653,8 +1653,8 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
     if h.ui()[drops_grid].rows() > 0 {
         h.ui()[drops_grid].select(Some((0, 0)));
     }
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     save_app_screenshot(&mut h, "m49-h-table-extra-fields.png");
     drop(h);
     set_startup_path_for_test(None);
@@ -1711,8 +1711,8 @@ fn m49_j_preset_game_ranges_show_narrowed_label_and_problem_warning() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // The out-of-range value loaded and is kept as 150 in the project model.
     assert_eq!(
@@ -1728,10 +1728,10 @@ fn m49_j_preset_game_ranges_show_narrowed_label_and_problem_warning() {
 
     let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
     select_doc_tab(&mut h, &doc, "Talk");
-    let _ = h.render();
+    h.paint();
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &doc);
-    let _ = h.render();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     let rate_range = editor
         .range_label(&FieldPath::new("talk[0].rate"))
@@ -1846,8 +1846,8 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let target = RecordRef::new("npcs", npc_key.clone());
     let value = |h: &Harness<App>, path: &str| {
@@ -1885,7 +1885,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     // capacity as its spin range and the game range still in the label.
     let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
     select_doc_tab(&mut h, &doc, "Talk");
-    let _ = h.render();
+    h.paint();
     let rate_path = FieldPath::new("talk[0].rate");
     let rate_spin = {
         let editor = w2_editor(&h, &doc);
@@ -1912,7 +1912,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     // Drop rate 64005 in the Drops grid displays as stored and is marked in
     // the error colour like a broken reference cell, with the warning tooltip.
     select_doc_tab(&mut h, &doc, "Drops");
-    let _ = h.render();
+    h.paint();
     let (drops_grid, rate_col) = {
         let editor = w2_editor(&h, &doc);
         let drops = editor
@@ -1945,30 +1945,30 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     // Screenshot of the marked talk rate field with its warning tooltip shown.
     select_doc_tab(&mut h, &doc, "Talk");
     w2_scroll_top(&mut h, &doc);
-    let _ = h.render();
+    h.paint();
     let rect = h.widget_rect(rate_spin).expect("talk rate spin visible");
     h.pointer_move(Point::new(
         rect.x + rect.width / 2,
         rect.y + rect.height / 2,
     ));
     h.run_timers_after(Duration::from_millis(700));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui().has_tooltip(), "warning tooltip is shown");
     assert_eq!(h.ui().tooltip_text(), Some(talk_tooltip));
     save_app_screenshot(&mut h, "m49-l-out-of-range-tooltip.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 
     // Opening, rendering and tabbing through leaves the stored value intact
     // and saving an untouched record keeps its TOML byte-identical.
     h.focus_widget(rate_spin);
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(value(&h, "talk[0].rate"), Value::Int(150));
     assert_eq!(value(&h, "drops[0].drops[0].rate"), Value::Int(64005));
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         fs::read(&npc_file).expect("read saved NPC record TOML"),
         untouched_toml,
@@ -1998,11 +1998,11 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     // Clicking the Problems row opens the record, switches to the field's tab
     // and focuses the out-of-range widget.
     h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
+    h.paint();
     let talk_row = find_warning_row(&h, "talk", 0, "rate");
     h.send(Msg::Problems(ProblemsMsg::Activate(talk_row)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     assert_eq!(editor.active_tab_caption(), "Talk");
     let FieldBinding::IntSpin {
@@ -2023,7 +2023,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
 
     // Spinning from the out-of-range value moves one step from the stored value.
     h.press_key(InputKey::Up, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(value(&h, "talk[0].rate"), Value::Int(151));
     assert_eq!(h.ui()[focused_spin].get_value(), 151);
     assert_eq!(
@@ -2040,7 +2040,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     }
     h.type_text("180");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(value(&h, "talk[0].rate"), Value::Int(180));
     assert_eq!(h.ui()[focused_spin].get_value(), 180);
     assert_eq!(
@@ -2062,7 +2062,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     // Typing beyond the encoding capacity in a grid cell is rejected as before
     // and the stored value is kept.
     select_doc_tab(&mut h, &doc, "Drops");
-    let _ = h.render();
+    h.paint();
     let (drops_grid, rate_col) = {
         let editor = w2_editor(&h, &doc);
         let drops = editor
@@ -2086,7 +2086,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     h.press_key(InputKey::Enter, Modifiers::NONE);
     h.type_text("64009");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         value(&h, "drops[0].drops[0].rate"),
         Value::Int(64005),

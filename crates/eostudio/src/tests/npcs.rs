@@ -701,8 +701,8 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         key: npc_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (sprites, visible) = npc_preview_state(&mut h, &doc);
     assert!(sprites > 0, "NPC preview scene has sprites after opening");
     assert!(visible, "NPC preview sprite is visible");
@@ -717,7 +717,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         doc: doc.clone(),
         width: 1200,
     }));
-    let _ = h.render();
+    h.paint();
     let (sprites, visible) = npc_preview_state(&mut h, &doc);
     assert!(
         sprites > 0,
@@ -728,7 +728,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         doc: doc.clone(),
         width: 850,
     }));
-    let _ = h.render();
+    h.paint();
 
     let (initial_help, grid, columns, summary) = {
         let document = h
@@ -819,7 +819,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         0,
         "single Drops list tab needs no vertical scroll at 1100x720"
     );
-    let _ = h.render();
+    h.paint();
 
     // A focused grid shows the selected column's schema field help, not the list help.
     let drops_path = FieldPath::new("drops[0].drops");
@@ -884,8 +884,8 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         })
         .expect("Simulate Drops button");
     h.click_widget(simulate_button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().expect("project").project.is_dirty(),
         before_dirty,
@@ -969,7 +969,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
             key: high_key,
         };
         h.send(Msg::Document(DocumentMsg::Open(high_doc.clone())));
-        let _ = h.render();
+        h.paint();
         select_doc_tab(&mut h, &high_doc, "Drops");
         let caption = {
             let document = h
@@ -999,7 +999,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
             key: talk_key,
         };
         h.send(Msg::Document(DocumentMsg::Open(talk_doc.clone())));
-        let _ = h.render();
+        h.paint();
         select_doc_tab(&mut h, &talk_doc, "Talk");
         let rate_widget = {
             let document = h
@@ -1066,7 +1066,7 @@ fn npc_preview_updates_on_graphic_edit_and_undo() {
         key: npc_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    h.render();
+    h.paint();
     let (preview_viewport, initial_src) = {
         let document = h
             .app()
@@ -1187,8 +1187,8 @@ fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
         key: npc_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let viewport = {
         let editor = h
             .app()
@@ -1351,7 +1351,7 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
         key: key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (boss_widget, child_widget, field_order) = {
         let editor = h
             .app()
@@ -1406,7 +1406,7 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
     // Picking None writes 0; picking Boss writes 1. Merely opening or
     // refreshing the editor leaves a stored 2 untouched.
     for _ in 0..3 {
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(value(&h, "boss"), Value::Int(2));
     h.send(Msg::Editor(EditorMsg::Int {
@@ -1414,7 +1414,7 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
         path: FieldPath::new("boss"),
         value: 0,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(value(&h, "boss"), Value::Int(0));
     assert_eq!(value(&h, "child"), Value::Int(1));
     assert_eq!(h.ui()[boss_widget].text(), "None");
@@ -1423,12 +1423,12 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
         path: FieldPath::new("boss"),
         value: 1,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(value(&h, "boss"), Value::Int(1));
     assert_eq!(h.ui()[boss_widget].text(), "Boss");
     h.focus_widget(child_widget);
     h.press_key(BevelKey::Space, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(value(&h, "child"), Value::Int(0));
     assert!(!h.ui()[child_widget].is_checked());
 }
@@ -1515,7 +1515,7 @@ fn m46_r1_npc_associations_and_talk_remain_reachable() {
             key: npc_key.clone(),
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         select_doc_tab(&mut h, &doc, "General");
         let (field, captions) = {
             let editor = h
@@ -1582,7 +1582,7 @@ fn m46_r1_npc_associations_and_talk_remain_reachable() {
         key: talk_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(talk_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let captions = {
         let editor = h
             .app()
@@ -1717,8 +1717,8 @@ order = 999
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1400, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let project = (*h.app().open.as_ref().unwrap().project).clone();
     let source = h.app().bitmaps.clone().expect("bitmap source");
@@ -1752,7 +1752,7 @@ order = 999
             }
             assert!(Instant::now() < deadline, "NPC rows did not materialise");
             let _ = h.wait_for_message(Duration::from_millis(30));
-            let _ = h.render();
+            h.paint();
         }
     };
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -1796,7 +1796,7 @@ order = 999
     // Select Ancient Wraith so the tree scrolls to it, then capture it with
     // the NPCs section expanded. A pointer move over the tree syncs its scroll
     // range for the expanded rows before the programmatic selection.
-    let _ = h.render();
+    h.paint();
     let tree = h.app().project_tree;
     let tree_rect = h.widget_rect(tree).expect("project tree visible");
     h.pointer_move(Point::new(tree_rect.x + 20, tree_rect.y + 20));
@@ -1805,8 +1805,8 @@ order = 999
         .expect("Ancient Wraith tree node");
     h.focus_widget(tree);
     h.ui()[tree].select(Some(wraith_node));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     save_app_screenshot(&mut h, "m49-n-project-tree.png");
 
     // A normal NPC stays on its standing frame (no extra frames decode for it).
@@ -1897,7 +1897,7 @@ order = 999
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
     };
     wait_ref_icon(&mut h);
     let ref_icon = h
@@ -2008,7 +2008,7 @@ order = 999
         "Ancient Wraith pick list icon has visible pixels"
     );
     h.ui()[pick].select(Some(wraith_row));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m49-n-ref-picker.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open());
@@ -2016,7 +2016,7 @@ order = 999
     // The NPC preview falls back to the first visible frame for Ancient Wraith
     // and draws it translucent, the way the client draws its wraith graphics.
     let wraith_doc = m47_v1_open_record(&mut h, "npcs", &wraith_key);
-    let _ = h.render();
+    h.paint();
     let wraith_viewport = {
         let editor = w2_editor(&h, &wraith_doc);
         let RecordPreview::Npc(preview) = editor.preview.as_ref().expect("NPC preview") else {
@@ -2072,8 +2072,8 @@ fn r5_drops_and_talk_hide_the_empty_help_strip() {
         if !m47_v1_select_tab(&mut h, &doc, tab) {
             continue;
         }
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = w2_editor(&h, &doc);
         let root = h.widget_rect(editor.root).expect("editor root");
         let scroll = h.widget_rect(editor.scroll).expect("tab body");
@@ -2087,8 +2087,8 @@ fn r5_drops_and_talk_hide_the_empty_help_strip() {
         );
         if let Some(grid) = editor.grids.get(&FieldPath::new(grid_path)).map(|g| g.grid) {
             h.focus_widget(grid);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             let editor = w2_editor(&h, &doc);
             let help = h
                 .widget_rect(editor.help_pane)
@@ -2102,8 +2102,8 @@ fn r5_drops_and_talk_hide_the_empty_help_strip() {
         // Leaving focus on the tab control returns to the empty help state.
         if let Some(pages) = editor.pages {
             h.focus_widget(pages);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             assert!(
                 h.widget_rect(w2_editor(&h, &doc).help_pane).is_none(),
                 "{tab}: the help strip hides again when nothing has help"
@@ -2128,7 +2128,7 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
         w2_settle_thumbs(&mut h);
         select_doc_tab(&mut h, &doc, "Drops");
         w2_scroll_top(&mut h, &doc);
-        let _ = h.render();
+        h.paint();
         assert_editor_layout_fits(&mut h, &doc, &format!("NPC drops {size}"));
 
         // One clear drop explanation, never the old contradicting pair.
@@ -2177,8 +2177,8 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
             "{size}: Simulate Drops is visible above the help strip: {simulate_rect:?} in {scroll_rect:?}"
         );
         h.click_widget(simulate);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_editor_layout_fits(&mut h, &doc, &format!("NPC drops simulated {size}"));
 
         let editor = w2_editor(&h, &doc);
@@ -2269,7 +2269,7 @@ fn r3_quest_behaviour_number_without_a_quest_file_reads_plainly() {
         key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     select_doc_tab(&mut h, &doc, "General");
     let field = {
         let editor = h

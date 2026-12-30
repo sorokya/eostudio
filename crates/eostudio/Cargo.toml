@@ -38,5 +38,6 @@ notify.workspace = true
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
+eostudio-core = { path = "../eostudio-core", features = ["test-no-sync"] }
 eostudio-testdata = { path = "../eostudio-testdata" }
 png = { workspace = true }

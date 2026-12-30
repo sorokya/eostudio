@@ -227,6 +227,9 @@ fn wait_git_idle(h: &mut Harness<App>) {
 
 fn start_app(project_dir: &Path, config: &Path) -> (TestHooks, Harness<App>) {
     fs::create_dir_all(config).expect("create test config dir");
+    // Git tests drive Changed on Disk messages explicitly; a live watcher would race
+    // them (and fire late on slower machines).
+    crate::watch::set_watching_off_for_test(true);
     let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_project(&mut h, project_dir);
@@ -470,8 +473,8 @@ fn git_history_and_semantic_diff_documents() {
         history.commits.len()
     };
     assert_eq!(history_len, 2);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let document = h
             .app()
@@ -534,7 +537,7 @@ fn git_history_and_semantic_diff_documents() {
                 .any(|field| field.field == "graphic_id")
         );
     }
-    let _ = h.render();
+    h.paint();
     let diff_detail = h
         .widgets::<Label>()
         .into_iter()
@@ -580,7 +583,7 @@ fn git_history_and_semantic_diff_documents() {
             map.scene_lines
         );
     }
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m10-b-map-diff.png");
     h.send(Msg::Git(GitMsg::DiffMapSide {
         doc: map_key.clone(),
@@ -599,7 +602,7 @@ fn git_history_and_semantic_diff_documents() {
         assert!(map.show_before);
         assert!(map.scene_lines >= 30);
     }
-    let _ = h.render();
+    h.paint();
 
     // Quest and client text render as unified text diffs.
     for (path, removed, added) in [
@@ -721,7 +724,7 @@ fn start_page_git_state_waits_for_discovery_and_refreshes_immediately() {
     let (_hooks, mut h) = start_app(&project_dir, &config);
     let page = h.app().start_page.clone().expect("start page");
     h.send(Msg::Git(GitMsg::TestGitAvailable(false)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().start_state.model.git,
         Some(crate::shell::start::GitSummary::NoRepo {
@@ -814,7 +817,7 @@ fn git_editor_context_menu_offers_record_history() {
         key: Key::new("wooden_sword").expect("key"),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc)));
-    let _ = h.render();
+    h.paint();
     let editor_root = h
         .app()
         .documents
@@ -824,7 +827,7 @@ fn git_editor_context_menu_offers_record_history() {
         .map(|editor| editor.root)
         .expect("record editor root");
     let rect = h.widget_rect(editor_root).expect("editor visible");
-    let _ = h.render();
+    h.paint();
     h.right_click(Point::new(
         rect.x + rect.width / 2,
         rect.y + rect.height / 2,
@@ -1072,7 +1075,7 @@ fn m10_b_screenshots_git_panel_record_and_map_diff() {
     let (_hooks, mut h) = start_app(&repo, &config);
     let panel = h.app().git_panel;
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m10-b-git-panel.png");
 
     let record_path = h
@@ -1089,7 +1092,7 @@ fn m10_b_screenshots_git_panel_record_and_map_diff() {
         to: None,
     };
     h.send(Msg::Document(DocumentMsg::Open(record_key)));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m10-b-record-diff.png");
 
     let map_path = h
@@ -1106,7 +1109,7 @@ fn m10_b_screenshots_git_panel_record_and_map_diff() {
         to: None,
     };
     h.send(Msg::Document(DocumentMsg::Open(map_key)));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m10-b-map-diff.png");
 }
 
@@ -1218,7 +1221,7 @@ fn polish1_record_diff_uses_editor_display_and_map_diff_has_one_summary() {
             to: None,
         };
         h.send(Msg::Document(DocumentMsg::Open(key.clone())));
-        let _ = h.render();
+        h.paint();
         key
     };
 
@@ -1370,7 +1373,7 @@ fn record_diff_shows_time_unit_label() {
         to: None,
     };
     h.send(Msg::Document(DocumentMsg::Open(diff_key.clone())));
-    let _ = h.render();
+    h.paint();
     let document = h
         .app()
         .documents
@@ -1530,8 +1533,8 @@ fn polish1_screenshots_record_diff_and_map_diff() {
         to: None,
     };
     h.send(Msg::Document(DocumentMsg::Open(item_diff.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let document = h
             .app()
@@ -1588,8 +1591,8 @@ fn polish1_screenshots_record_diff_and_map_diff() {
         to: None,
     };
     h.send(Msg::Document(DocumentMsg::Open(map_diff.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     save_app_screenshot(&mut h, "polish1-map-diff.png");
 }
 
@@ -1610,8 +1613,8 @@ fn w5_git_history_list_columns_fill_both_sizes() {
             action: TreeAction::History,
             node_key: "record:items:wooden_sword".to_owned(),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let list = h
             .app()
             .documents
@@ -1649,6 +1652,7 @@ fn start_app_sized(
     height: u32,
 ) -> (TestHooks, Harness<App>) {
     fs::create_dir_all(config).expect("create test config dir");
+    crate::watch::set_watching_off_for_test(true);
     let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let main_form = h.app().form;
@@ -1671,7 +1675,7 @@ fn r5_git_panel_shows_several_rows_at_1024() {
     wait_git_idle(&mut h);
     let panel = h.app().git_panel;
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     let list = h.app().git.widgets.list;
     let rect = h.widget_rect(list).expect("Git list visible at 1024");
     let row_h = h.ui()[list].fixed_row_height().unwrap_or(18);
@@ -1759,7 +1763,7 @@ fn git_panel_states_explain_and_disable_actions() {
 
     // Network operations without a remote give a plain reason and Output details link.
     h.send(Msg::Git(GitMsg::Push));
-    let _ = h.render();
+    h.paint();
     let caption = h.ui()[notice].caption().to_owned();
     assert!(
         caption.contains("no remote repository is configured"),
@@ -1770,7 +1774,7 @@ fn git_panel_states_explain_and_disable_actions() {
 
     // Git missing disables pull/push/fetch and says so plainly.
     h.send(Msg::Git(GitMsg::TestGitAvailable(false)));
-    let _ = h.render();
+    h.paint();
     let caption = h.ui()[notice].caption().to_owned();
     assert!(
         caption.contains("Git is not installed"),
@@ -1797,15 +1801,15 @@ fn ux_dialogs_git_state_screens() {
         let (_hooks, mut h) = start_app_sized(&repo, &config, width, height);
         let panel = h.app().git_panel;
         h.ui().activate_panel(panel);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-clean.png"));
 
         edit_working_tree(&mut project);
         save_project(&mut project, &repo);
         h.send(Msg::Git(GitMsg::Refresh));
         wait_git_idle(&mut h);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-changes.png"));
 
         h.send(Msg::Git(GitMsg::StageAll));
@@ -1816,11 +1820,11 @@ fn ux_dialogs_git_state_screens() {
         h.send(Msg::Git(GitMsg::CommitMessage(
             "Update project data".to_owned(),
         )));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-ready.png"));
 
         h.send(Msg::Git(GitMsg::TestGitAvailable(false)));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-missing.png"));
 
         // Conflict state.
@@ -1842,8 +1846,8 @@ fn ux_dialogs_git_state_screens() {
         let (_hooks, mut h) = start_app_sized(&repo, &config, width, height);
         let panel = h.app().git_panel;
         h.ui().activate_panel(panel);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let notice = h.app().git.widgets.notice_label;
         let caption = h.ui()[notice].caption().to_owned();
         assert!(caption.contains("Merge conflict"), "{caption}");
@@ -1875,7 +1879,7 @@ fn w3_branch_dialogs_have_guidance_before_typing_and_disable_empty_switch() {
     // Only "main" exists: Switch Branch has nothing selectable and no
     // highlighted empty combo.
     h.send(Msg::Menu(MenuMsg::GitSwitchBranch));
-    let _ = h.render();
+    h.paint();
     let (combo, validation, ok) = {
         let dialog = h.app().git.dialog.as_ref().expect("switch dialog");
         (
@@ -1895,11 +1899,11 @@ fn w3_branch_dialogs_have_guidance_before_typing_and_disable_empty_switch() {
         kind: GitBranchDialogKind::Switch,
         result: ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
 
     // New Branch shows guidance until the user types, then validates.
     h.send(Msg::Menu(MenuMsg::GitNewBranch));
-    let _ = h.render();
+    h.paint();
     let (validation, ok) = {
         let dialog = h.app().git.dialog.as_ref().expect("new branch dialog");
         (dialog.validation, dialog.ok)
@@ -1911,15 +1915,15 @@ fn w3_branch_dialogs_have_guidance_before_typing_and_disable_empty_switch() {
     );
     assert!(!h.ui()[ok].is_enabled(), "OK starts disabled");
     h.send(Msg::Git(GitMsg::BranchDialogText("topic".to_owned())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[validation].caption(), "Branch name is available.");
     assert!(h.ui()[ok].is_enabled());
     h.send(Msg::Git(GitMsg::BranchDialogText("bad name".to_owned())));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[validation].caption().contains("characters git"));
     assert!(!h.ui()[ok].is_enabled());
     h.send(Msg::Git(GitMsg::BranchDialogText("main".to_owned())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[validation].caption(),
         "A branch named main already exists."
@@ -1929,7 +1933,7 @@ fn w3_branch_dialogs_have_guidance_before_typing_and_disable_empty_switch() {
         kind: GitBranchDialogKind::New,
         result: ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn visible_button(h: &Harness<App>, caption: &str) -> Option<Handle<Button<Msg>>> {
@@ -1945,7 +1949,7 @@ fn click_button(h: &mut Harness<App>, caption: &str) -> bool {
         return false;
     };
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     true
 }
 
@@ -1955,7 +1959,7 @@ fn open_record_doc(h: &mut Harness<App>, table: &str, key: &str) -> DocKey {
         key: Key::new(key).expect("key"),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     doc
 }
 
@@ -1966,7 +1970,7 @@ fn edit_record_name(h: &mut Harness<App>, doc: &DocKey, name: &str) {
         value: name.to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn record_name_in_app(h: &Harness<App>, key: &str) -> Option<String> {
@@ -2023,7 +2027,7 @@ fn git_commit_unsaved_prompt_cancel_and_commit_without_saving() {
         "Commit staged item".to_owned(),
     )));
     h.send(Msg::Git(GitMsg::Commit));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().git.confirm_dialog.is_some(),
         "prompt opens for unsaved edits"
@@ -2044,7 +2048,7 @@ fn git_commit_unsaved_prompt_cancel_and_commit_without_saving() {
     );
 
     h.send(Msg::Git(GitMsg::Commit));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Commit Without Saving"));
     wait_until(&mut h, "commit without saving finishes", |app| {
         app.git.status_task.is_none()
@@ -2086,7 +2090,7 @@ fn git_commit_unsaved_prompt_save_and_commit_includes_edits() {
         "Save screen edit".to_owned(),
     )));
     h.send(Msg::Git(GitMsg::Commit));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Save and Commit"));
     wait_until(&mut h, "save and commit finishes", |app| {
         app.git.status_task.is_none()
@@ -2137,7 +2141,7 @@ fn git_switch_branch_unsaved_prompt_discards_and_reloads_tabs() {
     h.send(Msg::Git(GitMsg::SwitchBranch {
         name: "topic".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_some());
     assert!(wait_dialog_button(&h, "Save"));
     assert!(wait_dialog_button(&h, "Discard Changes"));
@@ -2152,7 +2156,7 @@ fn git_switch_branch_unsaved_prompt_discards_and_reloads_tabs() {
     h.send(Msg::Git(GitMsg::SwitchBranch {
         name: "topic".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
     wait_until(&mut h, "branch switched and reloaded", |app| {
         app.git.status_task.is_none()
@@ -2217,7 +2221,7 @@ fn git_pull_unsaved_prompt_discard_and_save_with_local_bare_remote() {
     let doc = open_record_doc(&mut h, "items", "wooden_sword");
     edit_record_name(&mut h, &doc, "Local Screen");
     h.send(Msg::Git(GitMsg::Pull));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_some());
     assert!(wait_dialog_button(&h, "Save"));
     assert!(wait_dialog_button(&h, "Discard Changes"));
@@ -2231,7 +2235,7 @@ fn git_pull_unsaved_prompt_discard_and_save_with_local_bare_remote() {
     );
 
     h.send(Msg::Git(GitMsg::Pull));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
     wait_until(&mut h, "pull completes and reloads", |app| {
         app.git.network_task.is_none()
@@ -2261,7 +2265,7 @@ fn git_pull_unsaved_prompt_discard_and_save_with_local_bare_remote() {
     git_commit_all(&repo_a, "remote change two");
     git_ok(Some(&repo_a), &["push"]);
     h.send(Msg::Git(GitMsg::Pull));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Save"));
     wait_until(&mut h, "save then pull completes", |app| {
         app.git.network_task.is_none()
@@ -2340,7 +2344,7 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
     wait_git_idle(&mut h);
     let panel = h.app().git_panel;
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.operation.merge_in_progress());
     let notice = h.app().git.widgets.notice_label;
     let caption = h.ui()[notice].caption().to_owned();
@@ -2395,7 +2399,7 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
         row: row_index,
         point: Point::new(20, 10),
     }));
-    let _ = h.render();
+    h.paint();
     let items: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -2408,13 +2412,13 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
         );
     }
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Open File opens the project editor/diff document for the path.
     h.send(Msg::Git(GitMsg::OpenFile {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -2427,7 +2431,7 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
     h.send(Msg::Git(GitMsg::MarkResolved {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.notice.contains("merge conflict markers"));
     assert!(row_for(h.app(), "client/help/faq.txt").file.conflicted);
 
@@ -2435,7 +2439,7 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
     h.send(Msg::Git(GitMsg::UseMine {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         fs::read_to_string(repo.join("client/help/faq.txt")).unwrap(),
         "main\n"
@@ -2443,7 +2447,7 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
     h.send(Msg::Git(GitMsg::UseTheirs {
         path: "passthrough/server/image.png".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         fs::read(repo.join("passthrough/server/image.png")).unwrap(),
         b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfeature"
@@ -2452,20 +2456,20 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
     h.send(Msg::Git(GitMsg::UseMine {
         path: "passthrough/server/del_them.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(!repo.join("passthrough/server/del_them.txt").exists());
     // del_us was deleted by them, so keeping theirs deletes it.
     h.send(Msg::Git(GitMsg::UseTheirs {
         path: "passthrough/server/del_us.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(!repo.join("passthrough/server/del_us.txt").exists());
     // Both-added: edit it manually and mark as resolved.
     write_conflict_file(&repo, "passthrough/server/added.txt", b"merged added\n");
     h.send(Msg::Git(GitMsg::MarkResolved {
         path: "passthrough/server/added.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     wait_git_idle(&mut h);
     let status = git_ok(Some(&repo), &["status", "--porcelain"]);
     assert!(
@@ -2520,7 +2524,7 @@ fn git_stage_all_refuses_conflict_markers_and_stages_rest() {
     wait_git_idle(&mut h);
     h.send(Msg::Git(GitMsg::StageAll));
     wait_git_idle(&mut h);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().git.notice.contains("merge conflict markers"),
         "plain refusal: {:?}",
@@ -2555,9 +2559,9 @@ fn git_abort_merge_confirmation_and_restore() {
     wait_git_idle(&mut h);
     let panel = h.app().git_panel;
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Git(GitMsg::AbortMerge));
-    let _ = h.render();
+    h.paint();
     let detail_handle = h
         .app()
         .git
@@ -2574,7 +2578,7 @@ fn git_abort_merge_confirmation_and_restore() {
     assert!(h.app().git.operation.merge_in_progress());
 
     h.send(Msg::Git(GitMsg::AbortMerge));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Abort Merge"));
     wait_until(&mut h, "merge aborted", |app| {
         app.git.status_task.is_none()
@@ -2695,7 +2699,7 @@ fn git_discard_changes_row_confirm_names_display_name_and_reloads_tab() {
     wait_git_idle(&mut h);
     let panel = h.app().git_panel;
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     let doc = open_record_doc(&mut h, "items", "wooden_sword");
     assert_eq!(editor_name_text(&mut h, &doc), "Disk Sword");
     let row = row_for(h.app(), "items/wooden_sword.toml").clone();
@@ -2713,7 +2717,7 @@ fn git_discard_changes_row_confirm_names_display_name_and_reloads_tab() {
         row: row_index,
         point: Point::new(20, 10),
     }));
-    let _ = h.render();
+    h.paint();
     let items: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -2724,12 +2728,12 @@ fn git_discard_changes_row_confirm_names_display_name_and_reloads_tab() {
         "{items:?}"
     );
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Git(GitMsg::DiscardChanges {
         path: "items/wooden_sword.toml".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let heading_handle = h
         .app()
         .git
@@ -2756,7 +2760,7 @@ fn git_discard_changes_row_confirm_names_display_name_and_reloads_tab() {
     h.send(Msg::Git(GitMsg::DiscardChanges {
         path: "items/wooden_sword.toml".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
     wait_until(&mut h, "discard reloads project", |app| {
         app.git.status_task.is_none()
@@ -2790,13 +2794,13 @@ fn r2_git_conflict_panel_screenshots() {
         wait_git_idle(&mut h);
         let panel = h.app().git_panel;
         h.ui().activate_panel(panel);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-git-{label}-conflict.png"));
 
         h.send(Msg::Git(GitMsg::AbortMerge));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-git-{label}-abort-confirm.png"));
     }
 }
@@ -2809,7 +2813,7 @@ fn git_conflict_actions_work_from_keyboard_alone() {
     wait_git_idle(&mut h);
     let panel = h.app().git_panel;
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     let list = h.app().git.widgets.list;
     let row_index = h
         .app()
@@ -2821,7 +2825,7 @@ fn git_conflict_actions_work_from_keyboard_alone() {
     h.ui()[list].select(Some(row_index));
     h.focus_widget(list);
     h.press_key(InputKey::ContextMenu, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let items: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -2833,7 +2837,7 @@ fn git_conflict_actions_work_from_keyboard_alone() {
         "context menu key opens the conflict actions: {items:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     let mine_all = h.app().git.widgets.use_mine_all_button;
     h.focus_widget(mine_all);
@@ -2852,10 +2856,10 @@ fn git_conflict_actions_work_from_keyboard_alone() {
     let abort = h.app().git.widgets.abort_merge_button;
     h.focus_widget(abort);
     h.press_key(InputKey::Space, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_some());
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_none());
     assert!(
         h.app().git.operation.merge_in_progress(),
@@ -2872,12 +2876,12 @@ fn git_resolve_prompt_saves_other_edits_but_not_conflicted_file() {
 
     let help_doc = DocKey::Text("help/faq.txt".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(help_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
         doc: help_doc.clone(),
         text: "unsaved help edit\n".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let item_doc = open_record_doc(&mut h, "items", "wooden_sword");
     edit_record_name(&mut h, &item_doc, "Saved Sword");
     let disk_before = fs::read_to_string(repo.join("client/help/faq.txt")).unwrap();
@@ -2886,7 +2890,7 @@ fn git_resolve_prompt_saves_other_edits_but_not_conflicted_file() {
     h.send(Msg::Git(GitMsg::UseMine {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let detail_handle = h
         .app()
         .git
@@ -2917,7 +2921,7 @@ fn git_resolve_prompt_saves_other_edits_but_not_conflicted_file() {
     h.send(Msg::Git(GitMsg::UseMine {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Save"));
     wait_git_idle(&mut h);
     let disk_item = fs::read_to_string(repo.join("items/wooden_sword.toml")).unwrap();
@@ -2953,7 +2957,7 @@ fn git_use_all_and_mark_resolved_prompt_for_unsaved_edits() {
     edit_record_name(&mut h, &doc, "Screen Sword");
 
     h.send(Msg::Git(GitMsg::UseMineAll));
-    let _ = h.render();
+    h.paint();
     let purpose = h
         .app()
         .git
@@ -2977,7 +2981,7 @@ fn git_use_all_and_mark_resolved_prompt_for_unsaved_edits() {
     h.send(Msg::Git(GitMsg::UseTheirs {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().git.confirm_dialog.as_ref().map(|d| d.purpose),
         Some(crate::shell::git_panel::GitConfirmPurpose::RunAction)
@@ -2986,7 +2990,7 @@ fn git_use_all_and_mark_resolved_prompt_for_unsaved_edits() {
     assert!(row_for(h.app(), "client/help/faq.txt").file.conflicted);
 
     h.send(Msg::Git(GitMsg::UseTheirsAll));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().git.confirm_dialog.as_ref().map(|d| d.purpose),
         Some(crate::shell::git_panel::GitConfirmPurpose::RunAction)
@@ -2997,7 +3001,7 @@ fn git_use_all_and_mark_resolved_prompt_for_unsaved_edits() {
     h.send(Msg::Git(GitMsg::MarkResolved {
         path: "passthrough/server/added.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_some());
     assert!(click_button(&mut h, "Cancel"));
     assert!(
@@ -3007,7 +3011,7 @@ fn git_use_all_and_mark_resolved_prompt_for_unsaved_edits() {
     );
 
     h.send(Msg::Git(GitMsg::UseMineAll));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
     wait_until(&mut h, "use all resolves after discard", |app| {
         app.git.status_task.is_none() && app.git.status.iter().all(|entry| !entry.conflicted)
@@ -3037,7 +3041,7 @@ fn git_discard_row_prompt_keeps_target_off_disk_when_saving() {
     edit_record_name(&mut h, &doc, "Screen Sword");
     let path = "items/wooden_sword.toml".to_owned();
     h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
-    let _ = h.render();
+    h.paint();
     let detail_handle = h
         .app()
         .git
@@ -3074,10 +3078,9 @@ fn git_discard_row_prompt_keeps_target_off_disk_when_saving() {
     );
 
     h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
-    let _ = h.render();
-    crate::shell::build::set_test_build_delay_ms(0);
+    h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
     wait_until(&mut h, "discard completes", |app| {
         app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.path != path)
@@ -3103,7 +3106,7 @@ fn git_abort_merge_prompts_for_unsaved_edits_before_confirming() {
     edit_record_name(&mut h, &doc, "Screen Sword");
 
     h.send(Msg::Git(GitMsg::AbortMerge));
-    let _ = h.render();
+    h.paint();
     let purpose = h
         .app()
         .git
@@ -3123,7 +3126,7 @@ fn git_abort_merge_prompts_for_unsaved_edits_before_confirming() {
     );
 
     h.send(Msg::Git(GitMsg::AbortMerge));
-    let _ = h.render();
+    h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
     let purpose = h
         .app()
@@ -3207,10 +3210,10 @@ fn git_discard_and_abort_escape_and_window_x_change_nothing() {
     wait_git_idle(&mut h);
     let path = "items/wooden_sword.toml".to_owned();
     h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_some());
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_none());
     assert!(
         fs::read_to_string(repo.join(&path))
@@ -3218,12 +3221,12 @@ fn git_discard_and_abort_escape_and_window_x_change_nothing() {
             .contains("Disk Sword")
     );
     h.send(Msg::Git(GitMsg::DiscardChanges { path: path.clone() }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Git(GitMsg::ConfirmResult {
         kind: GitConfirmKind::DiscardRow(path.clone()),
         result: ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_none());
     assert!(
         fs::read_to_string(repo.join(&path))
@@ -3236,20 +3239,20 @@ fn git_discard_and_abort_escape_and_window_x_change_nothing() {
     let (_hooks, mut h) = start_app(&repo, &config);
     wait_git_idle(&mut h);
     h.send(Msg::Git(GitMsg::AbortMerge));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_some());
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_none());
     assert!(repo.join(".git/MERGE_HEAD").exists());
     assert!(h.app().git.operation.merge_in_progress());
     h.send(Msg::Git(GitMsg::AbortMerge));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Git(GitMsg::ConfirmResult {
         kind: GitConfirmKind::AbortMerge,
         result: ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().git.confirm_dialog.is_none());
     assert!(repo.join(".git/MERGE_HEAD").exists());
     assert!(h.app().git.operation.merge_in_progress());
@@ -3423,7 +3426,7 @@ fn git_commit_save_continues_after_changed_on_disk_dialog() {
 
     h.send(Msg::Git(GitMsg::CommitMessage("Commit mine".to_owned())));
     h.send(Msg::Git(GitMsg::Commit));
-    let _ = h.render();
+    h.paint();
     assert!(wait_dialog_button(&h, "Save and Commit"));
     assert!(click_button(&mut h, "Save and Commit"));
     assert!(
@@ -3473,7 +3476,7 @@ fn git_action_save_continues_after_changed_on_disk_dialog() {
     h.send(Msg::Git(GitMsg::DiscardChanges {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(wait_dialog_button(&h, "Save"));
     assert!(click_button(&mut h, "Save"));
     assert!(
@@ -3559,7 +3562,7 @@ fn git_pull_keep_my_edits_then_save_asks_when_pull_changed_the_file() {
     assert!(h.app().git.confirm_dialog.is_none());
     // Saving now writes the same file the pull changed: ask first.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().changed_on_disk_dialog.is_some(),
         "Keep My Edits then Save asks when the pull changed the file"
@@ -3599,22 +3602,23 @@ fn git_reload_while_build_runs_closes_dialog_and_drops_old_build_result() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["items/wooden_sword.toml".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().changed_on_disk_dialog.is_some());
     // Start a build while the dialog is open (delayed so it is still running).
-    crate::shell::build::set_test_build_delay_ms(2000);
+    let repo_root = repo.to_string_lossy().into_owned();
+    crate::shell::build::set_test_build_delay_ms(&repo_root, 30_000);
     h.send(Msg::Menu(MenuMsg::BuildAll));
-    let _ = h.render();
+    h.paint();
     let had_build = h.app().build_state.active_token.is_some();
     assert!(had_build, "build started");
     // A Git action that discards unsaved edits reloads from disk.
     h.send(Msg::Git(GitMsg::DiscardChanges {
         path: "client/help/faq.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(wait_dialog_button(&h, "Discard Changes"));
     assert!(click_button(&mut h, "Discard Changes"));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().changed_on_disk_dialog.is_none(),
         "old dialog closed; output: {:?}; git notice: {:?}; confirm: {:?}",
@@ -3639,7 +3643,7 @@ fn git_reload_while_build_runs_closes_dialog_and_drops_old_build_result() {
     for _ in 0..25 {
         let _ = h.wait_for_message(Duration::from_millis(20));
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .documents
@@ -3711,15 +3715,15 @@ fn ctrl_enter_commits_only_inside_git_panel() {
                 .all(|entry| entry.staged.is_some() && !entry.untracked)
     });
     h.send(Msg::Git(GitMsg::CommitMessage("Key commit".to_owned())));
-    let _ = h.render();
+    h.paint();
 
     // Outside the Git panel Ctrl+Enter neither commits nor moves focus to the
     // commit message box.
     let tree = h.app().project_tree;
     h.focus_widget(tree);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(tree), "focus stays outside the Git panel");
     let message_edit = h.app().git.widgets.message_edit;
     assert!(!h.has_focus(message_edit));
@@ -3733,9 +3737,9 @@ fn ctrl_enter_commits_only_inside_git_panel() {
     // The message box is inside the Git panel: Ctrl+Enter commits.
     let git_panel = h.app().git_panel;
     h.ui().activate_panel(git_panel);
-    let _ = h.render();
+    h.paint();
     h.focus_widget(message_edit);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(message_edit), "message box has focus");
     h.press_key(InputKey::Enter, command_modifiers());
     wait_until(&mut h, "ctrl+enter commit", |app| {
@@ -3773,10 +3777,10 @@ fn ctrl_enter_commits_from_any_git_panel_control() {
     h.send(Msg::Git(GitMsg::CommitMessage("Panel commit".to_owned())));
     let git_panel = h.app().git_panel;
     h.ui().activate_panel(git_panel);
-    let _ = h.render();
+    h.paint();
     let list = h.app().git.widgets.list;
     h.focus_widget(list);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(list), "git list has focus");
     h.press_key(InputKey::Enter, command_modifiers());
     wait_until(&mut h, "ctrl+enter from git list", |app| {

@@ -114,8 +114,8 @@ fn open_paint(h: &mut Harness<App>, file: &str, id: u32) -> DocKey {
         id,
     };
     h.send(Msg::Document(DocumentMsg::Open(key.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     key
 }
 
@@ -167,7 +167,7 @@ fn paint_pixel_click(h: &mut Harness<App>, key: &DocKey, x: u32, y: u32) {
         local,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
 }
 
 fn check_no_help_tooltip(h: &mut Harness<App>, key: &DocKey) {
@@ -233,8 +233,8 @@ fn r3_paint_opens_new_layout_without_composite_or_frame_layers() {
     // Opening from the graphics library still works.
     let library = DocKey::Gfx("gfx024".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(library.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let row = {
         let index = doc_index(&h, &library);
         let gfx = h.app().documents[index].gfx.as_ref().expect("library");
@@ -252,13 +252,13 @@ fn r3_paint_opens_new_layout_without_composite_or_frame_layers() {
         doc: library.clone(),
         row,
     }));
-    let _ = h.render();
+    h.paint();
     let paint_button = h
         .find::<Button<Msg>>("Paint\u{2026}")
         .expect("Paint button");
     h.click_widget(paint_button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().documents.iter().any(|document| document.key == key));
 
     // A single-frame graphic shows no frame strip nor its splitter.
@@ -322,7 +322,7 @@ fn r3_paint_single_layer_round_trip_is_identical_and_writes_no_layer_file() {
     // Frame 0 of the 68x32 spell icon starts at (0,0).
     assert_eq!(pixel(&painted, 4, 5), [255, 0, 0, 255]);
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().documents[doc_index(&h, &key)].dirty);
     let root = h
         .app()
@@ -358,11 +358,11 @@ fn r3_paint_single_layer_round_trip_is_identical_and_writes_no_layer_file() {
     // Undo after Save restores the original bytes and marks the tab dirty
     // because it now differs from the saved state; Redo returns to the save point.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_png(&h, "gfx025", 101), original_png);
     assert!(h.app().documents[doc_index(&h, &key)].dirty);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_png(&h, "gfx025", 101), saved_png);
     assert!(!h.app().documents[doc_index(&h, &key)].dirty);
 }
@@ -385,7 +385,7 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
         doc: key.clone(),
         action: PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     let paint = paint_doc(&h, &key);
     assert_eq!(paint.layers.len(), 2);
     assert_eq!(paint.selected, 1);
@@ -415,7 +415,7 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
         local,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let flat = project_image(&h, "gfx021", frame.resource);
     assert_eq!(
         pixel(&flat, frame.rect.x + 1, frame.rect.y + 1),
@@ -427,7 +427,7 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
         doc: key.clone(),
         action: PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Paint(PaintMsg::HexChanged {
         doc: key.clone(),
         text: "#0000ff".to_owned(),
@@ -447,7 +447,7 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
         local,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers.len(), 3);
     let second = {
         let paint = paint_doc(&h, &key);
@@ -462,7 +462,7 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(!paint_doc(&h, &key).layers[2].visible);
     let hidden_flat = project_image(&h, "gfx021", frame.resource);
     assert_eq!(
@@ -473,7 +473,7 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
 
     // Save: layer files exist and reload preserves names, order and visibility.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let root = h
         .app()
         .open
@@ -526,8 +526,8 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
     );
     // Reopen the paint tab: the saved layers load again.
     h.send(Msg::Document(DocumentMsg::Open(key.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let paint = paint_doc(&h, &key);
     assert_eq!(paint.layers.len(), 3);
     assert_eq!(paint.layers[1].name, "Layer 1");
@@ -596,7 +596,7 @@ fn r3_paint_replacing_frame_in_app_drops_stale_layers_with_message() {
         doc: key.clone(),
         action: PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers.len(), 2);
     let frame = frame_snap(&h, &key, 0);
     let before_png = project_png(&h, "gfx021", frame.resource);
@@ -636,7 +636,7 @@ fn r3_paint_replacing_frame_in_app_drops_stale_layers_with_message() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers.len(), 1);
     assert_eq!(paint_doc(&h, &key).layers[0].name, "Background");
     let open = h.app().open.as_ref().unwrap();
@@ -674,7 +674,7 @@ fn r3_paint_undo_across_frames_switches_to_the_edited_frame() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 2);
     assert_eq!(
         paint_doc(&h, &key).frame_caption(2),
@@ -689,7 +689,7 @@ fn r3_paint_undo_across_frames_switches_to_the_edited_frame() {
 
     // Undo the newest edit (frame 2): the tab switches to frame 2 and restores it.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 2);
     assert_eq!(
         project_image(&h, "gfx021", f1.resource),
@@ -705,7 +705,7 @@ fn r3_paint_undo_across_frames_switches_to_the_edited_frame() {
     );
     // Undo the older edit (frame 0): switches to frame 0.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 0);
     assert_ne!(
         pixel(
@@ -717,7 +717,7 @@ fn r3_paint_undo_across_frames_switches_to_the_edited_frame() {
     );
     // Redo frame 0, then frame 2 (switches as it goes).
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 0);
     assert_eq!(
         pixel(
@@ -728,7 +728,7 @@ fn r3_paint_undo_across_frames_switches_to_the_edited_frame() {
         [255, 0, 0, 255]
     );
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 2);
     assert_eq!(
         pixel(
@@ -745,10 +745,10 @@ fn r3_paint_undo_across_frames_switches_to_the_edited_frame() {
     );
     // Page Up / Page Down move between frames from the canvas.
     send_key(&mut h, &key, bevel::Key::PageUp, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 1);
     send_key(&mut h, &key, bevel::Key::PageDown, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 2);
 }
 
@@ -773,7 +773,7 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
             ..Modifiers::NONE
         },
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).tool, PaintTool::RectangleFilled);
     let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
     let end = paint_doc(&h, &key).canvas_point_for_pixel(5, 5);
@@ -792,7 +792,7 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
         end,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let painted_f0 = project_image(&h, "gfx021", f0.resource);
     assert_eq!(
         pixel(&painted_f0, f0.rect.x + 3, f0.rect.y + 3),
@@ -821,19 +821,19 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
         b,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key).selection(),
         Some(eostudio_core::gfx_sheet::SheetRect::new(2, 2, 4, 4))
     );
     send_key(&mut h, &key, bevel::Key::Char('a'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key).selection().map(|r| (r.width, r.height)),
         Some((f0.rect.width, f0.rect.height))
     );
     send_key(&mut h, &key, bevel::Key::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).selection(), None);
 
     // Re-select the 4x4 block and copy it.
@@ -852,12 +852,12 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
         b,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Paint(PaintMsg::Action {
         doc: key.clone(),
         action: PaintAction::CopySelection,
     }));
-    let _ = h.render();
+    h.paint();
 
     // Switch to frame 2, set a paste position with Select and paste there.
     let cell = paint_doc(&h, &key).frame_cell_center(2).unwrap();
@@ -870,7 +870,7 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).current_frame, 2);
     let a1 = paint_doc(&h, &key).canvas_point_for_pixel(6, 6);
     let a2 = paint_doc(&h, &key).canvas_point_for_pixel(7, 7);
@@ -889,12 +889,12 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
         a2,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Paint(PaintMsg::Action {
         doc: key.clone(),
         action: PaintAction::Paste,
     }));
-    let _ = h.render();
+    h.paint();
     let pasted = project_image(&h, "gfx021", f1.resource);
     for y in 6..=9 {
         for x in 6..=9 {
@@ -917,7 +917,7 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     send_mouse(
         &mut h,
         &key,
@@ -933,16 +933,16 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
         b,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Paint(PaintMsg::Action {
         doc: key.clone(),
         action: PaintAction::CutSelection,
     }));
-    let _ = h.render();
+    h.paint();
     let cut = project_image(&h, "gfx021", f0.resource);
     assert_eq!(pixel(&cut, f0.rect.x + 3, f0.rect.y + 3), [0, 0, 0, 255]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let restored = project_image(&h, "gfx021", f0.resource);
     assert_eq!(
         pixel(&restored, f0.rect.x + 3, f0.rect.y + 3),
@@ -951,14 +951,14 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
 
     // Delete clears the selection, Ctrl+A then Delete clears the whole layer.
     send_key(&mut h, &key, bevel::Key::Delete, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let cleared = project_image(&h, "gfx021", f0.resource);
     assert_eq!(
         pixel(&cleared, f0.rect.x + 3, f0.rect.y + 3),
         [0, 0, 0, 255]
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Paste into a different document in the same library.
     let other = open_paint(&mut h, "gfx021", 8);
@@ -968,7 +968,7 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
         doc: other.clone(),
         action: PaintAction::Paste,
     }));
-    let _ = h.render();
+    h.paint();
     let after_other = project_image(&h, "gfx021", other_frame.resource);
     assert_ne!(before_other, after_other, "paste crosses documents");
     assert_eq!(
@@ -1008,7 +1008,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         p2,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let after_line = project_image(&h, "gfx021", frame.resource);
     for x in 1..=6 {
         assert_eq!(
@@ -1036,7 +1036,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         p3,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let after_shift = project_image(&h, "gfx021", frame.resource);
     for y in 2..=5 {
         assert_eq!(
@@ -1060,7 +1060,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         p1,
         bevel::MouseButton::Right,
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).color, [255, 0, 0]);
     // Rectangle outline and filled rectangle.
     h.send(Msg::Paint(PaintMsg::Tool {
@@ -1088,7 +1088,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         rb,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let after_rect = project_image(&h, "gfx021", frame.resource);
     assert_eq!(
         pixel(&after_rect, frame.rect.x + 10, frame.rect.y + 2),
@@ -1108,10 +1108,10 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         doc: key.clone(),
         action: PaintAction::FlipHorizontal,
     }));
-    let _ = h.render();
+    h.paint();
     assert_ne!(project_image(&h, "gfx021", frame.resource), before_flip);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_image(&h, "gfx021", frame.resource), before_flip);
     // Paint a solid block, select (2,2)..(3,3), then move it by (4,0).
     h.send(Msg::Paint(PaintMsg::Tool {
@@ -1139,7 +1139,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         fb,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Paint(PaintMsg::Tool {
         doc: key.clone(),
         tool: PaintTool::Select,
@@ -1161,7 +1161,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         sb,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let selected_before = project_image(&h, "gfx021", frame.resource);
     h.send(Msg::Paint(PaintMsg::Tool {
         doc: key.clone(),
@@ -1184,7 +1184,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
         mb,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key).selection(),
         Some(eostudio_core::gfx_sheet::SheetRect::new(6, 2, 2, 2))
@@ -1199,7 +1199,7 @@ fn r3_paint_moving_selection_and_drawing_tools() {
     );
     // Undo restores the original picture.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_image(&h, "gfx021", frame.resource), selected_before);
     let _ = original;
 }
@@ -1230,7 +1230,7 @@ fn r3_paint_touchpad_zoom_accumulates_and_space_pans_without_drawing() {
             Modifiers::NONE,
         );
     }
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).zoom, old_zoom);
     // Crossing the threshold zooms exactly one level, at the pointer.
     send_mouse_mod(
@@ -1245,7 +1245,7 @@ fn r3_paint_touchpad_zoom_accumulates_and_space_pans_without_drawing() {
         bevel::MouseButton::Left,
         Modifiers::NONE,
     );
-    let _ = h.render();
+    h.paint();
     let new_zoom = paint_doc(&h, &key).zoom;
     assert!(new_zoom > old_zoom);
     assert_ne!(
@@ -1273,7 +1273,7 @@ fn r3_paint_touchpad_zoom_accumulates_and_space_pans_without_drawing() {
         pixel_point,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     assert!(
         paint_doc(&h, &key).zoom < new_zoom,
         "plain touchpad swipe away from the user zooms out"
@@ -1320,7 +1320,7 @@ fn r3_paint_touchpad_zoom_accumulates_and_space_pans_without_drawing() {
         doc: key.clone(),
         event: KeyEvent::press(bevel::Key::Space, Modifiers::NONE).release(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_image(&h, "gfx021", f0.resource), before);
     assert_eq!(
         h.app().documents[doc_index(&h, &key)].undo.cursor(),
@@ -1363,7 +1363,7 @@ fn r3_paint_remembers_each_frames_zoom_pan_selection_and_active_layer() {
                 Modifiers::NONE,
             ),
         }));
-        let _ = h.render();
+        h.paint();
         assert_eq!(paint_doc(h, &key).current_frame, index);
     };
     let drag = |h: &mut Harness<App>, from: (u32, u32), to: (u32, u32)| {
@@ -1384,7 +1384,7 @@ fn r3_paint_remembers_each_frames_zoom_pan_selection_and_active_layer() {
             b,
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
     };
 
     // Frame 0: two layers with the top one active, zoomed in, selected and panned.
@@ -1392,7 +1392,7 @@ fn r3_paint_remembers_each_frames_zoom_pan_selection_and_active_layer() {
         doc: key.clone(),
         action: PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     let fit = paint_doc(&h, &key).zoom;
     for _ in 0..2 {
         h.send(Msg::Paint(PaintMsg::Action {
@@ -1400,7 +1400,7 @@ fn r3_paint_remembers_each_frames_zoom_pan_selection_and_active_layer() {
             action: PaintAction::ZoomIn,
         }));
     }
-    let _ = h.render();
+    h.paint();
     let zoom0 = paint_doc(&h, &key).zoom;
     assert!(zoom0 > fit);
     h.send(Msg::Paint(PaintMsg::Tool {
@@ -1439,7 +1439,7 @@ fn r3_paint_remembers_each_frames_zoom_pan_selection_and_active_layer() {
         doc: key.clone(),
         event: KeyEvent::press(bevel::Key::Space, Modifiers::NONE).release(),
     }));
-    let _ = h.render();
+    h.paint();
     let frame0_point = paint_doc(&h, &key).canvas_point_for_pixel(3, 3);
     assert_ne!(frame0_point, before_pan);
 
@@ -1453,7 +1453,7 @@ fn r3_paint_remembers_each_frames_zoom_pan_selection_and_active_layer() {
             action: PaintAction::ZoomOut,
         }));
     }
-    let _ = h.render();
+    h.paint();
     let zoom2 = paint_doc(&h, &key).zoom;
     assert_ne!(zoom2, zoom0);
     drag(&mut h, (4, 4), (5, 5));
@@ -1489,7 +1489,7 @@ fn r3_paint_remembers_each_frames_zoom_pan_selection_and_active_layer() {
         doc: key.clone(),
         event: KeyEvent::press(bevel::Key::Space, Modifiers::NONE).release(),
     }));
-    let _ = h.render();
+    h.paint();
     let frame2_point = paint_doc(&h, &key).canvas_point_for_pixel(4, 4);
     assert_ne!(frame2_point, before_pan2);
 
@@ -1526,7 +1526,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
             doc: key.clone(),
             action: PaintLayerAction::Add,
         }));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(paint_doc(&h, &key).layers.len(), 3);
     assert_eq!(paint_doc(&h, &key).selected, 2);
@@ -1536,7 +1536,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         doc: key.clone(),
         event: KeyEvent::press(bevel::Key::F(2), Modifiers::NONE),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().paint_rename.is_some(), "F2 opens Rename Layer");
     h.send(Msg::Paint(PaintMsg::RenameText {
         doc: key.clone(),
@@ -1546,14 +1546,14 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         doc: key.clone(),
         result: bevel::ModalResult::Ok,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().paint_rename.is_none());
     assert_eq!(paint_doc(&h, &key).layers[2].name, "Details");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers[2].name, "Layer 2");
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers[2].name, "Details");
 
     // Double-clicking a layer name opens the same rename dialog; Cancel keeps it.
@@ -1569,7 +1569,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         doc: key.clone(),
         event: double_click,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().paint_rename.is_some(),
         "double-click opens Rename Layer"
@@ -1578,7 +1578,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         doc: key.clone(),
         result: bevel::ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().paint_rename.is_none());
     assert_eq!(paint_doc(&h, &key).layers[2].name, "Details");
 
@@ -1587,7 +1587,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         doc: key.clone(),
         action: PaintLayerAction::Duplicate,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers.len(), 4);
     assert_eq!(paint_doc(&h, &key).layers[3].name, "Details copy");
     assert_eq!(paint_doc(&h, &key).selected, 3);
@@ -1595,7 +1595,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         doc: key.clone(),
         action: PaintLayerAction::MoveDown,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).selected, 2);
     assert_eq!(paint_doc(&h, &key).layers[2].name, "Details copy");
     assert_eq!(paint_doc(&h, &key).layers[3].name, "Details");
@@ -1628,7 +1628,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key)
             .layers
@@ -1644,7 +1644,7 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
         doc: key.clone(),
         action: PaintLayerAction::MergeDown,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers.len(), 3);
     assert_eq!(paint_doc(&h, &key).selected, 0);
     assert_eq!(paint_doc(&h, &key).layers[0].name, "Background");
@@ -1670,25 +1670,25 @@ fn r3_paint_layer_rename_duplicate_reorder_merge_and_delete() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).selected, top);
     h.send(Msg::Paint(PaintMsg::LayerAction {
         doc: key.clone(),
         action: PaintLayerAction::Delete,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers.len(), 2);
     h.send(Msg::Paint(PaintMsg::LayerAction {
         doc: key.clone(),
         action: PaintLayerAction::Delete,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).layers.len(), 1);
     h.send(Msg::Paint(PaintMsg::LayerAction {
         doc: key.clone(),
         action: PaintLayerAction::Delete,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key).layers.len(),
         1,
@@ -1707,7 +1707,7 @@ fn r5_paint_canvas_is_centred() {
         };
         let id = project.gfx_ids("gfx021").into_iter().next().unwrap_or(1);
         let key = open_paint(&mut h, "gfx021", id);
-        let _ = h.render();
+        h.paint();
         let paint = paint_doc(&h, &key);
         let rect = h.widget_rect(paint.canvas).expect("canvas visible");
         assert_eq!(
@@ -1782,7 +1782,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
+        h.paint();
 
         // Goat, with a stroke and the frame strip visible.
         let goat = open_paint(&mut h, "gfx021", 7);
@@ -1801,7 +1801,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
                 Modifiers::NONE,
             ),
         }));
-        let _ = h.render();
+        h.paint();
         let local = paint_doc(&h, &goat).canvas_point_for_pixel(3, 3);
         send_mouse(
             &mut h,
@@ -1824,7 +1824,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             Point::new(local.x + 10, local.y + 8),
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
         check_no_help_tooltip(&mut h, &goat);
         assert_layout(&h, &goat, width, height, label);
         save_app_screenshot(&mut h, &format!("r3-paint-goat-{label}.png"));
@@ -1842,7 +1842,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
                 Modifiers::NONE,
             ),
         }));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r3-paint-hat-{label}.png"));
 
         // Map object.
@@ -1866,7 +1866,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
                     Modifiers::NONE,
                 ),
             }));
-            let _ = h.render();
+            h.paint();
         }
         save_app_screenshot(&mut h, &format!("r3-paint-item-icon-{label}.png"));
 
@@ -1897,7 +1897,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             .map(|entry| entry.id)
             .unwrap_or(1);
         let armor = open_paint(&mut h, "gfx013", armor_id);
-        let _ = h.render();
+        h.paint();
         if label == "1920" {
             let grid = paint_doc(&h, &armor).frame_grid_size();
             let scroll = h
@@ -1922,7 +1922,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
                     Modifiers::NONE,
                 ),
             }));
-            let _ = h.render();
+            h.paint();
         }
         save_app_screenshot(&mut h, &format!("r3-paint-effect-{label}.png"));
 
@@ -1938,19 +1938,19 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
                     Modifiers::NONE,
                 ),
             }));
-            let _ = h.render();
+            h.paint();
         }
         h.send(Msg::Paint(PaintMsg::OnionSkin {
             doc: hat_onion.clone(),
             checked: true,
         }));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r3-paint-onion-{label}.png"));
         h.send(Msg::Paint(PaintMsg::OnionSkin {
             doc: hat_onion,
             checked: false,
         }));
-        let _ = h.render();
+        h.paint();
 
         // A frame with three layers.
         let layered = open_paint(&mut h, "gfx021", 7);
@@ -1959,7 +1959,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
                 doc: layered.clone(),
                 action: PaintLayerAction::Add,
             }));
-            let _ = h.render();
+            h.paint();
         }
         assert_eq!(paint_doc(&h, &layered).layers.len(), 3);
         let local = paint_doc(&h, &layered).canvas_point_for_pixel(8, 8);
@@ -1984,7 +1984,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             Point::new(local.x + 12, local.y + 8),
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r3-paint-layers-{label}.png"));
 
         // A selection being moved: Select drag then Move drag held mid-flight.
@@ -2015,7 +2015,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             sel_b,
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Paint(PaintMsg::Tool {
             doc: layered.clone(),
             tool: PaintTool::Move,
@@ -2036,7 +2036,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             move_b,
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r3-paint-selection-{label}.png"));
         send_mouse(
             &mut h,
@@ -2045,7 +2045,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             move_b,
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
         // Keep the icon variable meaningful (open doc remains in tabs).
         assert!(h.app().documents.iter().any(|d| d.key == icon));
         drop(h);
@@ -2168,7 +2168,7 @@ fn perf_paint_stroke_step_and_frame_switch_on_largest_sheet() {
         doc: key.clone(),
         size: 2,
     }));
-    let _ = h.render();
+    h.paint();
 
     let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
     send_mouse(
@@ -2178,7 +2178,7 @@ fn perf_paint_stroke_step_and_frame_switch_on_largest_sheet() {
         start,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     const WARMUP: usize = 3;
     const MOVES: usize = 20;
     let mut stroke_event = Vec::with_capacity(MOVES);
@@ -2196,7 +2196,7 @@ fn perf_paint_stroke_step_and_frame_switch_on_largest_sheet() {
         );
         let event_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();
-        let _ = h.render();
+        h.paint();
         let render_ms = started.elapsed().as_secs_f64() * 1000.0;
         if index >= WARMUP {
             stroke_event.push(event_ms);
@@ -2217,7 +2217,7 @@ fn perf_paint_stroke_step_and_frame_switch_on_largest_sheet() {
         start,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
 
     const SWITCHES: usize = 10;
     let mut switch_event = Vec::with_capacity(SWITCHES);
@@ -2239,7 +2239,7 @@ fn perf_paint_stroke_step_and_frame_switch_on_largest_sheet() {
         }));
         let event_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();
-        let _ = h.render();
+        h.paint();
         let render_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(paint_doc(&h, &key).current_frame, target);
         switch_event.push(event_ms);
@@ -2294,7 +2294,7 @@ fn apply_gfx_command(h: &mut Harness<App>, doc: &DocKey, command: Command) {
         command,
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn add_layer_to_current_frame(
@@ -2313,7 +2313,7 @@ fn add_layer_to_current_frame(
         doc: key.clone(),
         action: PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(h, key).layers.len(), 2);
     assert!(
         h.app()
@@ -2464,16 +2464,16 @@ fn r3_paint_undo_restores_layers_after_replace_clear_delete_and_frame_move() {
         apply_gfx_command(&mut h, &key, command);
         assert_layer_absent(&h, &layer_key);
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         assert_layer_present(&h, &layer_key);
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         assert_layer_absent(&h, &layer_key);
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         assert_layer_present(&h, &layer_key);
         h.send(Msg::Menu(MenuMsg::Save));
-        let _ = h.render();
+        h.paint();
         assert_layer_saved_on_disk(&project_dir, &layer_key);
         let _ = name;
     }
@@ -2527,7 +2527,7 @@ fn r3_paint_effect_shared_bitmap_keeps_other_frames_layers() {
                 Modifiers::NONE,
             ),
         }));
-        let _ = h.render();
+        h.paint();
         assert_eq!(paint_doc(h, &key).current_frame, index);
     };
 
@@ -2567,7 +2567,7 @@ fn r3_paint_effect_shared_bitmap_keeps_other_frames_layers() {
             .is_some()
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .open
@@ -2579,7 +2579,7 @@ fn r3_paint_effect_shared_bitmap_keeps_other_frames_layers() {
         "undoing slice {second_slice} keeps slice {first_slice} layers"
     );
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .open
@@ -2591,7 +2591,7 @@ fn r3_paint_effect_shared_bitmap_keeps_other_frames_layers() {
         "redoing slice {second_slice} keeps slice {first_slice} layers"
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let root = temp.path.join("project");
     let root = root.to_string_lossy().into_owned();
     let loaded = Project::load(&NativeFs, &root).expect("reload");
@@ -2664,7 +2664,7 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     let (subject, title, expected) = {
         let open = h.app().open.as_ref().expect("open");
         let subject = crate::display::gfx_subject_title(Some(&open.project), "gfx003", 7);
@@ -2734,8 +2734,8 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
 
     // Double-clicking the problem opens the graphic's frame-grid document.
     h.send(Msg::Problems(crate::msg::ProblemsMsg::Activate(row)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().documents.iter().any(|document| {
             document.key
@@ -2756,7 +2756,7 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
     );
 
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(!toml_path.exists(), "Save removes the stale toml");
     assert!(!png_path.exists(), "Save removes the stale png");
     assert!(!second_toml.exists(), "Save removes the second stale toml");
@@ -2771,7 +2771,7 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
         "Save clears the stale layer record"
     );
     h.send(Msg::Problems(crate::msg::ProblemsMsg::Validate));
-    let _ = h.render();
+    h.paint();
     let deadline = Instant::now() + Duration::from_secs(5);
     while h
         .app()
@@ -2785,7 +2785,7 @@ fn r3_paint_stale_layers_on_load_are_reported_without_deleting_before_save() {
             "stale layer warning clears after Save"
         );
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -2800,7 +2800,7 @@ fn r3_paint_checkerboard_ends_at_frame_edges() {
         doc: key.clone(),
         action: PaintAction::ZoomActual,
     }));
-    let _ = h.render();
+    h.paint();
     let shot = h.render();
     let (canvas_rect, local, zoom, frame_rect) = {
         let paint = paint_doc(&h, &key);
@@ -2901,7 +2901,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).color, [0, 0, 0], "palette black chosen");
     paint_pixel_click(&mut h, &key, cutout_at.0, cutout_at.1);
     let key_pixel_stored = paint_key.erase_pixel();
@@ -2909,7 +2909,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
         doc: key.clone(),
         tool: PaintTool::Eraser,
     }));
-    let _ = h.render();
+    h.paint();
     paint_pixel_click(&mut h, &key, see_at.0, see_at.1);
     let pixel_of_layer = |h: &Harness<App>, at: (u32, u32)| {
         let layer = &paint_doc(h, &key).layers[0];
@@ -2941,7 +2941,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
     assert!(
         status_text.contains("Hides the hair"),
@@ -2957,7 +2957,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     let status_text = h.ui()[status].text(0).unwrap_or("").to_owned();
     assert!(
         status_text.contains("See-through"),
@@ -2977,7 +2977,7 @@ fn r3_paint_hat_pixel_key_matches_the_client_preview_and_canvas() {
         doc: key.clone(),
         action: PaintAction::ZoomActual,
     }));
-    let _ = h.render();
+    h.paint();
     let shot = h.render();
     let sample = |x: i32, y: i32| -> [u8; 3] {
         let at = ((y as u32 * shot.width + x as u32) * 4) as usize;
@@ -3038,7 +3038,7 @@ fn r3_paint_frame_grid_rows_are_directions_columns_actions_and_fit_without_scrol
         return;
     };
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     let paint = paint_doc(&h, &key);
     assert_eq!(paint.frame_grid_rows(), ["Down", "Left"]);
     let center = |caption: &str| {
@@ -3135,7 +3135,7 @@ fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
         })
         .unwrap_or(1);
     let hat = open_paint(&mut h, "gfx015", hat_id);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &hat).frame_grid_rows().len(),
         1,
@@ -3150,7 +3150,7 @@ fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
         hat_strip
     );
     let goat = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     let goat_strip = h
         .widget_rect(paint_doc(&h, &goat).frame_strip)
         .expect("goat strip");
@@ -3177,7 +3177,7 @@ fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
     );
     let before = goat_strip.height;
     h.drag(from, Point::new(from.x, from.y - 30));
-    let _ = h.render();
+    h.paint();
     let after = h
         .widget_rect(paint_doc(&h, &goat).frame_strip)
         .expect("goat strip")
@@ -3197,7 +3197,7 @@ fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.widget_rect(paint_doc(&h, &goat).frame_strip)
             .expect("goat strip")
@@ -3208,7 +3208,7 @@ fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
     // A window resize also keeps the user's splitter height.
     let form = h.app().form;
     h.ui().set_form_size(form, 1100, 680);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.widget_rect(paint_doc(&h, &goat).frame_strip)
             .expect("goat strip")
@@ -3228,9 +3228,9 @@ fn r3_paint_frame_strip_default_height_is_capped_at_one_third_of_editor() {
     };
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 430);
-    let _ = h.render();
+    h.paint();
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     let canvas = h.widget_rect(paint_doc(&h, &key).canvas).expect("canvas");
     let strip = h
         .widget_rect(paint_doc(&h, &key).frame_strip)
@@ -3251,7 +3251,7 @@ fn r3_paint_layers_list_fills_its_white_panel_and_rows_span_the_width() {
         return;
     };
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     let (scroll, canvas, layers_scroll_rect) = {
         let paint = paint_doc(&h, &key);
         (
@@ -3296,14 +3296,14 @@ fn r3_paint_layers_list_fills_its_white_panel_and_rows_span_the_width() {
         doc: key.clone(),
         action: PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     // Add enough layers to overflow the panel.
     for _ in 0..10 {
         h.send(Msg::Paint(PaintMsg::LayerAction {
             doc: key.clone(),
             action: PaintLayerAction::Add,
         }));
-        let _ = h.render();
+        h.paint();
     }
     let (canvas_rect, scroll_rect) = {
         let paint = paint_doc(&h, &key);
@@ -3331,7 +3331,7 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
         return;
     };
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     assert!(
         paint_doc(&h, &key).recent.is_empty(),
         "no recent colors before one is used"
@@ -3367,7 +3367,7 @@ fn r3_paint_current_colour_sits_under_tools_and_recent_is_only_shown_when_used()
         doc: key.clone(),
         text: "#123456".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let (recent, palette_after) = {
         let paint = paint_doc(&h, &key);
         (
@@ -3391,7 +3391,7 @@ fn r3_paint_zoom_percentage_offers_presets_between_the_zoom_buttons() {
         return;
     };
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     let (zoom_out, zoom_label, zoom_in) = {
         let paint = paint_doc(&h, &key);
         (
@@ -3414,7 +3414,7 @@ fn r3_paint_zoom_percentage_offers_presets_between_the_zoom_buttons() {
     );
     let zoom_label_handle = paint_doc(&h, &key).zoom_label;
     h.click_widget(zoom_label_handle);
-    let _ = h.render();
+    h.paint();
     let items: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -3434,7 +3434,7 @@ fn r3_paint_zoom_percentage_offers_presets_between_the_zoom_buttons() {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).zoom, 8, "choosing 800% sets 800% zoom");
 }
 
@@ -3447,7 +3447,7 @@ fn r3_paint_size_option_only_shows_for_sized_tools_without_jumping() {
         return;
     };
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     let (brush_label, brush_spin, zoom_out_rect, zoom_in_rect) = {
         let paint = paint_doc(&h, &key);
         (
@@ -3462,7 +3462,7 @@ fn r3_paint_size_option_only_shows_for_sized_tools_without_jumping() {
             doc: key.clone(),
             tool,
         }));
-        let _ = h.render();
+        h.paint();
     };
     for tool in PaintTool::ALL {
         set_tool(&mut h, tool);
@@ -3507,7 +3507,7 @@ fn r3_paint_ctrl_z_after_open_and_closing_paint_leave_project_clean() {
         return;
     };
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     {
         let index = doc_index(&h, &key);
         let document = &h.app().documents[index];
@@ -3522,7 +3522,7 @@ fn r3_paint_ctrl_z_after_open_and_closing_paint_leave_project_clean() {
         "opening Paint does not mark the project changed"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().open.as_ref().expect("open").project.is_dirty(),
         "Ctrl+Z right after opening leaves the project clean"
@@ -3532,7 +3532,7 @@ fn r3_paint_ctrl_z_after_open_and_closing_paint_leave_project_clean() {
         "Ctrl+Z right after opening leaves no unsaved mark"
     );
     h.press_key(InputKey::Char('w'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .documents
@@ -3560,9 +3560,9 @@ fn r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas() {
     let mut layout = h.ui()[dock].layout();
     layout.sizes.left = 250;
     h.ui().apply_dock_layout(dock, &layout);
-    let _ = h.render();
+    h.paint();
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     let (canvas_before, client_before, joint_width, strip_before, doc_width) = {
         let paint = paint_doc(&h, &key);
         let canvas = h.widget_rect(paint.canvas).expect("canvas");
@@ -3599,7 +3599,7 @@ fn r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas() {
         h.send(Msg::Dock(crate::msg::DockMsg::CloseRequested(
             id.to_owned(),
         )));
-        let _ = h.render();
+        h.paint();
     }
     let (canvas_after, strip_after) = {
         let paint = paint_doc(&h, &key);
@@ -3633,7 +3633,7 @@ fn r3_paint_wide_frame_grid_scrolls_sideways_only_when_needed() {
         return;
     };
     let key = open_paint(&mut h, "gfx009", entry.id);
-    let _ = h.render();
+    h.paint();
     let paint = paint_doc(&h, &key);
     if paint.frames.len() < 20 {
         return;
@@ -3712,7 +3712,7 @@ fn r7_ground_tiles_draw_on_the_client_near_black() {
         doc: key.clone(),
         action: PaintAction::ZoomActual,
     }));
-    let _ = h.render();
+    h.paint();
     let thumb = {
         let paint = paint_doc(&h, &key);
         let frame = &paint.frames[paint.current_frame];
@@ -3740,7 +3740,7 @@ fn r7_ground_tiles_draw_on_the_client_near_black() {
     // The library document preview uses the same near-black view.
     let library_doc = DocKey::Gfx("gfx003".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(library_doc.clone())));
-    h.render();
+    h.paint();
     let (preview, row) = {
         let index = doc_index(&h, &library_doc);
         let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
@@ -3756,7 +3756,7 @@ fn r7_ground_tiles_draw_on_the_client_near_black() {
         doc: library_doc,
         row,
     }));
-    h.render();
+    h.paint();
     let scene = h.ui()[preview].renderer().scene();
     assert_eq!(
         scene.clear,
@@ -3840,9 +3840,9 @@ fn r7_saving_unchanged_graphics_with_backdrops_keeps_identical_bytes() {
     for (file, id) in cases {
         let before = project_png(&h, file, id);
         let key = open_paint(&mut h, file, id);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::Save));
-        let _ = h.render();
+        h.paint();
         let after = project_png(&h, file, id);
         assert_eq!(
             after, before,
@@ -3880,7 +3880,7 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         return;
     };
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let button = h
         .find::<Button<Msg>>("Edit Offsets")
         .expect("Edit Offsets button");
@@ -3888,7 +3888,7 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
     assert!(!paint_doc(&h, &key).edit_offsets);
     let view = paint_doc(&h, &key).client_view;
     let find_point = |h: &mut Harness<App>| -> Option<Point> {
-        let _ = h.render();
+        h.paint();
         let rect = h.widget_rect(view)?;
         let project = h.app().open.as_ref()?.project.clone();
         let source = h.app().bitmaps.clone()?;
@@ -3915,7 +3915,7 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
     };
     let point = find_point(&mut h).expect("NPC offset hit in Paint");
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.cursor(),
         bevel::Cursor::Arrow,
@@ -3935,7 +3935,7 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         .copied()
         .unwrap();
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     assert!(paint_doc(&h, &key).edit_offsets);
     assert!(h.ui()[button].is_checked());
     let label = paint_doc(&h, &key).client_edit_label;
@@ -3948,7 +3948,7 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
     );
     let point = find_point(&mut h).expect("NPC offset hit after enabling");
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.cursor(), bevel::Cursor::Grab);
     let line = h.ui()[label].caption().to_owned();
     assert!(
@@ -3961,9 +3961,9 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
     h.pointer_move(point);
     h.mouse_button(bevel::MouseButton::Left, true);
     h.pointer_move(to);
-    let _ = h.render();
+    h.paint();
     h.mouse_button(bevel::MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     let after = h
         .app()
         .open
@@ -3991,7 +3991,7 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         "a drag step keeps the map scene cached"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let restored = h
         .app()
         .open
@@ -4006,7 +4006,7 @@ fn r7_drag_point2_paint_edit_offsets_is_off_by_default_and_drags_when_on() {
         .unwrap();
     assert_eq!((restored.x, restored.y), (table_before.x, table_before.y));
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     assert!(!paint_doc(&h, &key).edit_offsets);
     assert!(!h.ui()[button].is_checked());
 }
@@ -4028,10 +4028,10 @@ fn r7_drag_paint_edit_offsets_screenshots_both_sizes() {
             return;
         };
         let key = open_paint(&mut h, "gfx021", entry.id);
-        let _ = h.render();
+        h.paint();
         let button = h.find::<Button<Msg>>("Edit Offsets").expect("Edit Offsets");
         h.click_widget(button);
-        let _ = h.render();
+        h.paint();
         let view = paint_doc(&h, &key).client_view;
         let rect = h.widget_rect(view).expect("view");
         let mut point = None;
@@ -4061,7 +4061,7 @@ fn r7_drag_paint_edit_offsets_screenshots_both_sizes() {
         }
         if let Some(point) = point {
             h.pointer_move(point);
-            let _ = h.render();
+            h.paint();
         }
         save_app_screenshot(&mut h, &format!("r7-drag-paint-edit-offsets-{size}.png"));
     }
@@ -4076,7 +4076,7 @@ fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
         return;
     };
     let key = open_paint(&mut h, "gfx021", 7);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>("In Game Preview")
             .is_none(),
@@ -4112,7 +4112,7 @@ fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
     let from = Point::new(divider.x + divider.width / 2, divider.y + 120);
     let to = Point::new(from.x - 36, from.y);
     h.drag(from, to);
-    let _ = h.render();
+    h.paint();
     let canvas_after = h.widget_rect(paint_doc(&h, &key).canvas).expect("canvas");
     let client_after = h
         .widget_rect(paint_doc(&h, &key).client_panel)
@@ -4133,7 +4133,7 @@ fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
     );
     // The button and View menu command toggle the view and remember it.
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().settings.paint_client_view,
         "button hides Client View"
@@ -4148,7 +4148,7 @@ fn r7_paint_client_view_sits_beside_canvas_on_by_default() {
         "off state is saved in settings"
     );
     h.send(Msg::View(ViewMsg::ToggleClientView));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().settings.paint_client_view,
         "View command shows it again"
@@ -4173,7 +4173,7 @@ fn r7_paint_client_view_renders_the_real_map_and_subject() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let walk = paint_doc(&h, &key)
         .frames
         .iter()
@@ -4191,7 +4191,7 @@ fn r7_paint_client_view_renders_the_real_map_and_subject() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let scene = h.ui()[view].renderer().scene().clone();
     let camera = h.ui()[view].renderer().camera();
@@ -4250,7 +4250,7 @@ fn r7_paint_client_view_defaults_to_a_real_map_tile_and_plain_grass_fallback() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
 }
 
@@ -4285,7 +4285,7 @@ fn r7_paint_client_view_paperdoll_uses_outfit_and_own_piece() {
         .value
     };
     let paint_key = open_paint(&mut h, "gfx015", hat_value as u32);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &paint_key).client_view;
     let first_scene = h.ui()[view].renderer().scene().clone();
     let first_cell = first_scene
@@ -4313,7 +4313,7 @@ fn r7_paint_client_view_paperdoll_uses_outfit_and_own_piece() {
     );
     // Choosing another worn piece updates the live Paperdoll Client View.
     let item_doc = m47_v1_open_record(&mut h, "items", &hat_key);
-    let _ = h.render();
+    h.paint();
     super::items::pick_outfit_with_picker(
         &mut h,
         &item_doc,
@@ -4321,7 +4321,7 @@ fn r7_paint_client_view_paperdoll_uses_outfit_and_own_piece() {
         crate::outfit::OutfitSlot::Armor,
         &armor_key,
     );
-    let _ = h.render();
+    h.paint();
     let second_scene = h.ui()[view].renderer().scene().clone();
     let second_cell = second_scene
         .sprites
@@ -4346,7 +4346,7 @@ fn r7_paint_client_view_paperdoll_uses_outfit_and_own_piece() {
         .collect();
     if let Some(other_hat) = hats.first() {
         let other_key = open_paint(&mut h, "gfx015", *other_hat);
-        let _ = h.render();
+        h.paint();
         let other_view = paint_doc(&h, &other_key).client_view;
         let other_scene = h.ui()[other_view].renderer().scene().clone();
         let other_cell = other_scene
@@ -4377,7 +4377,7 @@ fn r7_paint_client_view_body_and_ground_item_follow_the_painted_frame() {
     };
     let source = h.app().bitmaps.clone().expect("bitmap source");
     let body_key = open_paint(&mut h, "gfx008", 0);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &body_key).client_view;
     let body_scene = h.ui()[view].renderer().scene().clone();
     let cell_of = |scene: &eostudio_render::Scene| {
@@ -4410,7 +4410,7 @@ fn r7_paint_client_view_body_and_ground_item_follow_the_painted_frame() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     let male_scene = h.ui()[view].renderer().scene().clone();
     let male_cell = cell_of(&male_scene);
     let male = source.pixels(male_cell).expect("male body cell").clone();
@@ -4428,7 +4428,7 @@ fn r7_paint_client_view_body_and_ground_item_follow_the_painted_frame() {
         })
         .expect("an item entry with a ground graphic");
     let item_key = open_paint(&mut h, "gfx023", item_entry.id);
-    let _ = h.render();
+    h.paint();
     let item_view = paint_doc(&h, &item_key).client_view;
     let item_scene = h.ui()[item_view].renderer().scene().clone();
     let expected = eostudio_render::BitmapRef::new(23, 2 * item_entry.id + 99);
@@ -4475,7 +4475,7 @@ fn r7_paint_client_view_spell_effect_stacks_behind_character_then_front() {
         })
         .expect("an effect entry with all three layers");
     let key = open_paint(&mut h, "gfx024", effect.id);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let scene = h.ui()[view].renderer().scene().clone();
     let layers = eostudio_core::gfx_ids::spell_effect_layers(i64::from(effect.id)).expect("layers");
@@ -4575,7 +4575,7 @@ fn r7_paint_client_view_map_graphics_patterns_and_shared_layer_choices() {
         .find(|entry| entry.id >= 101)
         .expect("a map tile entry");
     let key = open_paint(&mut h, "gfx003", tile.id);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let scene = h.ui()[view].renderer().scene().clone();
     assert!(
@@ -4601,7 +4601,7 @@ fn r7_paint_client_view_interface_picture_is_1x_on_black_without_map() {
         .expect("an interface library");
     let id = project.gfx_ids(file)[0];
     let key = open_paint(&mut h, file, id);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let scene = h.ui()[view].renderer().scene().clone();
     let camera = h.ui()[view].renderer().camera();
@@ -4632,7 +4632,7 @@ fn r7_paint_client_view_repaints_live_when_painting_a_map_tile() {
         .find(|entry| entry.id >= 101)
         .expect("a map tile entry");
     let key = open_paint(&mut h, "gfx003", tile.id);
-    let _ = h.render();
+    h.paint();
     let frame = frame_snap(&h, &key, 0);
     let view = paint_doc(&h, &key).client_view;
     let view_rect = h.widget_rect(view).expect("client view visible");
@@ -4685,7 +4685,7 @@ fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
         .value
     };
     let key = open_paint(&mut h, "gfx015", hat_value as u32);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let cell_pixels = |h: &mut Harness<App>| {
         let scene = h.ui()[view].renderer().scene();
@@ -4726,7 +4726,7 @@ fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
         bevel::MouseButton::Left,
     );
     send_mouse(&mut h, &key, MouseKind::Move, b, bevel::MouseButton::Left);
-    let _ = h.render();
+    h.paint();
     let during_pixels = cell_pixels(&mut h);
     assert_ne!(
         during_pixels, initial_pixels,
@@ -4746,7 +4746,7 @@ fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
         b,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let painted_pixels = cell_pixels(&mut h);
 
     // Hiding the active layer changes the Client View without rebuilding the map.
@@ -4760,7 +4760,7 @@ fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     let hidden_pixels = cell_pixels(&mut h);
     assert_ne!(
         hidden_pixels, painted_pixels,
@@ -4778,7 +4778,7 @@ fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         cell_pixels(&mut h),
         painted_pixels,
@@ -4789,7 +4789,7 @@ fn r7_paint_client_view_caches_the_map_through_strokes_layers_and_undo() {
     // (the two visibility toggles and the stroke are three undo steps).
     for _ in 0..3 {
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         cell_pixels(&mut h),
@@ -4815,7 +4815,7 @@ fn r7_paint_client_view_map_tile_stroke_caches_map_and_repaints_only_the_tile() 
         .find(|entry| entry.id >= 101)
         .expect("a map tile entry");
     let key = open_paint(&mut h, "gfx003", tile.id);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let stats = paint_doc(&h, &key).client_state.stats();
     assert!(stats.map_builds >= 1, "the map scene is built initially");
@@ -4824,7 +4824,7 @@ fn r7_paint_client_view_map_tile_stroke_caches_map_and_repaints_only_the_tile() 
     let local_x = (frame.rect.x + frame.rect.width / 2).min(frame.rect.width.saturating_sub(1));
     let local_y = (frame.rect.y + frame.rect.height / 2).min(frame.rect.height.saturating_sub(1));
     paint_pixel_click(&mut h, &key, local_x, local_y);
-    let _ = h.render();
+    h.paint();
     let after = paint_doc(&h, &key).client_state.stats();
     assert_eq!(
         after.map_builds, stats.map_builds,
@@ -4889,7 +4889,7 @@ fn perf_paint_client_view_stroke_step_keeps_map_cached() {
         doc: key.clone(),
         size: 2,
     }));
-    let _ = h.render();
+    h.paint();
     let stats = paint_doc(&h, &key).client_state.stats();
     let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
     send_mouse(
@@ -4899,7 +4899,7 @@ fn perf_paint_client_view_stroke_step_keeps_map_cached() {
         start,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     const WARMUP: usize = 3;
     const MOVES: usize = 20;
     let mut steps = Vec::with_capacity(MOVES);
@@ -4913,7 +4913,7 @@ fn perf_paint_client_view_stroke_step_keeps_map_cached() {
             point,
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
         if index >= WARMUP {
             steps.push(elapsed);
@@ -4956,13 +4956,13 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
     };
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
-    let _ = h.render();
+    h.paint();
     let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
         .into_iter()
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let walk = paint_doc(&h, &key)
         .frames
         .iter()
@@ -4980,7 +4980,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
             Modifiers::NONE,
         ),
     }));
-    let _ = h.render();
+    h.paint();
     let names = [
         "Client Zoom Out",
         "Client View Zoom",
@@ -5045,7 +5045,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
         .expect("direction left");
 
     h.click_widget(zoom_in_button);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
     assert_eq!(h.ui()[zoom_button].caption(), "300%");
     assert_eq!(
@@ -5057,12 +5057,12 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
     );
     assert_eq!(h.ui()[view].renderer().camera().zoom_percent(), 300);
     h.click_widget(zoom_out_button);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
     h.click_widget(zoom_in_button);
-    let _ = h.render();
+    h.paint();
     h.click_widget(fit_button);
-    let _ = h.render();
+    h.paint();
     let fitted = paint_doc(&h, &key).client_state.zoom;
     assert!(
         fitted >= 100 && fitted.is_multiple_of(100),
@@ -5073,7 +5073,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
     // Grid toggles the tile grid overlay and saves per project.
     assert!(h.ui()[view].renderer().scene().lines.is_empty());
     h.click_widget(grid_button);
-    let _ = h.render();
+    h.paint();
     assert!(paint_doc(&h, &key).client_state.grid);
     assert!(
         !h.ui()[view].renderer().scene().lines.is_empty(),
@@ -5086,12 +5086,12 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
         Some(true)
     );
     h.click_widget(grid_button);
-    let _ = h.render();
+    h.paint();
     assert!(!paint_doc(&h, &key).client_state.grid);
 
     // Play animates the viewport and drives the map/subject clock.
     h.click_widget(play_button);
-    let _ = h.render();
+    h.paint();
     assert!(paint_doc(&h, &key).client_state.playing);
     assert!(
         h.ui()[view].is_animating(),
@@ -5103,10 +5103,10 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
             since: std::time::Duration::from_millis(1200),
         },
     }));
-    let _ = h.render();
+    h.paint();
     assert!(paint_doc(&h, &key).client_state.clock.ticks() > 0);
     h.click_widget(play_button);
-    let _ = h.render();
+    h.paint();
     assert!(!paint_doc(&h, &key).client_state.playing);
     assert!(
         !h.ui()[view].is_animating(),
@@ -5116,7 +5116,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
     // Direction buttons face the subject and update the checked state.
     let before = h.ui()[view].renderer().scene().clone();
     h.click_widget(left_button);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key).client_state.direction_override,
         Some(eostudio_render::Direction::Left)
@@ -5140,7 +5140,7 @@ fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
         .find(|entry| entry.id >= 101)
         .expect("a wall entry");
     let key = open_paint(&mut h, "gfx006", wall.id);
-    let _ = h.render();
+    h.paint();
     let layer_button = h
         .find::<Button<Msg>>("Map Layer")
         .expect("shared library has a layer chooser");
@@ -5153,7 +5153,7 @@ fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
     let view = paint_doc(&h, &key).client_view;
     let before = h.ui()[view].renderer().scene().clone();
     h.click_widget(layer_button);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key).client_state.layer.as_deref(),
         Some("right_wall")
@@ -5165,7 +5165,7 @@ fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
     // A heavy map build may finish on a background task; wait for the new scene.
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let _ = h.render();
+        h.paint();
         if h.ui()[view].renderer().scene().sprites != before.sprites {
             break;
         }
@@ -5186,7 +5186,7 @@ fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
         .next()
         .expect("an NPC entry");
     let npc_key = open_paint(&mut h, "gfx021", npc.id);
-    let _ = h.render();
+    h.paint();
     let npc_layer = paint_doc(&h, &npc_key).client_toolbar.layer;
     assert!(
         h.widget_rect(npc_layer).is_none(),
@@ -5207,7 +5207,7 @@ fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let rect = h.widget_rect(view).expect("client view visible");
     let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -5216,14 +5216,14 @@ fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
 
     // Wheel zooms in whole levels around the pointer.
     h.wheel(point, 1);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
     h.wheel(point, -1);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).client_state.zoom, 200);
     // Pinch zooms in and out.
     h.pinch(point, 0.2);
-    let _ = h.render();
+    h.paint();
     assert_eq!(paint_doc(&h, &key).client_state.zoom, 300);
     let zoom = paint_doc(&h, &key).client_state.zoom;
     assert_eq!(zoom, 300);
@@ -5231,7 +5231,7 @@ fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
     // Two-finger scroll pans instead of zooming.
     let camera_before = paint_doc(&h, &key).client_state.camera;
     h.wheel_pixels(point, 12.0, 6.0);
-    let _ = h.render();
+    h.paint();
     let camera_after = paint_doc(&h, &key).client_state.camera;
     assert_ne!(
         camera_before, camera_after,
@@ -5247,7 +5247,7 @@ fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
         h.mouse_button(button, true);
         h.pointer_move(Point::new(start.x + 24, start.y + 8));
         h.mouse_button(button, false);
-        let _ = h.render();
+        h.paint();
         let after = paint_doc(&h, &key).client_state.camera.unwrap();
         assert_ne!(before, after, "{button:?} drag pans the view");
     }
@@ -5289,7 +5289,7 @@ fn r7_paint_client_view_pans_zooms_clicks_tiles_and_remembers_the_place() {
     }
     let (click, expected_tile) = chosen.expect("an off-center tile inside the viewport");
     h.click(click);
-    let _ = h.render();
+    h.paint();
     let place_after = paint_doc(&h, &key)
         .client_state
         .resolved_place(&project)
@@ -5343,12 +5343,12 @@ fn r7_paint_client_view_map_button_uses_the_coordinate_picker() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let button = h
         .find::<Button<Msg>>("Map and Coordinates")
         .expect("Map and Coordinates button");
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     let picker = h
         .app()
         .coord_picker
@@ -5371,13 +5371,13 @@ fn r7_paint_client_view_map_button_uses_the_coordinate_picker() {
     h.send(Msg::CoordPicker(crate::msg::CoordPickerMsg::CenterOn {
         tile: Some(target),
     }));
-    let _ = h.render();
+    h.paint();
     let picker = h.app().coord_picker.as_ref().expect("picker still open");
     let map_view = &picker.map_view;
     let rect = h.widget_rect(map_view.viewport).expect("picker viewport");
     let (sx, sy) = map_view.tile_screen_point(target);
     h.click(Point::new(rect.x + sx, rect.y + sy));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().coord_picker.is_none(),
         "picker closes after picking"
@@ -5433,7 +5433,7 @@ fn r7_paint_client_view_random_place_is_seeded_and_never_repeats() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let button = h
         .find::<Button<Msg>>("Random Place")
         .expect("Random Place button");
@@ -5442,14 +5442,14 @@ fn r7_paint_client_view_random_place_is_seeded_and_never_repeats() {
         .resolved_place(&project)
         .expect("initial place");
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     let first_random = paint_doc(&h, &key)
         .client_state
         .resolved_place(&project)
         .expect("first random");
     assert_ne!(first_random, before, "Random Place moves the sample");
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     let second_random = paint_doc(&h, &key)
         .client_state
         .resolved_place(&project)
@@ -5478,7 +5478,7 @@ fn r7_paint_client_view_loads_a_slow_map_on_a_worker_thread() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let before = paint_doc(&h, &key).client_state.stats();
     h.send(Msg::Paint(PaintMsg::ForceAsyncMapForTest {
         doc: key.clone(),
@@ -5497,7 +5497,7 @@ fn r7_paint_client_view_loads_a_slow_map_on_a_worker_thread() {
         );
         let _ = h.wait_for_message(std::time::Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     let after = paint_doc(&h, &key).client_state.stats();
     assert!(
         after.async_loads > before.async_loads,
@@ -5518,13 +5518,13 @@ fn r7_paint_client_view_remembers_zoom_grid_and_place_for_the_project() {
     let entries = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"));
     let first = entries.first().expect("an NPC entry").id;
     let key = open_paint(&mut h, "gfx021", first);
-    let _ = h.render();
+    h.paint();
     let zoom_in = h.find::<Button<Msg>>("Client Zoom In").expect("zoom in");
     let grid = h.find::<Button<Msg>>("Client Grid").expect("grid");
     h.click_widget(zoom_in);
-    let _ = h.render();
+    h.paint();
     h.click_widget(grid);
-    let _ = h.render();
+    h.paint();
     let saved_zoom = paint_doc(&h, &key).client_state.zoom;
     let saved_place = paint_doc(&h, &key)
         .client_state
@@ -5537,7 +5537,7 @@ fn r7_paint_client_view_remembers_zoom_grid_and_place_for_the_project() {
         .map(|entry| entry.id)
         .unwrap_or(first);
     let key2 = open_paint(&mut h, "gfx021", second);
-    let _ = h.render();
+    h.paint();
     let paint = paint_doc(&h, &key2);
     assert_eq!(paint.client_state.zoom, saved_zoom);
     assert!(paint.client_state.grid);
@@ -5560,7 +5560,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         .find(|entry| !entry.resources.is_empty())
         .expect("a male armor entry");
     let key = open_paint(&mut h, "gfx013", entry.id);
-    let _ = h.render();
+    h.paint();
     let show = h
         .find::<bevel::CheckBox<Msg>>("Show Body")
         .expect("Show Body checkbox");
@@ -5616,7 +5616,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
 
     // Hiding the body changes the canvas only, never the document or stored bytes.
     h.click_widget(show);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().settings.paint_show_body,
         "Show Body setting saved off"
@@ -5634,7 +5634,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
     );
     assert_eq!(project_png(&h, "gfx013", frame.resource), original_png);
     h.click_widget(show);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().settings.paint_show_body);
     assert_eq!(
         canvas_snapshot(&mut h),
@@ -5647,7 +5647,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         doc: key.clone(),
         value: 100,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().settings.paint_body_strength, 100);
     assert_eq!(h.ui()[strength].get_position(), 100);
     assert_eq!(h.ui()[percent_label].caption(), "100%");
@@ -5660,7 +5660,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         doc: key.clone(),
         value: 2,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().settings.paint_body_strength,
         10,
@@ -5670,14 +5670,14 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         doc: key.clone(),
         value: 40,
     }));
-    let _ = h.render();
+    h.paint();
 
     // Gender and skin choose the reference body, still without touching the art.
     h.send(Msg::Paint(PaintMsg::BodyGender {
         doc: key.clone(),
         row: Some(0),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().settings.paint_body_male, Some(false));
     assert_eq!(h.ui()[gender].selection(), Some(0));
     let female_body = canvas_snapshot(&mut h);
@@ -5688,7 +5688,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
             doc: key.clone(),
             row: Some(1),
         }));
-        let _ = h.render();
+        h.paint();
         assert_eq!(h.app().settings.paint_body_skin, 1);
         assert_eq!(h.ui()[skin].selection(), Some(1));
         assert_ne!(
@@ -5703,7 +5703,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         original_layers[0].image.pixels
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_png(&h, "gfx013", frame.resource),
         original_png,
@@ -5746,14 +5746,14 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         diff_point,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let filled_with_body = paint_doc(&h, &key).layers[0].image.clone();
     // Undo, hide the body and fill the same pixel again: body pixels never
     // change which layer pixels the fill bucket sees.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     h.click_widget(show);
-    let _ = h.render();
+    h.paint();
     send_mouse(
         &mut h,
         &key,
@@ -5768,14 +5768,14 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         diff_point,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let filled_without_body = paint_doc(&h, &key).layers[0].image.clone();
     assert_eq!(
         filled_without_body.pixels, filled_with_body.pixels,
         "fill produces identical layer pixels with the body shown or hidden"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let colour_before = paint_doc(&h, &key).color;
     h.send(Msg::Paint(PaintMsg::Tool {
         doc: key.clone(),
@@ -5795,7 +5795,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         diff_point,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         paint_doc(&h, &key).color,
         colour_before,
@@ -5817,7 +5817,7 @@ fn r7_paint_body_controls_only_show_for_worn_graphics() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
+    h.paint();
     let body = &paint_doc(&h, &key).body_controls;
     assert!(h.widget_rect(body.show).is_none(), "Show Body hidden");
     assert!(
@@ -5851,7 +5851,7 @@ fn r7_paint_body_cell_sits_at_art_offset_and_scale() {
         doc: key.clone(),
         value: 100,
     }));
-    let _ = h.render();
+    h.paint();
     let shot = h.render();
     let frame = frame_snap(&h, &key, 0);
     let (canvas_rect, local, zoom) = {
@@ -6589,7 +6589,7 @@ fn r7_client_view_wall_roof_object_places_fit_their_layer() {
             continue;
         };
         let key = open_paint(&mut h, file, entry.id);
-        let _ = h.render();
+        h.paint();
         let place = paint_doc(&h, &key)
             .client_state
             .resolved_place(&project)
@@ -6629,8 +6629,8 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
     let form = h.app().form;
     h.ui().set_form_size(form, 1920, 1080);
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let place = paint_doc(&h, &key)
         .client_state
         .resolved_place(&project)
@@ -6657,8 +6657,8 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
     );
     // In a narrow view only the icon remains.
     h.ui().set_form_size(form, 760, 600);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let button = h
         .find::<Button<Msg>>("Map and Coordinates")
         .expect("map button after resize");
@@ -6688,8 +6688,8 @@ fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_u
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     crate::client_view::reset_toolbar_layout_count();
     let cell = paint_doc(&h, &key)
         .frame_cell_center(0)
@@ -6711,7 +6711,7 @@ fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_u
         doc: key.clone(),
         size: 2,
     }));
-    let _ = h.render();
+    h.paint();
     let before_steps = crate::client_view::toolbar_layout_count();
     let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
     send_mouse(
@@ -6721,7 +6721,7 @@ fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_u
         start,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     for index in 0..20 {
         let point = Point::new(start.x + index % 5, start.y + index / 5);
         send_mouse(
@@ -6731,7 +6731,7 @@ fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_u
             point,
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
     }
     send_mouse(
         &mut h,
@@ -6740,7 +6740,7 @@ fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_u
         start,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         crate::client_view::toolbar_layout_count(),
         before_steps,
@@ -6753,8 +6753,8 @@ fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_u
         doc: key.clone(),
         action: crate::msg::ClientViewAction::RandomPlace,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         crate::client_view::toolbar_layout_count() >= 1,
         "a new place updates the toolbar caption and layout"
@@ -6777,8 +6777,8 @@ fn r7_drag4_point2_paint_toolbar_skips_layout_while_place_width_and_choice_are_u
             ),
         }));
     }
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         crate::client_view::toolbar_layout_count() >= 1,
         "a new width lays out the toolbar again"
@@ -6802,12 +6802,12 @@ fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documen
     let actual_project = h.app().open.as_ref().expect("open project").project.clone();
     crate::client_view::reset_default_place_search_count(&actual_project);
     let first = open_paint(&mut h, "gfx021", first_entry.id);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let after_first = crate::client_view::default_place_search_count(&actual_project);
     let second = open_paint(&mut h, "gfx021", second_entry.id);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let after_second = crate::client_view::default_place_search_count(&actual_project);
     assert_eq!(
         after_first, 1,
@@ -6842,7 +6842,7 @@ fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documen
         doc: key.clone(),
         size: 2,
     }));
-    let _ = h.render();
+    h.paint();
     let start = paint_doc(&h, &key).canvas_point_for_pixel(2, 2);
     send_mouse(
         &mut h,
@@ -6851,7 +6851,7 @@ fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documen
         start,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     for index in 0..20 {
         let point = Point::new(start.x + index % 5, start.y + index / 5);
         send_mouse(
@@ -6861,7 +6861,7 @@ fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documen
             point,
             bevel::MouseButton::Left,
         );
-        let _ = h.render();
+        h.paint();
     }
     send_mouse(
         &mut h,
@@ -6870,7 +6870,7 @@ fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documen
         start,
         bevel::MouseButton::Left,
     );
-    let _ = h.render();
+    h.paint();
     let after_strokes = crate::client_view::default_place_search_count(&actual_project);
     assert_eq!(
         after_strokes, 0,
@@ -6882,10 +6882,10 @@ fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documen
         doc: key.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let find_point = |h: &mut Harness<App>| -> Option<Point> {
-        let _ = h.render();
+        h.paint();
         let rect = h.widget_rect(view)?;
         let project = h.app().open.as_ref()?.project.clone();
         let source = h.app().bitmaps.clone()?;
@@ -6913,9 +6913,9 @@ fn r7_drag4_point1_default_place_is_cached_during_stroke_drag_and_across_documen
     h.pointer_move(point);
     h.mouse_button(bevel::MouseButton::Left, true);
     h.pointer_move(Point::new(point.x + 12, point.y + 6));
-    let _ = h.render();
+    h.paint();
     h.mouse_button(bevel::MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     let after_drag = crate::client_view::default_place_search_count(&actual_project);
     assert_eq!(
         after_drag, 0,
@@ -6934,8 +6934,8 @@ fn r7_drag3_point4_paint_edit_offsets_is_an_icon_and_toolbar_fits_at_1024() {
         .next()
         .expect("an NPC entry");
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (panel, view, toolbar) = {
         let doc = paint_doc(&h, &key);
         (
@@ -7038,7 +7038,7 @@ fn r7_drag3_point4_paint_edit_offsets_is_an_icon_and_toolbar_fits_at_1024() {
     }
     // Turning it on keeps the line under the view naming what is edited.
     h.click_widget(edit);
-    let _ = h.render();
+    h.paint();
     assert!(paint_doc(&h, &key).edit_offsets);
     assert!(h.ui()[edit].is_checked());
     let label = paint_doc(&h, &key).client_edit_label;
@@ -7104,8 +7104,8 @@ fn r7_drag2_point5_shared_toolbar_starts_left_one_row_in_paint_library_and_clien
     // Paint: one row starting at the left over the picture, including Edit
     // Offsets in the same row.
     let key = open_paint(&mut h, "gfx021", entry.id);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (paint_panel, paint_view) = {
         let doc = paint_doc(&h, &key);
         (
@@ -7121,8 +7121,8 @@ fn r7_drag2_point5_shared_toolbar_starts_left_one_row_in_paint_library_and_clien
     // Library document: refreshed by the merge to use the same layout.
     let lib = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(lib.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let library_row = h
         .app()
         .documents
@@ -7139,8 +7139,8 @@ fn r7_drag2_point5_shared_toolbar_starts_left_one_row_in_paint_library_and_clien
             doc: lib.clone(),
             row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
     }
     let gfx = h
         .app()
@@ -7156,8 +7156,8 @@ fn r7_drag2_point5_shared_toolbar_starts_left_one_row_in_paint_library_and_clien
 
     // Client Drawing document: same shared left-starting row.
     h.send(Msg::Document(DocumentMsg::Open(DocKey::ClientDrawing)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let drawing = h
         .app()
         .documents
@@ -7207,7 +7207,7 @@ fn r7_paint_client_view_uses_project_client_tables_for_npc_and_effect() {
             since: std::time::Duration::from_millis(240),
         },
     }));
-    let _ = h.render();
+    h.paint();
     let view = paint_doc(&h, &key).client_view;
     let scene = h.ui()[view].renderer().scene().clone();
     let base = 40 * entry.id + 61;
@@ -7264,7 +7264,7 @@ fn r7_paint_client_view_uses_project_client_tables_for_npc_and_effect() {
             since: std::time::Duration::from_millis(240),
         },
     }));
-    let _ = h.render();
+    h.paint();
     let effect_view = paint_doc(&h, &effect_key).client_view;
     let scene = h.ui()[effect_view].renderer().scene().clone();
     let effect_sprites: Vec<_> = scene

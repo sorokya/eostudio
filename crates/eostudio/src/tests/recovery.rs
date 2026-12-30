@@ -38,7 +38,7 @@ fn open_fixture(label: &str) -> (Harness<App>, TempDir, PathBuf, PathBuf, TestHo
     let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "project open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     (h, temp, config, project_dir, hooks)
 }
 
@@ -46,7 +46,7 @@ fn reopen(config: &Path, project_dir: &Path) -> (Harness<App>, TestHooks) {
     let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "project open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     (h, hooks)
 }
 
@@ -66,7 +66,7 @@ fn dialog_button(h: &mut Harness<App>, caption: &str) -> Option<Handle<Button<Ms
 
 fn crash(h: &mut Harness<App>) {
     h.send(Msg::Recovery(RecoveryMsg::CrashForTest));
-    let _ = h.render();
+    h.paint();
 }
 
 fn newest_state_text(session_dir: &Path) -> String {
@@ -89,14 +89,14 @@ fn open_item(h: &mut Harness<App>, name: &str) {
         key: key("wooden_sword"),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc,
         path: FieldPath::new("name"),
         value: name.to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn app_record_name(h: &Harness<App>) -> Option<String> {
@@ -128,7 +128,7 @@ fn recovery_timer_writes_snapshot_and_restore_puts_back_unsaved_edits() {
 
     // The debounce timer writes a snapshot a few seconds after the edit.
     h.run_timers_after(Duration::from_millis(3100));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "recovery snapshot after edit", |_| {
         has_complete_snapshot(&project_dir)
     });
@@ -149,7 +149,7 @@ fn recovery_timer_writes_snapshot_and_restore_puts_back_unsaved_edits() {
     drop(hooks);
 
     let (mut h2, hooks2) = reopen(&config, &project_dir);
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().recovery_has_offer(), "restore dialog is offered");
     assert!(dialog_button(&mut h2, "Restore").is_some());
     assert!(dialog_button(&mut h2, "Discard").is_some());
@@ -164,7 +164,7 @@ fn recovery_timer_writes_snapshot_and_restore_puts_back_unsaved_edits() {
 
     // Enter activates the default Restore button (keyboard alone).
     h2.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h2.render();
+    h2.paint();
     wait_until(&mut h2, "restore applied", |app| {
         !app.recovery_has_offer()
             && app.open.as_ref().is_some_and(|open| {
@@ -194,7 +194,7 @@ fn recovery_timer_writes_snapshot_and_restore_puts_back_unsaved_edits() {
 
     // Saving writes the restored edit and removes recovery data.
     h2.send(Msg::Menu(MenuMsg::Save));
-    let _ = h2.render();
+    h2.paint();
     wait_until(&mut h2, "save completes", |app| {
         app.open
             .as_ref()
@@ -213,33 +213,33 @@ fn recovery_decide_later_keeps_data_and_discard_removes_it() {
     let (mut h, temp, config, project_dir, hooks) = open_fixture("r2-recovery-later");
     open_item(&mut h, "Later Sword");
     h.run_timers_after(Duration::from_millis(3100));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "snapshot", |_| has_complete_snapshot(&project_dir));
     crash(&mut h);
     drop(h);
     drop(hooks);
 
     let (mut h2, hooks2) = reopen(&config, &project_dir);
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().recovery_has_offer());
     // Escape is Decide Later: the dialog closes and the data stays for next time.
     h2.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h2.render();
+    h2.paint();
     assert!(!h2.app().recovery_has_offer());
     assert!(!crate::recovery::session_dirs_for_test(&project_dir).is_empty());
     h2.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h2.render();
+    h2.paint();
     drop(h2);
     drop(hooks2);
 
     let (mut h3, hooks3) = reopen(&config, &project_dir);
-    let _ = h3.render();
+    h3.paint();
     assert!(h3.app().recovery_has_offer(), "offered again next open");
     // Keyboard: Tab from Restore moves to Discard, Enter discards.
     h3.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h3.render();
+    h3.paint();
     h3.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h3.render();
+    h3.paint();
     wait_until(&mut h3, "discard closes dialog", |app| {
         !app.recovery_has_offer()
     });
@@ -265,7 +265,7 @@ fn recovery_ignores_damaged_data_unsafe_paths_and_other_live_windows() {
         let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
         wait_until(&mut h, "open", |app| app.open.is_some());
         h.send(Msg::Menu(MenuMsg::CloseProject));
-        let _ = h.render();
+        h.paint();
         drop(h);
         crate::recovery::project_recovery_dir_for_test(&project_dir).expect("recovery dir")
     };
@@ -294,7 +294,7 @@ fn recovery_ignores_damaged_data_unsafe_paths_and_other_live_windows() {
     wait_until(&mut h, "project opens despite damaged recovery", |app| {
         app.open.is_some()
     });
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().recovery_has_offer(), "damaged data is not offered");
     let output = h.app().output_lines.join("\n");
     assert!(
@@ -314,13 +314,13 @@ fn recovery_ignores_damaged_data_unsafe_paths_and_other_live_windows() {
     });
     let before = crate::recovery::session_dirs_for_test(&project_dir);
     let (mut app2, hooks2) = reopen(&config, &project_dir);
-    let _ = app2.render();
+    app2.paint();
     assert!(
         !app2.app().recovery_has_offer(),
         "a live window's session is not offered to another window"
     );
     app2.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = app2.render();
+    app2.paint();
     drop(app2);
     drop(hooks2);
     assert!(
@@ -364,7 +364,7 @@ fn recovery_includes_quest_and_client_text_edits() {
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Quest(
         quest_key.clone(),
     ))));
-    let _ = h.render();
+    h.paint();
     let text_doc = {
         let doc = h
             .app()
@@ -380,12 +380,12 @@ fn recovery_includes_quest_and_client_text_edits() {
         doc: DocKey::Quest(quest_key.clone()),
         text: new_text.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     // Edit a help page through its client-file command.
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(
         "help/guide.txt".to_owned(),
     ))));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Command(CommandMsg::Apply {
         doc: DocKey::Text("help/guide.txt".to_owned()),
         command: Command::SetClientFile {
@@ -395,7 +395,7 @@ fn recovery_includes_quest_and_client_text_edits() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().has_unsaved_changes());
     crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
     let dir = crate::recovery::session_dirs_for_test(&project_dir)
@@ -410,10 +410,10 @@ fn recovery_includes_quest_and_client_text_edits() {
     drop(hooks);
 
     let (mut h2, hooks2) = reopen(&config, &project_dir);
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().recovery_has_offer());
     h2.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h2.render();
+    h2.paint();
     wait_until(&mut h2, "restore text edits", |app| {
         app.open.as_ref().is_some_and(|open| {
             open.project
@@ -539,7 +539,7 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
     let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
 
     // Record edit.
     let old_doc = DocKey::Record {
@@ -547,21 +547,21 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
         key: key("old"),
     };
     h.send(Msg::Document(DocumentMsg::Open(old_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: old_doc.clone(),
         path: FieldPath::new("name"),
         value: "Edited Old".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     // Delete a record.
     let delete_doc = DocKey::Record {
         table: "items".to_owned(),
         key: key("delete_me"),
     };
     h.send(Msg::Document(DocumentMsg::Open(delete_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let delete_command = {
         let project = h.app().open.as_ref().unwrap().project.clone();
         edit::delete_record_command(&project, "items", &key("delete_me")).expect("delete command")
@@ -571,7 +571,7 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
         command: delete_command,
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     // New record.
     let schema = h
         .app()
@@ -595,11 +595,11 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     // Map edit.
     let map_doc = DocKey::Map(key("arena"));
     h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Command(CommandMsg::Apply {
         doc: map_doc,
         command: Command::SetMapGraphicTile {
@@ -612,11 +612,11 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     // Paint stroke on a bitmap.
     let gfx_doc = DocKey::Gfx("gfx023".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(gfx_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let before_png = fs::read(project_dir.join("gfx/gfx023/1.png")).expect("before png");
     let img = eostudio_egf::bitmap::Rgba8Image::new(1, 1, vec![0, 0, 255, 255]).expect("img");
     let after_png = eostudio_egf::png::encode_png(&img).expect("png");
@@ -637,7 +637,7 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().has_unsaved_changes());
     crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
     let session = crate::recovery::session_dirs_for_test(&project_dir)
@@ -660,10 +660,10 @@ fn recovery_restores_map_paint_deleted_and_new_records_as_unsaved_edits() {
     drop(hooks);
 
     let (mut h2, hooks2) = reopen(&config, &project_dir);
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().recovery_has_offer());
     h2.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h2.render();
+    h2.paint();
     wait_until(&mut h2, "all recovered edits applied", |app| {
         !app.recovery_has_offer()
             && app.open.as_ref().is_some_and(|open| {
@@ -761,7 +761,7 @@ fn recovery_restore_failure_keeps_folder_writes_fresh_snapshot_and_reports_plain
     );
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open with recovery offer", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     assert!(h.app().recovery_has_offer());
     let list = h
         .find::<bevel::ListView<Msg>>("Recovered items")
@@ -783,7 +783,7 @@ fn recovery_restore_failure_keeps_folder_writes_fresh_snapshot_and_reports_plain
         "{rows:?}"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "partial restore completes", |app| {
         !app.recovery_has_offer()
             && app.open.as_ref().is_some_and(|open| {
@@ -864,7 +864,7 @@ fn recovery_offers_session_when_recorded_pid_is_alive_but_lock_is_free() {
     );
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().recovery_has_offer(),
         "a stale lock whose recorded pid is alive must still be offered"
@@ -875,7 +875,7 @@ fn recovery_offers_session_when_recorded_pid_is_alive_but_lock_is_free() {
         "{rows:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     drop(h);
     drop(hooks);
     drop(temp);
@@ -911,7 +911,7 @@ fn recovery_picks_newest_complete_snapshot_and_cleans_dead_temp_folders() {
     fs::create_dir_all(temp_dir.join("files")).expect("temp dir");
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().recovery_has_offer(),
         "older complete snapshot offered"
@@ -926,7 +926,7 @@ fn recovery_picks_newest_complete_snapshot_and_cleans_dead_temp_folders() {
         "abandoned temp folder of dead session cleaned"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "older complete snapshot restored", |app| {
         app.open.as_ref().is_some_and(|open| {
             open.project
@@ -953,13 +953,13 @@ fn recovery_after_save_with_unsaved_excluded_reschedules_snapshot() {
     // A save that leaves excluded unsaved edits clears the stale snapshot and
     // schedules a fresh one instead of leaving nothing.
     h.send(Msg::Recovery(RecoveryMsg::AfterSaveForTest));
-    let _ = h.render();
+    h.paint();
     assert!(
         crate::recovery::session_dirs_for_test(&project_dir).is_empty(),
         "old snapshot is cleared"
     );
     h.run_timers_after(Duration::from_millis(3100));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "rescheduled snapshot exists", |_| {
         has_complete_snapshot(&project_dir)
     });
@@ -983,7 +983,7 @@ fn recovery_after_save_with_unsaved_excluded_reschedules_snapshot() {
 
 fn set_snapshot_hold(h: &mut Harness<App>, hold: Option<Arc<AtomicBool>>) {
     h.send(Msg::Recovery(RecoveryMsg::SetSnapshotHoldForTest(hold)));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -1012,13 +1012,13 @@ fn recovery_restores_unencodable_quest_text_from_utf8_snapshot() {
     let quest_key = key("intro");
     let doc_key = DocKey::Quest(quest_key.clone());
     h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
-    let _ = h.render();
+    h.paint();
     let unicode = "state Start\n{\n\t// arrow \u{2192} emoji \u{1F600}\n}\n";
     h.send(Msg::Quest(QuestMsg::TextChanged {
         doc: doc_key,
         text: unicode.to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
     let session = crate::recovery::session_dirs_for_test(&project_dir)
         .into_iter()
@@ -1032,10 +1032,10 @@ fn recovery_restores_unencodable_quest_text_from_utf8_snapshot() {
     drop(hooks);
 
     let (mut h2, hooks2) = reopen(&config, &project_dir);
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().recovery_has_offer());
     h2.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h2.render();
+    h2.paint();
     wait_until(&mut h2, "utf-8 quest restored", |app| {
         !app.recovery_has_offer()
             && app.open.as_ref().is_some_and(|open| {
@@ -1072,10 +1072,10 @@ fn recovery_logs_unsafe_dirty_file_it_cannot_snapshot() {
     let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     let doc = DocKey::Text("help/guide.txt".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Command(CommandMsg::Apply {
         doc,
         command: Command::SetClientFile {
@@ -1085,10 +1085,10 @@ fn recovery_logs_unsafe_dirty_file_it_cannot_snapshot() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().has_unsaved_changes());
     h.run_timers_after(Duration::from_millis(3100));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "warning logged", |app| {
         app.output_lines
             .iter()
@@ -1143,9 +1143,9 @@ fn recovery_partial_restore_keeps_only_failed_item_after_snapshot_and_save() {
     );
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "fresh snapshot trims kept folder", |_| {
         let state = newest_state_text(&session);
         state.contains("items/bad.toml") && !state.contains("items/good.toml")
@@ -1153,7 +1153,7 @@ fn recovery_partial_restore_keeps_only_failed_item_after_snapshot_and_save() {
     assert!(session.exists());
     // Save the restored good item, then reopen: only the failed item is offered.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "save completes", |app| {
         app.open
             .as_ref()
@@ -1170,7 +1170,7 @@ fn recovery_partial_restore_keeps_only_failed_item_after_snapshot_and_save() {
     drop(hooks);
 
     let (mut h2, hooks2) = reopen(&config, &project_dir);
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().recovery_has_offer());
     let rows = h2.app().recovery_offer_rows();
     assert_eq!(rows.len(), 1, "only the failed item is offered: {rows:?}");
@@ -1211,11 +1211,11 @@ fn recovery_save_before_snapshot_finishes_removes_restored_folder() {
     );
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     let hold = Arc::new(AtomicBool::new(true));
     set_snapshot_hold(&mut h, Some(hold.clone()));
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "item restored", |app| {
         app.open.as_ref().is_some_and(|open| {
             open.project
@@ -1236,22 +1236,22 @@ fn recovery_save_before_snapshot_finishes_removes_restored_folder() {
         key: key("good"),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc,
         path: FieldPath::new("name"),
         value: "Edited Good".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().documents.iter().any(|document| document.dirty));
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "complete save removes restored folder", |_| {
         !session.exists()
     });
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
-    let _ = h.render();
+    h.paint();
     drop(hooks);
     drop(temp);
 }
@@ -1298,11 +1298,11 @@ fn recovery_failed_save_keeps_restored_folder() {
     );
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     let hold = Arc::new(AtomicBool::new(true));
     set_snapshot_hold(&mut h, Some(hold.clone()));
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "item restored", |app| {
         app.open.as_ref().is_some_and(|open| {
             open.project
@@ -1316,14 +1316,14 @@ fn recovery_failed_save_keeps_restored_folder() {
     let quest_key = key("intro");
     let quest_doc = DocKey::Quest(quest_key.clone());
     h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Quest(QuestMsg::TextChanged {
         doc: quest_doc,
         text: "state Start\n{\n\t// arrow \u{2192}\n}\n".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let output = h.app().output_lines.join("\n");
     assert!(output.contains("Save failed"), "{output}");
     assert!(
@@ -1367,11 +1367,11 @@ fn recovery_cancelled_save_keeps_restored_folder() {
     );
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     let hold = Arc::new(AtomicBool::new(true));
     set_snapshot_hold(&mut h, Some(hold.clone()));
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "item restored", |app| {
         app.open.as_ref().is_some_and(|open| {
             open.project
@@ -1390,9 +1390,9 @@ fn recovery_cancelled_save_keeps_restored_folder() {
     )
     .expect("write conflict");
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Watch(WatchMsg::ChangedOnDiskCancel));
-    let _ = h.render();
+    h.paint();
     assert!(
         session.exists(),
         "a canceled save keeps the fully restored crash folder"
@@ -1435,7 +1435,7 @@ fn recovery_removes_orphan_lock_files_without_session_folder() {
     }
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     assert!(
         !orphan.exists(),
         "orphan lock file with no session folder is removed"
@@ -1476,7 +1476,7 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
     let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open full project", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     let item_key = h
         .app()
         .open
@@ -1504,9 +1504,9 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
         .expect("a quest");
     let quest_doc = DocKey::Quest(quest_key.clone());
     h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
+    h.paint();
     // Edit once to arm the debounce timer, then spawn a snapshot and measure
     // the next edit while the snapshot thread is running and a quest doc is
     // open (its environment holds a weak project reference).
@@ -1516,7 +1516,7 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
         value: "Snapshot Armed".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let mut edit_ms: Vec<f64> = Vec::new();
     for index in 0..5 {
         h.run_timers_after(Duration::from_millis(3100));
@@ -1535,7 +1535,7 @@ fn r2_recovery_perf_edit_during_snapshot_and_quest_keystroke() {
 
     // One keystroke in the open quest editor.
     h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let base_text = h
         .app()
         .documents
@@ -1575,8 +1575,8 @@ fn recovery_restores_paint_layers_as_unsaved_edits_and_save_writes_them() {
         id: 7,
     };
     h.send(Msg::Document(DocumentMsg::Open(key.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (frame_resource, frame_slice) = {
         let index = doc_index(&h, &key);
         let frame = &h.app().documents[index]
@@ -1592,7 +1592,7 @@ fn recovery_restores_paint_layers_as_unsaved_edits_and_save_writes_them() {
         doc: key.clone(),
         action: crate::msg::PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     let local = {
         let index = doc_index(&h, &key);
         h.app().documents[index]
@@ -1619,7 +1619,7 @@ fn recovery_restores_paint_layers_as_unsaved_edits_and_save_writes_them() {
         doc: key.clone(),
         event: mouse(bevel::MouseKind::Up(MouseButton::Left)),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().documents[doc_index(&h, &key)]
             .paint
@@ -1654,10 +1654,10 @@ fn recovery_restores_paint_layers_as_unsaved_edits_and_save_writes_them() {
     drop(hooks);
 
     let (mut h2, hooks2) = reopen(&config, &project_dir);
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().recovery_has_offer());
     h2.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h2.render();
+    h2.paint();
     wait_until(&mut h2, "paint layers restored", |app| {
         !app.recovery_has_offer()
             && app.open.as_ref().is_some_and(|open| {
@@ -1678,7 +1678,7 @@ fn recovery_restores_paint_layers_as_unsaved_edits_and_save_writes_them() {
     assert!(!disk_toml.exists());
     assert!(!disk_png.exists());
     h2.send(Msg::Menu(MenuMsg::Save));
-    let _ = h2.render();
+    h2.paint();
     assert!(disk_toml.exists());
     assert!(disk_png.exists());
     let root = project_dir.to_string_lossy().into_owned();
@@ -1708,7 +1708,7 @@ fn r2_fix_interrupted_auto_open_still_offers_recovery_when_opened_manually() {
     settings.auto_open_in_progress = true;
     settings.save().expect("seed settings");
     let mut h2 = Harness::<App>::new(1024, 768).expect("GPU adapter");
-    let _ = h2.render();
+    h2.paint();
     assert!(
         h2.app().open.is_none(),
         "interrupted marker stops auto-open"
@@ -1721,7 +1721,7 @@ fn r2_fix_interrupted_auto_open_still_offers_recovery_when_opened_manually() {
 
     h2.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
     wait_until(&mut h2, "manual project open", |app| app.open.is_some());
-    let _ = h2.render();
+    h2.paint();
     assert!(
         h2.app().recovery_has_offer(),
         "recovery's offer still appears when the user opens the project"

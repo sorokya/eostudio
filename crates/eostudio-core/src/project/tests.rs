@@ -896,6 +896,86 @@ fn native_fs_write_is_atomic_and_keeps_permissions() {
 }
 
 #[test]
+fn native_fs_write_many_replaces_files_atomically() {
+    let dir = std::env::temp_dir().join(format!(
+        "eostudio-core-native-many-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let first = dir.join("first.toml");
+    let second = dir.join("second.toml");
+    std::fs::write(&first, b"old").expect("seed first");
+    let first_text = first.to_string_lossy().into_owned();
+    let second_text = second.to_string_lossy().into_owned();
+    let results = NativeFs.write_many(&[(&first_text, b"new"), (&second_text, b"created")]);
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert_eq!(std::fs::read(&first).unwrap(), b"new");
+    assert_eq!(std::fs::read(&second).unwrap(), b"created");
+    let leftovers: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| crate::project::is_temp_file_name(name))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "temporary files cleaned up: {leftovers:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "timing probe (run with --ignored --nocapture)"]
+fn timing_native_fs_sync_and_batch() {
+    use std::time::Instant;
+    let dir = std::env::temp_dir().join(format!(
+        "eostudio-core-native-timing-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    const COUNT: usize = 500;
+    let paths: Vec<String> = (0..COUNT)
+        .map(|index| {
+            dir.join(format!("file-{index:04}.toml"))
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let body = b"name = \"Timing Probe\"\nvalue = 1234567890\n";
+    for path in &paths {
+        std::fs::write(path, b"old").expect("seed");
+    }
+    let single = Instant::now();
+    for path in &paths {
+        NativeFs.write(path, body).expect("single write");
+    }
+    let single_elapsed = single.elapsed();
+    let pairs: Vec<(&str, &[u8])> = paths
+        .iter()
+        .map(|path| (path.as_str(), &body[..]))
+        .collect();
+    let batch = Instant::now();
+    let results = NativeFs.write_many(&pairs);
+    let batch_elapsed = batch.elapsed();
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    eprintln!(
+        "timing native_fs: {COUNT} small files, single sync {:.1} ms ({:.2} ms/file), batch {:.1} ms ({:.2} ms/file)",
+        single_elapsed.as_secs_f64() * 1000.0,
+        single_elapsed.as_secs_f64() * 1000.0 / COUNT as f64,
+        batch_elapsed.as_secs_f64() * 1000.0,
+        batch_elapsed.as_secs_f64() * 1000.0 / COUNT as f64
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn broken_lock_and_graphics_meta_do_not_block_open_or_get_overwritten() {
     let fs = MemoryFs::new();
     let mut project = Project::from_preset("0.3.x", "Broken Others").unwrap();

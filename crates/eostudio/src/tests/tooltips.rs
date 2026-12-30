@@ -123,7 +123,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    h.render();
+    h.paint();
     let (picker_button, item_scroll, current_graphic) = {
         let index = doc_index(&h, &item_doc);
         let editor = h.app().documents[index]
@@ -143,7 +143,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         (button, editor.scroll, current)
     };
     crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
-    h.render();
+    h.paint();
     h.click_widget(picker_button);
     let (picker_list, picker_used) = {
         let picker = h.app().gfx_picker.as_ref().expect("picker open");
@@ -197,7 +197,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
     // coverage of the cell; save the hat and NPC document screenshots.
     let hat_doc = DocKey::Gfx("gfx015".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(hat_doc.clone())));
-    h.render();
+    h.paint();
     w2_settle_thumbs(&mut h);
     let hat_index = doc_index(&h, &hat_doc);
     let hat_list = h.app().documents[hat_index]
@@ -246,7 +246,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
 
     let npc_doc = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(npc_doc)));
-    h.render();
+    h.paint();
     w2_settle_thumbs(&mut h);
     h.render()
         .save_png(&scratch.join("f7-gfx-npcs.png"))
@@ -415,7 +415,7 @@ fn m46_tooltip_type_aware_screenshots() {
     assert!(shop_text.contains("Trades:"), "{shop_text}");
     assert!(!shop_text.contains("Drops"), "{shop_text}");
     assert!(!shop_text.contains("Damage"), "{shop_text}");
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m46-t1-tooltip-shopkeeper.png");
     h.pointer_leave();
 
@@ -425,7 +425,7 @@ fn m46_tooltip_type_aware_screenshots() {
     assert!(monster_text.contains("Drops:"), "{monster_text}");
     assert!(monster_text.contains("Minimum damage:"), "{monster_text}");
     assert!(!monster_text.contains("Shop:"), "{monster_text}");
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m46-t1-tooltip-monster.png");
     h.pointer_leave();
 
@@ -436,7 +436,7 @@ fn m46_tooltip_type_aware_screenshots() {
     assert!(heal_text.contains("HP heal:"), "{heal_text}");
     assert!(!heal_text.contains("Damage"), "{heal_text}");
     assert!(!heal_text.contains("Attack"), "{heal_text}");
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m46-t1-tooltip-heal-spell.png");
     h.pointer_leave();
 }
@@ -485,10 +485,10 @@ fn m49_g_schema_tooltips_and_screenshots() {
         map_line.contains('('),
         "Map line shows coordinates: {map_line}"
     );
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m49-g-tooltip-item.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 
     // NPC: a fightable NPC with drops shows stats, respawn and the drop summary.
     let npc_key = m46_find_monster_with_drops(&project)
@@ -498,10 +498,10 @@ fn m49_g_schema_tooltips_and_screenshots() {
     let npc_text = npc_lines.join("\n");
     assert!(npc_text.contains("Type:"), "{npc_text}");
     assert!(npc_text.contains("Graphic:"), "{npc_text}");
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m49-g-tooltip-npc.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 
     // Spell: a heal spell shows only its applicable healing and cost fields.
     let heal_key = m46_find_heal_spell(&project).expect("a heal spell");
@@ -510,10 +510,10 @@ fn m49_g_schema_tooltips_and_screenshots() {
     assert!(spell_text.contains("Type: Heal"), "{spell_text}");
     assert!(spell_text.contains("HP heal:"), "{spell_text}");
     assert!(!spell_text.contains("Minimum damage:"), "{spell_text}");
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m49-g-tooltip-spell.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 }
 
 fn assert_no_surface_tooltips(h: &mut Harness<App>, label: &str) {
@@ -546,7 +546,7 @@ fn walk_all_document_types(
     project: &Project,
     visit: &mut impl FnMut(&mut Harness<App>, &str),
 ) {
-    let _ = h.render();
+    h.paint();
     visit(h, "shell with no document open");
 
     let item_key = project
@@ -558,20 +558,20 @@ fn walk_all_document_types(
             table: "items".to_owned(),
             key,
         })));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         visit(h, "record editor");
     }
     if let Some(map_key) = project.map_documents.keys().next().cloned() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Map(map_key))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         visit(h, "map editor with its docks");
     }
     if let Some(quest_key) = project.quests.keys().next().cloned() {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Quest(quest_key))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         visit(h, "quest editor and graph");
     }
     if let Some(gfx) = project
@@ -583,8 +583,8 @@ fn walk_all_document_types(
         .or_else(|| project.graphics.files.keys().next().cloned())
     {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Gfx(gfx.clone()))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         visit(h, "graphics library");
         let with_entry = project.gfx_ids(&gfx).into_iter().next();
         if let Some(id) = with_entry {
@@ -599,8 +599,8 @@ fn walk_all_document_types(
                 },
             ] {
                 h.send(Msg::Document(DocumentMsg::Open(key)));
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
                 visit(h, "graphics sheet/paint editor");
             }
         }
@@ -612,8 +612,8 @@ fn walk_all_document_types(
         .cloned()
     {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(help))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         visit(h, "help page preview");
     }
     if let Some(strings) = project
@@ -623,14 +623,14 @@ fn walk_all_document_types(
         .cloned()
     {
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(strings))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         visit(h, "client strings");
     }
     for key in [DocKey::Formulas, DocKey::Schema("items".to_owned())] {
         h.send(Msg::Document(DocumentMsg::Open(key)));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         visit(h, "generated editor");
     }
 }

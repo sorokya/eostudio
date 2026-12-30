@@ -103,8 +103,8 @@ fn schema_state<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::schema_doc:
 }
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn dialog_form_by_button(h: &mut Harness<App>, label: &str, caption: &str) -> FormId {

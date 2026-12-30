@@ -36,16 +36,16 @@ fn launch(dir: std::path::PathBuf, width: i32, height: i32) -> (TestHooks, Harne
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, width, height);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     (hooks, h)
 }
 
 fn open_schema(h: &mut Harness<App>) -> DocKey {
     let doc = DocKey::Schema("items".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     doc
 }
 
@@ -68,8 +68,8 @@ fn field_row(h: &Harness<App>, doc: &DocKey, path: &str) -> usize {
 
 fn send_schema(h: &mut Harness<App>, message: crate::msg::SchemaMsg) {
     h.send(Msg::Schema(message));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn tab(h: &mut Harness<App>, doc: &DocKey, index: usize) {
@@ -93,8 +93,8 @@ fn m5_c2_add_field_appears_in_open_item_editor_and_every_record() {
         key: teleport_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let schema_doc = open_schema(&mut h);
     send_schema(
         &mut h,
@@ -121,7 +121,7 @@ fn m5_c2_add_field_appears_in_open_item_editor_and_every_record() {
         "rebuilt item editor has the added field"
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     for file in [teleport_key.as_str(), armor_key.as_str()] {
         let text = fs::read_to_string(project_dir.join(format!("items/{file}.toml")))
             .expect("record toml");
@@ -173,8 +173,8 @@ fn m5_c2_rename_and_undo() {
         assert!(source.contains("name = \"mass\""), "{source}");
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         let schema = open.project.schema("items").expect("schema");
@@ -183,8 +183,8 @@ fn m5_c2_rename_and_undo() {
         assert!(open.project.tables["items"][&teleport_key].contains_key("weight"));
     }
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app()
             .open
@@ -263,15 +263,15 @@ fn m5_c2_remove_field_asks_and_keeps_backup() {
         assert!(text.contains("removed"), "{text}");
     }
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let backup_dir = project_dir.join(".eostudio/backup");
     assert!(backup_dir.exists(), "backup written on save");
     let entries: Vec<_> = fs::read_dir(&backup_dir).unwrap().collect();
     assert!(!entries.is_empty());
     // Undo restores the field and its values.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let open = h.app().open.as_ref().unwrap();
     assert!(
         open.project
@@ -336,10 +336,10 @@ fn schema_error_text_change_with_same_count_refreshes_start_page() {
     let schema_doc = open_schema(&mut h);
     let row = field_row(&h, &schema_doc, "special");
     h.send(Msg::Menu(MenuMsg::ShowStartPage));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.run_timers_after(Duration::from_millis(400));
-    let _ = h.render();
+    h.paint();
     let refreshes = h.app().start_refresh_count;
 
     send_schema(
@@ -352,7 +352,7 @@ fn schema_error_text_change_with_same_count_refreshes_start_page() {
         },
     );
     h.run_timers_after(Duration::from_millis(300));
-    let _ = h.render();
+    h.paint();
     let count = h.app().problem_state.all().len();
     let schema_errors = |h: &Harness<App>| -> Vec<String> {
         h.app()
@@ -382,7 +382,7 @@ fn schema_error_text_change_with_same_count_refreshes_start_page() {
         },
     );
     h.run_timers_after(Duration::from_millis(300));
-    let _ = h.render();
+    h.paint();
     let second = schema_errors(&h);
     assert_eq!(
         h.app().problem_state.all().len(),
@@ -661,8 +661,8 @@ fn m5_c2_layout_move_changes_sample_bytes_and_highlight() {
     }
     // Layout undo restores bytes and highlight.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let state = schema_state(&h, &schema_doc);
     assert_eq!(state.sample_encoding.as_ref().unwrap().bytes, before_bytes);
 }
@@ -678,8 +678,8 @@ fn m5_c2_per_case_bounds_label_on_teleport_vs_armor() {
         key: teleport_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(teleport_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let editor = w2_editor(&h, &teleport_doc);
         let spec2 = editor
@@ -705,8 +705,8 @@ fn m5_c2_per_case_bounds_label_on_teleport_vs_armor() {
         path: FieldPath::new("spec2"),
         value: 250,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let editor = w2_editor(&h, &teleport_doc);
         let spec2 = editor.range_label(&FieldPath::new("spec2")).unwrap();
@@ -727,8 +727,8 @@ fn m5_c2_per_case_bounds_label_on_teleport_vs_armor() {
         key: armor_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(armor_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &armor_doc);
     assert!(
         editor.range_label(&FieldPath::new("spec2")).is_none(),
@@ -755,14 +755,14 @@ fn m5_c2_tree_schemas_node_opens_schema_document() {
         .find("table:schemas")
         .expect("Schemas section node");
     h.send(Msg::Tree(TreeMsg::Expand(section)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let row = h.ui()[tree]
         .find("schema:items")
         .expect("schema/items.toml node");
     h.send(Msg::Tree(TreeMsg::Activate(row)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let schema_doc = DocKey::Schema("items".to_owned());
     let document = h
         .app()
@@ -900,8 +900,8 @@ fn m5_c2_screenshots() {
     }
     let form = small.app().form;
     small.ui().set_form_size(form, 900, 700);
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     let small_schema_doc = open_schema(&mut small);
     tab(&mut small, &small_schema_doc, 3);
     let small_item_row = schema_state(&small, &small_schema_doc)
@@ -916,8 +916,8 @@ fn m5_c2_screenshots() {
             row: small_item_row,
         },
     );
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     save_app_screenshot(&mut small, "m5-c2-layouts-900.png");
 }
 
@@ -932,8 +932,8 @@ fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
         key: teleport_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // Two record edits on the item document: one unrelated field, one that
     // the schema rename below will touch.
@@ -943,13 +943,13 @@ fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
         value: "Renamed Scroll".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Int {
         doc: item_doc.clone(),
         path: FieldPath::new("weight"),
         value: 42,
     }));
-    let _ = h.render();
+    h.paint();
     let item_undo_len = |h: &Harness<App>| {
         h.app()
             .documents
@@ -1010,12 +1010,12 @@ fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
     );
     save_app_screenshot(&mut h, "m5-f-schema-undo-menu.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Undo/redo go to the project stack and rebuild the schema and record editors.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert!(
@@ -1046,8 +1046,8 @@ fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
         "unrelated record undo entry survived undo"
     );
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app()
             .open
@@ -1060,14 +1060,14 @@ fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
             .is_some()
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // The preserved record undo entry still reverts the unrelated edit.
     h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let record = &h.app().open.as_ref().unwrap().project.tables["items"][&teleport_key];
     assert_eq!(
         record.get("name"),
@@ -1213,8 +1213,8 @@ fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
         );
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app()
             .open
@@ -1258,8 +1258,8 @@ fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
             .any(|item| item.field.as_deref() == Some("weight"))
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let spec2_row = schema_state(&h, &schema_doc)
         .layout_rows
         .iter()
@@ -1398,8 +1398,8 @@ fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
     // List default edited as TOML in the detail form; parse errors are shown.
     let shops_doc = DocKey::Schema("shops".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(shops_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     tab(&mut h, &shops_doc, 0);
     let trades_row = field_row(&h, &shops_doc, "trades");
     send_schema(
@@ -1467,7 +1467,7 @@ fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
 
     // Screenshot: Layouts tab with header editor and spec2 selected/reserved.
     h.send(Msg::Document(DocumentMsg::Activate(schema_doc.clone())));
-    let _ = h.render();
+    h.paint();
     tab(&mut h, &schema_doc, 3);
     let spec2_row = schema_state(&h, &schema_doc)
         .layout_rows
@@ -1514,11 +1514,11 @@ fn fb_import_schema_update_dialog_applies_and_undoes() {
     let project_dir = temp.path.join("project");
     build_legacy_attrs_project(&project_dir);
     let (_guard, mut h) = launch(project_dir, 1100, 720);
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (ok, preset_combo, summary_handle, attrs_count) = {
         let dialog = h
             .app()
@@ -1548,8 +1548,8 @@ fn fb_import_schema_update_dialog_applies_and_undoes() {
     save_app_screenshot(&mut h, "fb-import-schema-update.png");
     assert!(h.ui()[ok].is_enabled(), "Apply Selected enabled");
     h.click_widget(ok);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().schema_update_dialog.is_none(),
         "dialog closes after applying"
@@ -1578,8 +1578,8 @@ fn fb_import_schema_update_dialog_applies_and_undoes() {
         "schema update logged to Output"
     );
     h.send(Msg::Menu(crate::msg::MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("project open after undo");
         let items = open.project.schema("items").expect("items schema");
@@ -1600,11 +1600,11 @@ fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
     let project_dir = temp.path.join("project");
     build_legacy_attrs_project(&project_dir);
     let (_guard, mut h) = launch(project_dir, 1100, 720);
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (check_all, uncheck_all, apply_all, total, first_check, summary) = {
         let dialog = h
             .app()
@@ -1630,7 +1630,7 @@ fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
     assert!(h.ui()[apply_all].is_enabled());
 
     h.click_widget(uncheck_all);
-    let _ = h.render();
+    h.paint();
     let (all_unchecked, handles, ok, apply_all_now) = {
         let dialog = h
             .app()
@@ -1658,7 +1658,7 @@ fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
     );
 
     h.click_widget(check_all);
-    let _ = h.render();
+    h.paint();
     let (all_checked, handles, ok) = {
         let dialog = h
             .app()
@@ -1686,7 +1686,7 @@ fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
     h.send(Msg::Work(
         crate::dialogs::messages::WorkMsg::SchemaUpdateToggle(0, false),
     ));
-    let _ = h.render();
+    h.paint();
     {
         let dialog = h
             .app()
@@ -1696,8 +1696,8 @@ fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
         assert!(!dialog.selected[0], "one change is unchecked");
     }
     h.click_widget(apply_all);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().schema_update_dialog.is_none(),
         "dialog closes after Apply All"
@@ -1720,8 +1720,8 @@ fn fb5_schema_update_check_all_uncheck_all_and_apply_all_in_one_undo() {
         assert_eq!(record.get("type"), Some(&Value::Enum("Weapon".into())));
     }
     h.send(Msg::Menu(crate::msg::MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("project open after one undo");
         let items = open.project.schema("items").expect("items schema");
@@ -1742,11 +1742,11 @@ fn fb5_nosim_schema_update_plain_descriptions_and_tooltips() {
     let project_dir = temp.path.join("project");
     build_legacy_attrs_project(&project_dir);
     let (_guard, mut h) = launch(project_dir, 1100, 720);
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (checks, headings) = {
         let dialog = h
             .app()
@@ -1800,10 +1800,10 @@ fn fb5_nosim_fresh_import_schema_update_has_no_changes() {
     let project_dir = temp.path.join("project");
     real_import_test_project(&server, &project_dir);
     let (_guard, mut h) = launch(project_dir, 1100, 720);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (items_len, summary_handle) = {
         let dialog = h
             .app()
@@ -1833,10 +1833,10 @@ fn fb5_nosim_schema_update_screenshots() {
         let project_dir = temp.path.join("project");
         build_legacy_attrs_project(&project_dir);
         let (_guard, mut h) = launch(project_dir, width, height);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(
             &mut h,
             &format!("fb5-nosim-schema-update-{width}x{height}.png"),
@@ -1852,10 +1852,10 @@ fn fb5_records_schema_update_screenshots() {
         let project_dir = temp.path.join("project");
         build_legacy_attrs_project(&project_dir);
         let (_guard, mut h) = launch(project_dir, width, height);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let check_all = h
             .app()
             .schema_update_dialog
@@ -1863,7 +1863,7 @@ fn fb5_records_schema_update_screenshots() {
             .expect("dialog open")
             .check_all;
         h.click_widget(check_all);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(
             &mut h,
             &format!("fb5-records-schema-update-{width}x{height}.png"),
@@ -1903,10 +1903,10 @@ fn w3_schema_update_plain_wording_warnings_and_values() {
     project.save(&NativeFs, &root).expect("save project");
 
     let (_guard, mut h) = launch(project_dir, 1100, 720);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (preset_combo, summary, checks, headings) = {
         let dialog = h
             .app()
@@ -2186,7 +2186,7 @@ fn w8_schema_tabs_fit_with_rows_and_plain_labels_at_both_sizes() {
         );
         // Cases are reachable inside the field-details scroller at 1024 too.
         h.ui()[detail_scroll].scroll_to(bevel::Point::new(0, 100_000));
-        let _ = h.render();
+        h.paint();
         let detail_rect = h.widget_rect(detail_scroll).expect("detail scroll");
         let cases_label_rect = h.widget_rect(cases_label).expect("cases label");
         let cases_grid_rect = h.widget_rect(cases_grid).expect("cases grid");
@@ -2201,7 +2201,7 @@ fn w8_schema_tabs_fit_with_rows_and_plain_labels_at_both_sizes() {
             "{label}: cases grid is reachable in the details scroller: {cases_grid_rect:?} in {detail_rect:?}"
         );
         h.ui()[detail_scroll].scroll_to(bevel::Point::new(0, 0));
-        let _ = h.render();
+        h.paint();
 
         // ---- Enums tab ----
         tab(&mut h, &doc, 2);
@@ -2614,7 +2614,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
 
     let add_button = schema_state(&h, &schema_doc).add_field_btn;
     h.click_widget(add_button);
-    let _ = h.render();
+    h.paint();
     let (
         label_edit,
         name_edit,
@@ -2698,7 +2698,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
     assert!(!h.ui()[ok].is_enabled(), "a field needs a label and a name");
     h.focus_widget(label_edit);
     h.type_text("Mana Regen");
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[name_edit].text(),
         "mana_regen",
@@ -2725,7 +2725,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
         key: crate::msg::AddFieldOption::Store,
         value: "vanilla".into(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[store_warning].is_visible(),
         "choosing a layout shows the compatibility warning"
@@ -2749,7 +2749,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
         key: crate::msg::AddFieldOption::Type,
         value: "string".into(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         schema_state(&h, &schema_doc)
             .add_field_dialog
@@ -2760,8 +2760,8 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
         "typing cannot contradict the reference type"
     );
     h.click_widget(ok);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         schema_state(&h, &schema_doc).add_field_dialog.is_none(),
         "dialog closes after adding the field"
@@ -2935,13 +2935,13 @@ fn r4_schema_add_field_reference_size_uses_examples_and_layout() {
         doc: items_doc.clone(),
         name: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
         doc: items_doc.clone(),
         key: crate::msg::AddFieldOption::Ref,
         value: "maps".into(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         schema_state(&h, &items_doc)
             .add_field_dialog
@@ -2957,7 +2957,7 @@ fn r4_schema_add_field_reference_size_uses_examples_and_layout() {
         key: crate::msg::AddFieldOption::Store,
         value: "vanilla".into(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         schema_state(&h, &items_doc)
             .add_field_dialog
@@ -2971,18 +2971,18 @@ fn r4_schema_add_field_reference_size_uses_examples_and_layout() {
         doc: items_doc,
         result: bevel::ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
 
     // In classes, parent_type is an existing reference to classes (0..252).
     let classes_doc = DocKey::Schema("classes".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(classes_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::Schema(crate::msg::SchemaMsg::AddField {
         doc: classes_doc.clone(),
         name: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Schema(crate::msg::SchemaMsg::AddFieldOption {
         doc: classes_doc.clone(),
         key: crate::msg::AddFieldOption::Label,
@@ -2993,7 +2993,7 @@ fn r4_schema_add_field_reference_size_uses_examples_and_layout() {
         key: crate::msg::AddFieldOption::Ref,
         value: "classes".into(),
     }));
-    let _ = h.render();
+    h.paint();
     let dialog = schema_state(&h, &classes_doc)
         .add_field_dialog
         .as_ref()
@@ -3004,8 +3004,8 @@ fn r4_schema_add_field_reference_size_uses_examples_and_layout() {
     );
     let ok = dialog.ok;
     h.click_widget(ok);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         let field = open
@@ -3037,7 +3037,7 @@ fn r4_schema_review_whole_number_sizes_and_list_row_parent() {
     let items_doc = open_schema(&mut h);
     let add_button = schema_state(&h, &items_doc).add_field_btn;
     h.click_widget(add_button);
-    let _ = h.render();
+    h.paint();
     let (label_edit, type_combo, store_combo, ok) = {
         let dialog = schema_state(&h, &items_doc)
             .add_field_dialog
@@ -3062,12 +3062,12 @@ fn r4_schema_review_whole_number_sizes_and_list_row_parent() {
         key: crate::msg::AddFieldOption::Store,
         value: "vanilla".into(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[type_combo].is_enabled());
     let _ = store_combo;
     h.click_widget(ok);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         let schema = open.project.schema("items").unwrap();
@@ -3095,8 +3095,8 @@ fn r4_schema_review_whole_number_sizes_and_list_row_parent() {
     // new field is added inside the list row and its layout array items.
     let drops_doc = DocKey::Schema("drops".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(drops_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let row = field_row(&h, &drops_doc, "drops.rate");
     send_schema(
         &mut h,
@@ -3146,15 +3146,15 @@ fn r4_schema_review_whole_number_sizes_and_list_row_parent() {
         key: crate::msg::AddFieldOption::Store,
         value: "vanilla".into(),
     }));
-    let _ = h.render();
+    h.paint();
     let ok = schema_state(&h, &drops_doc)
         .add_field_dialog
         .as_ref()
         .unwrap()
         .ok;
     h.click_widget(ok);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         let schema = open.project.schema("drops").unwrap();
@@ -3216,7 +3216,7 @@ fn r4_schema_text_boxes_undo_by_words() {
         .clone();
     h.focus_widget(description);
     h.type_text("one two");
-    let _ = h.render();
+    h.paint();
     let current_description = |h: &Harness<App>| -> Option<String> {
         h.app()
             .open
@@ -3230,14 +3230,14 @@ fn r4_schema_text_boxes_undo_by_words() {
     };
     assert_eq!(current_description(&h).as_deref(), Some("one two"));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         current_description(&h).as_deref(),
         Some("one"),
         "undo removes the last word, not one letter or the whole session"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         current_description(&h),
         original_description,

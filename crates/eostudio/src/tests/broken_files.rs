@@ -49,7 +49,7 @@ fn open_fixture(
     let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "project open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     (h, temp, project_dir, hooks)
 }
 
@@ -84,7 +84,7 @@ fn broken_record_loads_shows_in_problems_and_tree_and_cannot_be_edited_or_saved(
     wait_until(&mut h, "project open with broken file", |app| {
         app.open.is_some()
     });
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("project opened");
     assert!(open.project.tables["items"].contains_key(&key("good")));
     assert!(!open.project.tables["items"].contains_key(&key("bad")));
@@ -125,7 +125,7 @@ fn broken_record_loads_shows_in_problems_and_tree_and_cannot_be_edited_or_saved(
             .find("table:items")
             .expect("items section");
         h.send(Msg::Tree(TreeMsg::Expand(root)));
-        let _ = h.render();
+        h.paint();
         h.ui()[tree_handle]
             .find("broken:items/bad.toml")
             .expect("broken tree row")
@@ -148,7 +148,7 @@ fn broken_record_loads_shows_in_problems_and_tree_and_cannot_be_edited_or_saved(
         "broken items use an error mark instead of the normal icon"
     );
     h.send(Msg::Tree(TreeMsg::Activate(node)));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().documents.iter().any(
             |document| matches!(&document.key, DocKey::Record { key, .. } if key.as_str() == "bad")
@@ -168,16 +168,16 @@ fn broken_record_loads_shows_in_problems_and_tree_and_cannot_be_edited_or_saved(
         key: key("good"),
     };
     h.send(Msg::Document(DocumentMsg::Open(good_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: good_doc,
         path: FieldPath::new("name"),
         value: "Changed Good Sword".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "save finishes", |app| {
         app.open
             .as_ref()
@@ -208,7 +208,7 @@ fn broken_record_fixed_outside_reloads_by_itself() {
     let hooks2 = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open broken", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .open
@@ -222,7 +222,7 @@ fn broken_record_fixed_outside_reloads_by_itself() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["items/bad.toml".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "fixed record reloads", |app| {
         app.open.as_ref().is_some_and(|open| {
             open.project.tables["items"].contains_key(&key("bad"))
@@ -260,7 +260,7 @@ fn merge_conflict_record_says_merge_conflict_and_leads_to_git_panel() {
     let hooks2 = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open with merge conflict", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     let broken = h
         .app()
         .open
@@ -286,7 +286,7 @@ fn merge_conflict_record_says_merge_conflict_and_leads_to_git_panel() {
         h.app().problem_state.view[row].message
     );
     h.send(Msg::Problems(ProblemsMsg::Activate(row)));
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     assert_eq!(
         h.ui()[dock].is_panel_closed(crate::shell::dock::GIT_ID),
@@ -314,9 +314,9 @@ fn build_is_refused_for_broken_record_and_names_the_file() {
     let hooks2 = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
     wait_until(&mut h, "open", |app| app.open.is_some());
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().build_state.active_token.is_none(),
         "a broken record blocks the build before it starts"
@@ -356,7 +356,7 @@ fn broken_manifest_and_schema_open_error_dialog_shows_file_line_reason_and_actio
     wait_until(&mut h, "open error dialog", |app| {
         app.open_error_form.is_some()
     });
-    let _ = h.render();
+    h.paint();
     let labels = label_texts(&mut h).join("\n");
     assert!(
         labels.contains("File:") && labels.contains("eostudio.toml"),
@@ -376,9 +376,9 @@ fn broken_manifest_and_schema_open_error_dialog_shows_file_line_reason_and_actio
     );
     // Keyboard: Tab reaches Open File and Enter invokes it without closing the dialog.
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let output = h.app().output_lines.join("\n");
     assert!(
         output.contains("Open file:") || output.contains("Open folder:"),
@@ -387,7 +387,7 @@ fn broken_manifest_and_schema_open_error_dialog_shows_file_line_reason_and_actio
     // OK closes the dialog.
     let ok = dialog_button(&mut h, "OK").expect("OK");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open_error_form.is_none());
     drop(hooks);
 
@@ -408,7 +408,7 @@ fn broken_manifest_and_schema_open_error_dialog_shows_file_line_reason_and_actio
     wait_until(&mut h, "schema open error dialog", |app| {
         app.open_error_form.is_some()
     });
-    let _ = h.render();
+    h.paint();
     let labels = label_texts(&mut h).join("\n");
     assert!(
         labels.contains("File:") && labels.contains("items.toml"),
@@ -419,7 +419,7 @@ fn broken_manifest_and_schema_open_error_dialog_shows_file_line_reason_and_actio
     assert!(dialog_button(&mut h, "Open Folder").is_some());
     // Escape closes.
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open_error_form.is_none());
     drop(hooks);
     drop(temp);
@@ -449,12 +449,12 @@ fn r2_recovery_review_screenshots() {
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
         wait_until(&mut h, "open", |app| app.open.is_some());
-        let _ = h.render();
+        h.paint();
         let tree = h.app().project_tree;
         if let Some(root) = h.ui()[tree].find("table:items") {
             h.send(Msg::Tree(TreeMsg::Expand(root)));
         }
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-recovery-broken-{width}x{height}.png"));
         drop(h);
         drop(hooks);
@@ -476,7 +476,7 @@ fn r2_recovery_review_screenshots() {
         let form = h2.app().form;
         h2.ui().set_form_size(form, width as i32, height as i32);
         wait_until(&mut h2, "open error", |app| app.open_error_form.is_some());
-        let _ = h2.render();
+        h2.paint();
         save_app_screenshot(
             &mut h2,
             &format!("r2-recovery-open-error-{width}x{height}.png"),
@@ -501,17 +501,17 @@ fn r2_recovery_review_screenshots() {
             key: key("good"),
         };
         h3.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h3.render();
+        h3.paint();
         h3.send(Msg::Editor(EditorMsg::Str {
             doc,
             path: FieldPath::new("name"),
             value: "Unsaved Good Sword".to_owned(),
             coalesce: false,
         }));
-        let _ = h3.render();
+        h3.paint();
         crate::recovery::snapshot_now_for_test(h3.app()).expect("snapshot");
         h3.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
-        let _ = h3.render();
+        h3.paint();
         drop(h3);
         drop(hooks3);
         let hooks4 = TestHooks::set(Some(config3), Some(project3));
@@ -519,10 +519,10 @@ fn r2_recovery_review_screenshots() {
         let form = h4.app().form;
         h4.ui().set_form_size(form, width as i32, height as i32);
         wait_until(&mut h4, "open restore offer", |app| app.open.is_some());
-        let _ = h4.render();
+        h4.paint();
         // The project_opened dialog is shown synchronously after open.
         let _ = h4.wait_for_message(Duration::from_millis(50));
-        let _ = h4.render();
+        h4.paint();
         save_app_screenshot(
             &mut h4,
             &format!("r2-recovery-restore-dialog-{width}x{height}.png"),
@@ -582,11 +582,11 @@ fn open_file_falls_back_to_folder_for_unexpected_project_files() {
     let bat = project_dir.join("gfx/gfx023/evil.bat");
     fs::create_dir_all(bat.parent().unwrap()).expect("gfx dir");
     fs::write(&bat, b"@echo off\n").expect("evil bat");
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Help(HelpMsg::OpenExternalFile(
         bat.to_string_lossy().into_owned(),
     )));
-    let _ = h.render();
+    h.paint();
     let output = h.app().output_lines.join("\n");
     assert!(
         output.contains("Open folder:") && !output.contains("Open file:"),

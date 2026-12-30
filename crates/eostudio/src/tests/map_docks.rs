@@ -202,7 +202,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
-    let _ = h.render();
+    h.paint();
     let dock = h
         .app()
         .entity_list_dock
@@ -213,7 +213,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     let filter_edit = dock.filter;
     assert_eq!(h.ui()[tree].roots().len(), expected_rows.len());
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     assert!(h.widget_rect(tree).is_some(), "Entity List tree visible");
 
     // Filter by a named NPC (e.g. "Crow") and verify the rows narrow.
@@ -232,7 +232,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     };
     h.focus_widget(filter_edit);
     h.type_text(&query);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
     assert_eq!(dock.filter_text, query);
     let filtered_nodes = h.ui()[tree].visible_nodes();
@@ -249,7 +249,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     }
     assert!(matched, "filter `{query}` keeps matching rows visible");
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m7-c-entity-list-filtered.png");
 
     // Clear the filter, click an NPC row and verify the map centres and selects.
@@ -258,7 +258,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         doc: clear_doc,
         text: String::new(),
     }));
-    let _ = h.render();
+    h.paint();
     let row_key = {
         let rows = entity_list::collect_entities(
             &h.app().open.as_ref().expect("open project").project,
@@ -287,7 +287,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         .expect("row node in the tree");
     let point = tree_node_point(&mut h, tree, node).expect("row point");
     h.click(point);
-    let _ = h.render();
+    h.paint();
     let map_doc = m47_v1_map_doc(&h, &doc).expect("map document");
     assert_eq!(map_doc.center, coord, "clicking the row centers the map");
     assert_eq!(
@@ -302,7 +302,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         return;
     };
     let stack_doc = m47_v1_open_map(&mut h, &stack_key);
-    let _ = h.render();
+    h.paint();
     let rows = entity_list::collect_entities(
         &imported,
         &stack_key,
@@ -326,7 +326,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         doc: stack_doc.clone(),
         node: parent,
     }));
-    let _ = h.render();
+    h.paint();
     let parent = h.ui()[tree]
         .find(&stack_row.key)
         .expect("stack parent node after refresh");
@@ -383,7 +383,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().music_names.name(track_id),
         Some(track_name),
@@ -405,7 +405,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
     };
     {
         h.ui().activate_panel(props_panel);
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             h.ui()[music_picker].text(),
             track_name,
@@ -428,7 +428,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         value: Value::Str("Aeven Renamed".to_owned()),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         let schema = open.project.map_schema().expect("maps schema");
@@ -460,7 +460,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
     };
     assert_eq!(h.ui()[name_edit].text(), "Aeven Renamed");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         let schema = open.project.map_schema().expect("maps schema");
@@ -481,7 +481,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         value: Value::Int(i64::from(next_track)),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let music_picker = {
         let props = h.app().properties_dock.as_ref().expect("properties");
         let music = props.music.as_ref().expect("music widget");
@@ -508,7 +508,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         value: Value::Enum(control_variant.clone()),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         let map = &open.project.map_documents[&map_key];
@@ -581,10 +581,10 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         let target_y = (current + resize_rect.y - scroll_rect.y - 16).max(0);
         h.ui()[scroll].scroll_to(Point::new(0, target_y));
     }
-    let _ = h.render();
+    h.paint();
     h.click_widget(size_handles.3);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if plan.has_removals() {
         let dialog_form = h
             .app()
@@ -627,8 +627,8 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
             })
             .expect("Resize button in confirmation");
         h.click_widget(confirm);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
     }
     {
         let open = h.app().open.as_ref().expect("open project");
@@ -680,7 +680,7 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
     };
     assert!(undo_steps >= 2);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         let schema = open.project.map_schema().expect("maps schema");
@@ -735,7 +735,7 @@ fn m7_c_chest_without_spec_live_validation_and_screenshot() {
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .open
@@ -773,9 +773,9 @@ fn m7_c_chest_without_spec_live_validation_and_screenshot() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(400));
-    let _ = h.render();
+    h.paint();
     let problem = h
         .app()
         .open
@@ -843,14 +843,14 @@ fn m7_c_chest_without_spec_live_validation_and_screenshot() {
         let problems_panel = h.app().problems_panel;
         h.ui().activate_panel(problems_panel);
     }
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m7-c-chest-without-spec.png");
 
     // Undo removes the entity and the problem after live validation.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(400));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .open
@@ -916,7 +916,7 @@ fn m7_int_editor_and_chest_warning_screenshots() {
     wait_project_open(&mut h);
     let _doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let (props_panel, entity_panel) = {
         let app = h.app();
         (
@@ -931,9 +931,9 @@ fn m7_int_editor_and_chest_warning_screenshots() {
         )
     };
     h.ui().activate_panel(props_panel);
-    let _ = h.render();
+    h.paint();
     h.ui().activate_panel(entity_panel);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .entity_list_dock
@@ -966,7 +966,7 @@ fn m7_int_editor_and_chest_warning_screenshots() {
         Severity::Info,
         false,
     )));
-    let _ = h.render();
+    h.paint();
     let row = h
         .app()
         .problem_state
@@ -976,7 +976,7 @@ fn m7_int_editor_and_chest_warning_screenshots() {
         .expect("grouped warning row is visible when errors and info are hidden");
     let list = h.app().problem_state.list;
     h.ui()[list].select(Some(row));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m7-int-chest-warning.png");
 }
 
@@ -1000,7 +1000,7 @@ fn r5_project_tree_keeps_useful_width_when_map_opens() {
     );
     let _doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let tree_after = h.widget_rect(tree).expect("tree visible with map open");
     let panel_after = h
         .widget_rect(h.app().project_panel)
@@ -1015,12 +1015,12 @@ fn r5_project_tree_keeps_useful_width_when_map_opens() {
     let mut layout = h.ui()[host].layout();
     layout.sizes.left = 320;
     h.ui().apply_dock_layout(host, &layout);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
+    h.paint();
     let _ = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].layout().sizes.left,
         320,
@@ -1042,7 +1042,7 @@ fn r5_project_tree_keeps_useful_width_when_map_opens() {
         .expect("tree visible before map at 1024");
     let _doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let tree_after = h
         .widget_rect(h.app().project_tree)
         .expect("tree visible with map at 1024");
@@ -1095,7 +1095,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
     wait_project_open(&mut h);
     let doc_a = m47_v1_open_map(&mut h, &map_a);
-    let _ = h.render();
+    h.paint();
     let host = h.app().dock;
     let palette_id = crate::map_edit::palette::PALETTE_PANEL_ID;
     let entity_id = crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID;
@@ -1168,7 +1168,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
 
     // Reset Layout applies the compact right column arrangement.
     h.send(Msg::View(ViewMsg::ResetLayout));
-    let _ = h.render();
+    h.paint();
     for id in panel_ids {
         assert_eq!(
             h.ui()[host].panel_side(id),
@@ -1179,7 +1179,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
 
     // Close All hides every map dock and leaves no stale map bound behind.
     h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
+    h.paint();
     for id in panel_ids {
         assert_eq!(
             h.ui()[host].is_panel_hidden(id),
@@ -1190,7 +1190,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
 
     // Opening a second map re-shows and rebinds the docks to it.
     let doc_b = m47_v1_open_map(&mut h, &map_b);
-    let _ = h.render();
+    h.paint();
     for id in panel_ids {
         assert_eq!(
             h.ui()[host].is_panel_hidden(id),
@@ -1225,10 +1225,10 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
         .expect("entity dock")
         .panel;
     h.ui().activate_panel(entity_panel);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
+    h.paint();
     for id in panel_ids {
         assert_eq!(
             h.ui()[host].is_panel_hidden(id),
@@ -1239,7 +1239,7 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     // Returning to the map brings them back in the same stable tab order and
     // restores the map tab that was active before hiding.
     h.send(Msg::Document(DocumentMsg::Open(doc_b)));
-    let _ = h.render();
+    h.paint();
     for id in panel_ids {
         assert_eq!(
             h.ui()[host].is_panel_hidden(id),
@@ -1291,7 +1291,7 @@ fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restar
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let host = h.app().dock;
     let palette_id = crate::map_edit::palette::PALETTE_PANEL_ID;
     let entity_id = crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID;
@@ -1331,7 +1331,7 @@ fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restar
     h.ui().apply_dock_layout(host, &layout);
     let palette_panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
     h.ui().activate_panel(palette_panel);
-    let _ = h.render();
+    h.paint();
     let pin = h.ui()[host]
         .pin_rect(palette_id)
         .expect("Palette has a pin");
@@ -1340,7 +1340,7 @@ fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restar
         host_rect.x + pin.x + pin.width / 2,
         host_rect.y + pin.y + pin.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].panel_state(palette_id),
         Some(bevel::DockPanelState::AutoHidden),
@@ -1353,18 +1353,18 @@ fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restar
         .expect("entity dock")
         .panel;
     h.ui().activate_panel(entity_panel);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
     h.send(Msg::Dock(DockMsg::LayoutChanged));
-    let _ = h.render();
+    h.paint();
     let expected = map_entries(&mut h);
     assert_eq!(h.ui()[host].layout().sizes.right, 330);
 
     // Switch to a non-map document: map-only panels hide temporarily without
     // changing their dock state.
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     for id in ids {
         assert_eq!(
             h.ui()[host].is_panel_closed(id),
@@ -1390,8 +1390,8 @@ fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restar
 
     // Returning to the map restores pin state, tab order, size and active tab.
     h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     for id in ids {
         assert_eq!(h.ui()[host].is_panel_hidden(id), Some(false));
         assert_eq!(h.ui()[host].is_panel_closed(id), Some(false));
@@ -1418,17 +1418,17 @@ fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restar
     // The same state survives closing and reopening the project while a
     // non-map document is active.
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::Dock(DockMsg::LayoutChanged));
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_none());
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
     wait_project_open(&mut h);
     let _ = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].panel_state(palette_id),
         Some(bevel::DockPanelState::AutoHidden),
@@ -1498,7 +1498,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
-    let _ = h.render();
+    h.paint();
     let map_model = imported.map_documents.get(&map_key).expect("map");
     let width = map_model::map_width(map_model, &schema);
     let height = map_model::map_height(map_model, &schema);
@@ -1516,7 +1516,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         doc: doc.clone(),
         tile: Some(far),
     }));
-    h.render();
+    h.paint();
     assert!(
         !map_doc::tile_in_view(m47_v1_map_doc(&h, &doc).expect("map open"), first_tile),
         "the row target {first_tile:?} is off-screen at {far:?}"
@@ -1526,13 +1526,13 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         (dock.panel, dock.tree)
     };
     h.ui().activate_panel(entity_panel);
-    let _ = h.render();
+    h.paint();
     let node = h.ui()[entity_tree]
         .find(&first_row.key)
         .expect("first entity row node");
     let point = tree_node_point(&mut h, entity_tree, node).expect("visible first row");
     h.click(point);
-    let _ = h.render();
+    h.paint();
     {
         let state = m47_v1_map_doc(&h, &doc).expect("map open");
         assert_eq!(state.center, first_tile, "clicking a row centers the map");
@@ -1555,7 +1555,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         doc: doc.clone(),
         tile: Some(second_tile),
     }));
-    h.render();
+    h.paint();
     let camera_before = m47_v1_map_doc(&h, &doc).expect("map open").camera;
     let second_node = h.ui()[entity_tree]
         .find(&second_row.key)
@@ -1564,7 +1564,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         doc: doc.clone(),
         node: Some(second_node),
     }));
-    h.render();
+    h.paint();
     {
         let state = m47_v1_map_doc(&h, &doc).expect("map open");
         assert_eq!(state.camera, camera_before, "an on-screen row does not pan");
@@ -1578,7 +1578,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
     } else {
         m47_v1_open_map(&mut h, &problem_key)
     };
-    let _ = h.render();
+    h.paint();
     let (problem_map_width, problem_map_height) = {
         let map = imported
             .map_documents
@@ -1602,7 +1602,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         doc: problem_doc.clone(),
         tile: Some(problem_far),
     }));
-    h.render();
+    h.paint();
     assert!(
         !map_doc::tile_in_view(
             m47_v1_map_doc(&h, &problem_doc).expect("problem map open"),
@@ -1618,7 +1618,7 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         .position(|entry| entry.problem == problem_row.0)
         .expect("loaded problem row");
     h.send(Msg::Problems(ProblemsMsg::Activate(row_index)));
-    h.render();
+    h.paint();
     {
         let state = m47_v1_map_doc(&h, &problem_doc).expect("problem map open");
         assert_eq!(
@@ -1633,12 +1633,12 @@ fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_cha
         doc: problem_doc.clone(),
         tile: Some(problem_tile),
     }));
-    h.render();
+    h.paint();
     let problem_camera = m47_v1_map_doc(&h, &problem_doc)
         .expect("problem map open")
         .camera;
     h.send(Msg::Problems(ProblemsMsg::Activate(row_index)));
-    h.render();
+    h.paint();
     {
         let state = m47_v1_map_doc(&h, &problem_doc).expect("problem map open");
         assert_eq!(
@@ -1765,11 +1765,11 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     wait_project_open(&mut h);
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
-    let _ = h.render();
+    h.paint();
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
 
     let host = h.app().dock;
     let minimap_id = crate::map_edit::minimap::MINIMAP_PANEL_ID;
@@ -1879,7 +1879,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Map(MapMsg::SetZoom {
         doc: doc.clone(),
         zoom: 150,
@@ -1888,7 +1888,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
         doc: doc.clone(),
         tile: Some((width / 2, height / 2)),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: crate::map_edit::MapEditMsg::SetActiveLayer(alternate_layer.clone()),
@@ -1896,7 +1896,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     h.send(Msg::View(ViewMsg::MapTool(
         crate::map_edit::tools::Tool::Select,
     )));
-    let _ = h.render();
+    h.paint();
     let viewport = m47_v1_map_doc(&h, &doc).expect("map").viewport;
     let viewport_rect = h.widget_rect(viewport).expect("viewport");
     let (center_x, center_y) = (width / 2, height / 2);
@@ -1912,12 +1912,12 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(Point::new(viewport_rect.x + sx2, viewport_rect.y + sy2));
     h.mouse_button(MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Eraser),
     }));
-    let _ = h.render();
+    h.paint();
     let doc_index_value = doc_index(&h, &doc);
     let (active_layer, tool, selection, zoom, undo_len, dirty) = {
         let map = m47_v1_map_doc(&h, &doc).expect("map");
@@ -1997,7 +1997,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     let click = Point::new(canvas_rect.x + local_click.x, canvas_rect.y + local_click.y);
     h.click(click);
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
     {
         let map = m47_v1_map_doc(&h, &doc).expect("map");
         assert_eq!(
@@ -2064,7 +2064,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     h.pointer_down();
     h.pointer_move(drag_point);
     h.pointer_up();
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         m47_v1_map_doc(&h, &doc).unwrap().center,
         drag_target,
@@ -2073,7 +2073,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
 
     // The View menu toggles the minimap off and the toolbar toggles it back on.
     h.press_key(InputKey::Char('v'), Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     let items = h.menu_items();
     let minimap_item = items
         .iter()
@@ -2082,7 +2082,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     assert!(items[minimap_item].1, "Minimap is enabled on a map");
     let _ = minimap_item;
     h.press_key(InputKey::Char('m'), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         !m47_v1_map_doc(&h, &doc).unwrap().show_minimap,
         "View > Minimap turns the minimap off"
@@ -2095,7 +2095,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
 
     click_toolbar_button(&mut h, crate::shell::toolbar::MINIMAP);
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
     assert!(m47_v1_map_doc(&h, &doc).unwrap().show_minimap);
     assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(false));
     assert!(h.widget_rect(canvas).is_some());
@@ -2105,11 +2105,11 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     // Switching to a non-map document hides it through the map-dock machinery
     // and returning to the map restores it.
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(true));
     h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(false));
     assert!(h.widget_rect(canvas).is_some());
 
@@ -2119,13 +2119,13 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
         tile: Some((width / 2, height / 2)),
     }));
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "w3-minimap-map-1024x768.png");
 
     // Reset Layout keeps the minimap in the right-hand map column.
     h.send(Msg::View(ViewMsg::ResetLayout));
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].panel_side(minimap_id),
         Some(bevel::DockSide::Right)
@@ -2149,11 +2149,11 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     wait_project_open(&mut h);
     let form = h.app().form;
     h.ui().set_form_size(form, 1920, 1080);
-    let _ = h.render();
+    h.paint();
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
     let host = h.app().dock;
     let canvas = h
         .app()
@@ -2177,13 +2177,13 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
 
     // Toggling off survives a document switch too.
     h.send(Msg::View(ViewMsg::ToggleMapMinimap));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_hidden(minimap_id), Some(true));
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.ui()[host].is_panel_hidden(minimap_id),
         Some(true),
@@ -2218,7 +2218,7 @@ fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
     wait_project_open(&mut h);
     let map_doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
     w2_settle_thumbs(&mut h);
     let dock = h.app().dock;
@@ -2232,7 +2232,7 @@ fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
 
     // Split with the record active: the record moves right and the map stays left.
     h.send(Msg::Menu(MenuMsg::SplitEditor));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[dock].is_document_area_split());
     assert_eq!(h.ui()[dock].document_group_of(&map_doc.panel_id()), Some(0));
     assert_eq!(
@@ -2242,8 +2242,8 @@ fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
 
     // Activating the map shows its docks again without losing the split.
     h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.ui()[dock].is_document_area_split());
     assert_eq!(
         h.ui()[dock].active_document_id(),
@@ -2289,8 +2289,8 @@ fn w3_docs_split_keeps_map_docks_with_a_side_by_side_map_and_record() {
 
     // Selecting the record again hides the map docks and keeps the split.
     h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.ui()[dock].is_document_area_split());
     assert_eq!(h.ui()[dock].is_panel_hidden(palette_id), Some(true));
     assert_eq!(
@@ -2456,7 +2456,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     wait_project_open(&mut h);
 
     let source_doc = m47_v1_open_map(&mut h, &source_key);
-    let _ = h.render();
+    h.paint();
     let (tree, filter, empty_label, panel) = {
         let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
         (dock.tree, dock.filter, dock.empty, dock.panel)
@@ -2468,15 +2468,15 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     );
     // Ctrl+A in the Entity List filter selects its text, not the whole map.
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     h.ui()[filter].set_text("Guide");
-    let _ = h.render();
+    h.paint();
     h.focus_widget(filter);
-    let _ = h.render();
+    h.paint();
     h.press_key(BevelKey::Char('a'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.type_text("x");
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[filter].text(),
         "x",
@@ -2499,14 +2499,14 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         doc: source_doc.clone(),
         text: String::new(),
     }));
-    let _ = h.render();
+    h.paint();
     // Clicking an Entity List row loads the brush stamp without editing in
     // place; a painting tool stays active.
     h.send(Msg::Map(MapMsg::Edit {
         doc: source_doc.clone(),
         edit: crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
     }));
-    let _ = h.render();
+    h.paint();
     let warp_row = entity_list::collect_entities(
         &h.app().open.as_ref().unwrap().project,
         &source_key,
@@ -2517,11 +2517,11 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     .find(|row| row.layer_label == "Warps")
     .expect("warp row");
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     let warp_node = h.ui()[tree].find(&warp_row.key).expect("warp node");
     let warp_point = tree_node_point(&mut h, tree, warp_node).expect("warp row point");
     h.click(warp_point);
-    let _ = h.render();
+    h.paint();
     {
         let state = m47_v1_map_doc(&h, &source_doc).expect("source map open");
         assert!(
@@ -2564,8 +2564,8 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
             doc: source_doc.clone(),
             node,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
     };
     open_node(&mut h, &warp_row.key);
     assert!(
@@ -2588,15 +2588,15 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     );
     // Filtering out every row says so (back on the source map's Entity List).
     h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::Map(MapMsg::EntityFilter {
         doc: source_doc.clone(),
         text: "nothing-matches".into(),
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[empty_label].is_visible(),
         "filtered-out Entity List shows its empty message"
@@ -2610,7 +2610,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
         doc: source_doc.clone(),
         text: String::new(),
     }));
-    let _ = h.render();
+    h.paint();
     let rows = entity_list::collect_entities(
         &h.app().open.as_ref().unwrap().project,
         &source_key,
@@ -2638,14 +2638,14 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     );
     // Return to the source map for the item row.
     h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let item_node = h.ui()[tree].find(&item_row.key).expect("item row node");
     h.send(Msg::Map(MapMsg::EntityOpen {
         doc: source_doc.clone(),
         node: item_node,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().documents.iter().any(|document| {
             document.key
@@ -2659,8 +2659,8 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
 
     // Empty map Entity List says it has no entities.
     let empty_doc = m47_v1_open_map(&mut h, &empty_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let dock = h.app().entity_list_dock.as_ref().expect("dock");
     let empty_label = dock.empty;
     assert!(
@@ -2672,8 +2672,8 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
 
     // Leads Here: the warp, the quest and the teleport item lead to dest_map.
     let dest_doc = m47_v1_open_map(&mut h, &dest_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (props_panel, leads_list, leads) = {
         let props = h.app().properties_dock.as_ref().expect("properties dock");
         (props.panel, props.leads_list, props.leads.clone())
@@ -2734,13 +2734,13 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     );
     // Clicking a lead row goes there: warp -> source map centred on its tile.
     h.ui().activate_panel(props_panel);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Map(MapMsg::LeadActivate {
         doc: dest_doc.clone(),
         row: warp_lead,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let source_view = h
         .app()
         .documents
@@ -2755,14 +2755,14 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     );
     // Clicking an inn lead opens the inn record.
     h.send(Msg::Document(DocumentMsg::Activate(dest_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::Map(MapMsg::LeadActivate {
         doc: dest_doc.clone(),
         row: inn_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().documents.iter().any(|document| {
             document.key
@@ -2831,8 +2831,8 @@ fn r2_mb_leads_here_lists_and_opens_teleport_item() {
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_project_open(&mut h);
     let dest_doc = m47_v1_open_map(&mut h, &dest_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (props_panel, leads_list, leads) = {
         let props = h.app().properties_dock.as_ref().expect("properties dock");
         (props.panel, props.leads_list, props.leads.clone())
@@ -2854,7 +2854,7 @@ fn r2_mb_leads_here_lists_and_opens_teleport_item() {
         leads[item_row]
     );
     h.ui().activate_panel(props_panel);
-    let _ = h.render();
+    h.paint();
     let row_text = h.ui()[leads_list].item(item_row).text(0).to_owned();
     assert!(
         row_text.contains(&old_name),
@@ -2879,8 +2879,8 @@ fn r2_mb_leads_here_lists_and_opens_teleport_item() {
         command,
         coalesce: false,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (panel, leads_list, leads) = {
         let props = h.app().properties_dock.as_ref().expect("properties dock");
         (props.panel, props.leads_list, props.leads.clone())
@@ -2896,8 +2896,8 @@ fn r2_mb_leads_here_lists_and_opens_teleport_item() {
         doc: dest_doc.clone(),
         row: item_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().documents.iter().any(|document| {
             document.key
@@ -2996,7 +2996,7 @@ fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
     let viewport = m47_v1_map_doc(&h, &doc).expect("map").viewport;
     let rect = h.widget_rect(viewport).expect("viewport visible");
     let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -3017,9 +3017,9 @@ fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
     };
     h.pointer_move(start);
     h.mouse_button(MouseButton::Right, true);
-    let _ = h.render();
+    h.paint();
     h.pointer_move(Point::new(start.x + 60, start.y + 30));
-    let _ = h.render();
+    h.paint();
     let dock = h.app().minimap_dock.as_ref().expect("Minimap dock");
     let after_signature = dock
         .last_signature
@@ -3045,7 +3045,7 @@ fn r2_mappaint_minimap_average_fill_colors_diamond_and_frame_follows_pan() {
         "the minimap view frame moves with the panned map view"
     );
     h.mouse_button(MouseButton::Right, false);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -3073,7 +3073,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -3091,7 +3091,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
         );
         source.wait_idle();
         h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
-        let _ = h.render();
+        h.paint();
     }
     assert!(
         !h.app()
@@ -3273,14 +3273,14 @@ fn r5_bottom_dock_order_and_front_tab_survive_map_workspace() {
     let mut checked = 0;
     for panel in panels {
         h.send(Msg::Document(DocumentMsg::CloseAll));
-        let _ = h.render();
+        h.paint();
         h.ui().activate_panel(panel);
-        let _ = h.render();
+        h.paint();
         let (order_before, active_before) = bottom_tabs(&mut h);
         let active_before = active_before.expect("a bottom tab is active before the map");
         let _map_doc = m47_v1_open_map(&mut h, &map_key);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         for id in bottom_ids {
             assert_eq!(
                 h.ui()[host].panel_state(id),
@@ -3289,8 +3289,8 @@ fn r5_bottom_dock_order_and_front_tab_survive_map_workspace() {
             );
         }
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         for id in bottom_ids {
             assert_eq!(
                 h.ui()[host].panel_state(id),

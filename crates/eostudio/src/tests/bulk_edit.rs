@@ -8,8 +8,8 @@ use crate::msg::BulkMsg;
 use bevel::{Edit, Label};
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn open_project(
@@ -101,7 +101,7 @@ fn select_record_by_keyboard(h: &mut Harness<App>, key: &Key) {
     } else {
         h.type_text(&query);
     }
-    let _ = h.render();
+    h.paint();
     let target_row = {
         let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
         let record_index = dialog
@@ -116,14 +116,14 @@ fn select_record_by_keyboard(h: &mut Harness<App>, key: &Key) {
             .expect("filtered record is shown")
     };
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(list), "Tab reaches the record check list");
     h.press_key(InputKey::Home, Modifiers::NONE);
     for _ in 0..target_row {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Space, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let dialog = h.app().bulk_edit_dialog.as_ref().expect("dialog");
     let index = dialog
         .records
@@ -625,7 +625,7 @@ fn bulk_edit_text_enum_reference_and_cancel() {
     let pick = h.app().bulk_edit_dialog.as_ref().unwrap().ref_pick;
     assert!(h.ui()[pick].is_open(), "reference picker opens");
     h.type_text(class_name.split_whitespace().next().unwrap_or(&class_name));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, Modifiers::NONE);
     settle(&mut h);
     let (message_label, ok) = {

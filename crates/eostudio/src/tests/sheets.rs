@@ -54,7 +54,7 @@ fn click_sheet_frame(h: &mut Harness<App>, doc: &DocKey, index: usize, toggle: b
         toggle,
         range,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn load_resource_png(h: &Harness<App>, file: &str, resource: u32) -> Vec<u8> {
@@ -194,7 +194,7 @@ fn fb5_sheets_replace_effect_frame_export_and_undo() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let frames = sheet_doc(&h, &doc).frames.clone();
     assert_eq!(frames.len(), 12, "effect 1 has 3 layers of 4 frames");
     let target = 1usize;
@@ -214,7 +214,7 @@ fn fb5_sheets_replace_effect_frame_export_and_undo() {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::Replace,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().gfx_file_dialog.is_some(),
         "Replace opens the file dialog"
@@ -226,7 +226,7 @@ fn fb5_sheets_replace_effect_frame_export_and_undo() {
             read_only: false,
         },
     )));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().gfx_dialog.is_none(),
         "matching frame size applies directly"
@@ -307,10 +307,10 @@ fn fb5_sheets_replace_effect_frame_export_and_undo() {
 
     // Undo restores the exact original bitmap and PNG bytes.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(load_resource_image(&h, "gfx024", 101), original_101);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(load_resource_image(&h, "gfx024", 101), edited_101);
 }
 
@@ -323,12 +323,12 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
     // Open from the graphics library document using its Open Sheet message.
     let library = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(library.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::OpenSheet {
         doc: library,
         row: Some(0),
     }));
-    let _ = h.render();
+    h.paint();
     let doc = DocKey::GfxSheet {
         file: "gfx021".to_owned(),
         id: 1,
@@ -353,7 +353,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
             read_only: false,
         },
     )));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().gfx_sheet_fit_dialog.is_some(),
         "size mismatch opens the Scale/Crop/Pad prompt"
@@ -368,13 +368,13 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         doc: doc.clone(),
         result: ModalResult::Yes,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().gfx_sheet_fit_dialog.is_none());
     let scaled = load_resource_image(&h, "gfx021", 105);
     assert_eq!((scaled.width, scaled.height), (23, 23));
     assert_eq!(&scaled.pixels[..4], &[0, 200, 0, 255]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // 2. Drag a PNG onto a frame cell replaces it.
     let drop_path = temp.path.join("drop.png");
@@ -389,11 +389,11 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         ),
         "the frame grid accepts dropped files"
     );
-    let _ = h.render();
+    h.paint();
     let dropped = load_resource_image(&h, "gfx021", 105);
     assert_eq!(&dropped.pixels[..4], &[10, 20, 240, 255]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // 3. A strip PNG fills several selected frames in order.
     click_sheet_frame(&mut h, &doc, 0, false, false);
@@ -421,7 +421,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
             read_only: false,
         },
     )));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         &load_resource_image(&h, "gfx021", 101).pixels[..4],
         &[200, 10, 10, 255]
@@ -431,7 +431,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         &[10, 10, 200, 255]
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // 4. Move right swaps the selected frame's pixels with the next slot.
     click_sheet_frame(&mut h, &doc, 12, false, false);
@@ -441,11 +441,11 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::MoveRight,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(load_resource_image(&h, "gfx021", 113), before_114);
     assert_eq!(load_resource_image(&h, "gfx021", 114), before_113);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // 5. Clear uses the client's pure black transparent colour key.
     click_sheet_frame(&mut h, &doc, 0, false, false);
@@ -453,7 +453,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::Clear,
     }));
-    let _ = h.render();
+    h.paint();
     let cleared = load_resource_image(&h, "gfx021", 101);
     assert!(
         cleared
@@ -465,7 +465,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         "cleared frame is the pure black color key"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // 6. Export frame(s) and whole sheet write PNG files.
     click_sheet_frame(&mut h, &doc, 4, false, false);
@@ -480,7 +480,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
             path: frames_dir.to_string_lossy().into_owned(),
         },
     )));
-    let _ = h.render();
+    h.paint();
     let exported_frame = frames_dir.join("gfx021-1-frame05.png");
     let png = fs::read(&exported_frame).expect("exported frame PNG");
     let image = decode_png(&png).expect("decode exported frame");
@@ -497,7 +497,7 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
             path: sheet_dir.to_string_lossy().into_owned(),
         },
     )));
-    let _ = h.render();
+    h.paint();
     assert!(sheet_dir.join("gfx021-1-frame01.png").exists());
     assert!(sheet_dir.join("gfx021-1-frame18.png").exists());
 
@@ -506,13 +506,13 @@ fn fb5_sheets_frame_actions_mismatch_strip_drop_move_clear_and_export() {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::ZoomIn,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_doc(&h, &doc).zoom, 150);
     h.send(Msg::Gfx(GfxMsg::SheetAction {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::ZoomActual,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_doc(&h, &doc).zoom, 100);
     for button in h.widgets::<Button<Msg>>() {
         let caption = h.ui()[button].caption().replace('&', "");
@@ -616,8 +616,8 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
         id: 7,
     };
     h.send(Msg::Document(DocumentMsg::Open(goat.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (panel, info, frame_label, selected_label, title_field) = {
         let index = doc_index(&h, &goat);
         let document = &h.app().documents[index];
@@ -684,8 +684,8 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(spell_icon.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let icon_info_handle = {
         let index = doc_index(&h, &spell_icon);
         h.app().documents[index].sheet.as_ref().expect("sheet").info
@@ -714,8 +714,8 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
         id: single_id,
     };
     h.send(Msg::Document(DocumentMsg::Open(single.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let single_info_handle = {
         let index = doc_index(&h, &single);
         h.app().documents[index].sheet.as_ref().expect("sheet").info
@@ -733,8 +733,8 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(crow.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     click_sheet_frame(&mut h, &crow, 4, false, false);
     let crow_frame = {
         let index = doc_index(&h, &crow);
@@ -796,7 +796,7 @@ fn fb5_sheetwords_screenshots_npc_character_effect_and_kinds_both_sizes() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
+        h.paint();
 
         for (file, id, name, select_caption) in &shots {
             let doc = DocKey::GfxSheet {
@@ -804,8 +804,8 @@ fn fb5_sheetwords_screenshots_npc_character_effect_and_kinds_both_sizes() {
                 id: *id,
             };
             h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             assert!(
                 !sheet_doc(&h, &doc).frames.is_empty(),
                 "{name} sheet has frames"
@@ -817,7 +817,7 @@ fn fb5_sheetwords_screenshots_npc_character_effect_and_kinds_both_sizes() {
             {
                 click_sheet_frame(&mut h, &doc, index, false, false);
             }
-            let _ = h.render();
+            h.paint();
             save_app_screenshot(&mut h, &format!("fb5-sheetwords-{name}-{label}.png"));
         }
         drop(h);
@@ -832,7 +832,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
         return;
     };
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let pick = h.app().search_state.pick;
     assert!(h.ui()[pick].is_open());
     let full_rect = h.ui().popup_rect(0).expect("palette popup rect");
@@ -857,7 +857,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
 
     // One matching command fits the popup (heading + one row).
     h.type_text("add shop");
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().search_state.filter, "add shop");
     let one_rect = h.ui().popup_rect(0).expect("fitted popup rect");
     assert!(
@@ -871,11 +871,11 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
 
     // No matches shows the empty row and stays compact.
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.type_text("zzzzzz");
-    let _ = h.render();
+    h.paint();
     assert!(h.app().search_state.shown.is_empty());
     assert_eq!(h.ui()[pick].len(), 0);
     let empty_rect = h.ui().popup_rect(0).expect("empty popup rect");
@@ -913,19 +913,19 @@ fn fb5_sheets_palette_screenshots() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
+        h.paint();
         h.press_key(InputKey::Char('p'), command_modifiers());
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("fb5-sheets-palette-{label}.png"));
         h.type_text("save");
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("fb5-sheets-palette-save-{label}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         h.press_key(InputKey::Char('p'), command_modifiers());
-        let _ = h.render();
+        h.paint();
         h.type_text("zzzzzz");
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("fb5-sheets-palette-empty-{label}.png"));
         drop(h);
         drop(hooks);
@@ -941,12 +941,12 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
     let next = dialogs::gfx_next_free_entry(&project, "gfx021");
     let library = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(library.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::DocResourceAction {
         doc: library,
         action: crate::msg::GfxResourceAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     let (template, warnings_label, ok, blank_radio) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog");
@@ -970,7 +970,7 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
     );
     assert!(h.ui()[ok].is_enabled(), "blank sheet can be added");
     h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui()[ok].is_enabled(),
         "Add is disabled until a complete image is chosen"
@@ -986,9 +986,9 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
     let wrong = temp.path.join("wrong.png");
     fs::write(&wrong, solid_png(40, 40, [120, 30, 200, 255])).expect("write wrong PNG");
     h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
         bevel::FileDialogResult::Open {
             path: wrong.to_string_lossy().into_owned(),
@@ -996,7 +996,7 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
             read_only: false,
         },
     )));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui()[ok].is_enabled(),
         "an incomplete or wrongly sized image cannot be added"
@@ -1019,9 +1019,9 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
     });
     fs::write(&grid, png).expect("write grid PNG");
     h.send(Msg::Gfx(GfxMsg::AddSource(GfxAddSource::Files)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::AddBrowseSlot(0)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
         bevel::FileDialogResult::Open {
             path: grid.to_string_lossy().into_owned(),
@@ -1029,14 +1029,14 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
             read_only: false,
         },
     )));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[ok].is_enabled(),
         "a complete grid PNG enables Add: {}",
         h.ui()[warnings_label].caption()
     );
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().gfx_dialog.is_none());
 
     let created: Vec<u32> = template
@@ -1085,7 +1085,7 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
 
     // Undo removes every bitmap of the entry from this library document.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         for resource in &created {
@@ -1098,16 +1098,16 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
 
     // Blank Entry creates every template bitmap at the template size in black.
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Gfx(
         "gfx021".to_owned(),
     ))));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::DocResourceAction {
         doc: DocKey::Gfx("gfx021".to_owned()),
         action: crate::msg::GfxResourceAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     let (blank_resources, blank_size, current_blank) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog");
@@ -1129,7 +1129,7 @@ fn w7_sheet_add_takes_one_grid_or_strip_image_or_blank_template() {
     assert!(h.ui()[current_blank].is_enabled());
     // The template updates with the entry id on undo/redo; use its resources.
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().gfx_dialog.is_none());
     {
         let open = h.app().open.as_ref().unwrap();
@@ -1169,7 +1169,7 @@ fn w7_sheet_undo_history_is_isolated_and_survives_other_tabs() {
     };
     for doc in [&doc_a, &doc_b] {
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
     }
     h.send(Msg::Document(DocumentMsg::Activate(doc_a.clone())));
     click_sheet_frame(&mut h, &doc_a, 0, false, false);
@@ -1183,7 +1183,7 @@ fn w7_sheet_undo_history_is_isolated_and_survives_other_tabs() {
         doc: doc_b.clone(),
         action: crate::msg::GfxSheetAction::Clear,
     }));
-    let _ = h.render();
+    h.paint();
     let (dirty_a, dirty_b) = {
         let a = &h.app().documents[doc_index(&h, &doc_a)];
         let b = &h.app().documents[doc_index(&h, &doc_b)];
@@ -1199,7 +1199,7 @@ fn w7_sheet_undo_history_is_isolated_and_survives_other_tabs() {
     assert_eq!(&b_before.pixels[..4], &[0, 0, 0, 255]);
     h.send(Msg::Document(DocumentMsg::Activate(doc_b.clone())));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         load_resource_image(&h, "gfx024", b_resource)
             .pixels
@@ -1234,9 +1234,9 @@ fn w7_sheet_undo_history_is_isolated_and_survives_other_tabs() {
         value: "Renamed for undo".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let name_after =
         match h.app().open.as_ref().unwrap().project.tables["items"][&item_key].get("name") {
             Some(Value::Str(name)) => name.clone(),
@@ -1286,7 +1286,7 @@ fn sheet_error_message(h: &Harness<App>) -> Option<String> {
 
 fn dismiss_sheet_error(h: &mut Harness<App>) {
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -1300,7 +1300,7 @@ fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let original = sheet_frame_images(&h, &doc);
     let count = original.len();
     assert_eq!(count, 18);
@@ -1319,7 +1319,7 @@ fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
                 crate::msg::GfxSheetAction::MoveRight
             },
         }));
-        let _ = h.render();
+        h.paint();
     };
 
     // Single frame right in the middle, then undo and redo identical pixels.
@@ -1333,13 +1333,13 @@ fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
     assert_eq!(sorted_frame_pixels(&moved), original_set);
     assert_eq!(undo_len(&h), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_frame_images(&h, &doc), original);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_frame_images(&h, &doc), moved);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Single frame left at the end.
     let last = count - 1;
@@ -1349,7 +1349,7 @@ fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
     assert_eq!(moved[last], original[last - 1]);
     assert_eq!(sorted_frame_pixels(&moved), original_set);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_frame_images(&h, &doc), original);
 
     // Range right at the start.
@@ -1363,7 +1363,7 @@ fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
     }
     assert_eq!(sorted_frame_pixels(&moved), original_set);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_frame_images(&h, &doc), original);
 
     // Range left at the end.
@@ -1374,7 +1374,7 @@ fn r2_content_sheet_moves_reorder_exactly_at_both_ends_and_undo_redo() {
     assert_eq!(moved[last], original[last - 2]);
     assert_eq!(sorted_frame_pixels(&moved), original_set);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_frame_images(&h, &doc), original);
 
     // Moving past either end changes nothing and adds no undo step.
@@ -1405,7 +1405,7 @@ fn r2_content_sheet_move_refuses_unreadable_frame_and_changes_nothing() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let frames = sheet_doc(&h, &doc).frames.clone();
     let corrupt_index = 5;
     let corrupt = frames[corrupt_index].clone();
@@ -1430,7 +1430,7 @@ fn r2_content_sheet_move_refuses_unreadable_frame_and_changes_nothing() {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::MoveRight,
     }));
-    let _ = h.render();
+    h.paint();
     let message = sheet_error_message(&h).expect("move shows a plain error");
     assert!(
         message.contains(&corrupt.caption),
@@ -1479,7 +1479,7 @@ fn r2_content_sheet_frame_edits_are_all_or_nothing() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let frames = sheet_doc(&h, &doc).frames.clone();
     let boundary = (1..frames.len())
         .find(|index| frames[*index].resource != frames[*index - 1].resource)
@@ -1506,7 +1506,7 @@ fn r2_content_sheet_frame_edits_are_all_or_nothing() {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::Clear,
     }));
-    let _ = h.render();
+    h.paint();
     let message = sheet_error_message(&h).expect("clear shows a plain error");
     assert!(
         message.contains(&second.caption)
@@ -1525,7 +1525,7 @@ fn r2_content_sheet_frame_edits_are_all_or_nothing() {
     h.send(Msg::Watch(crate::msg::WatchMsg::Changed {
         paths: vec![format!("gfx/gfx021/{}.png", second.resource)],
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         sheet_error_message(&h).is_none(),
         "the watcher batch itself leaves no error dialog open"
@@ -1545,7 +1545,7 @@ fn r2_content_sheet_frame_edits_are_all_or_nothing() {
         doc: doc.clone(),
         action: crate::msg::GfxSheetAction::Replace,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
         bevel::FileDialogResult::Open {
             path: strip.to_string_lossy().into_owned(),
@@ -1553,7 +1553,7 @@ fn r2_content_sheet_frame_edits_are_all_or_nothing() {
             read_only: false,
         },
     )));
-    let _ = h.render();
+    h.paint();
     let message = sheet_error_message(&h).expect("replace shows a plain error");
     assert!(
         message.contains(&second.caption)
@@ -1583,7 +1583,7 @@ fn r2_content_sheet_toolbar_has_no_dead_frame_buttons_and_closes_the_gap() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     for button in h.widgets::<Button<Msg>>() {
         let caption = h.ui()[button].caption().replace('&', "");
         assert!(
@@ -1618,14 +1618,14 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     for _ in 0..2 {
         h.send(Msg::Gfx(GfxMsg::SheetAction {
             doc: doc.clone(),
             action: crate::msg::GfxSheetAction::ZoomIn,
         }));
     }
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_doc(&h, &doc).zoom, 200);
 
     let canvas = sheet_doc(&h, &doc).canvas;
@@ -1650,10 +1650,10 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
     for _ in 0..5 {
         h.wheel_pixels(global, 0.0, -2.0);
     }
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_doc(&h, &doc).zoom, 200);
     h.wheel_pixels(global, 0.0, -6.0);
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_doc(&h, &doc).zoom, 300);
     assert_eq!(
         frame_under_pointer(&h),
@@ -1665,7 +1665,7 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
     // Plain two-finger scroll pans the grid without changing zoom.
     let before_scroll = h.ui()[scroll].position();
     h.wheel_pixels(global, 0.0, -24.0);
-    let _ = h.render();
+    h.paint();
     assert_eq!(sheet_doc(&h, &doc).zoom, 300);
     assert_ne!(
         h.ui()[scroll].position(),
@@ -1684,7 +1684,7 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
         h.pinch(preview_point, 0.05);
     }
     h.pinch_gesture(preview_point, 0.0, bevel::GesturePhase::Ended);
-    let _ = h.render();
+    h.paint();
     let (sheet_preview, grid_zoom) = {
         let sheet = sheet_doc(&h, &doc);
         (sheet.preview, sheet.zoom)
@@ -1703,7 +1703,7 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
 fn sheet_test_open_library(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKey {
     let doc = DocKey::Gfx(file.to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let index = doc_index(h, &doc);
     let row = h.app().documents[index]
         .gfx
@@ -1719,7 +1719,7 @@ fn sheet_test_open_library(h: &mut Harness<App>, file: &str, entry_id: u32) -> D
         doc: doc.clone(),
         row,
     }));
-    let _ = h.render();
+    h.paint();
     doc
 }
 
@@ -1737,7 +1737,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         id: original_id,
     };
     h.send(Msg::Document(DocumentMsg::Open(sheet_key.clone())));
-    let _ = h.render();
+    h.paint();
     let original_frames = sheet_doc(&h, &sheet_key).frames.clone();
     let export_dir = temp.path.join("exported-sheet");
     fs::create_dir_all(&export_dir).expect("export folder");
@@ -1750,7 +1750,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
             path: export_dir.to_string_lossy().into_owned(),
         },
     )));
-    let _ = h.render();
+    h.paint();
     for index in 0..original_frames.len() {
         assert!(
             export_dir
@@ -1769,7 +1769,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         item: None,
         files: vec![DroppedFile::from_path(export_dir.clone())],
     }));
-    let _ = h.render();
+    h.paint();
     let (slot_count, assigned, view_count, views, labels, unused_label, ok_button) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog after dropping exported folder");
@@ -1819,7 +1819,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
     assert!(h.ui()[ok_button].is_enabled());
 
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     let new_id = {
         let next = dialogs::gfx_next_free_entry(&project, "gfx021");
         assert_ne!(next, original_id);
@@ -1867,7 +1867,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
     }
     let added_resources: Vec<u32> = new_frames.iter().map(|frame| frame.resource).collect();
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     for resource in &added_resources {
         assert!(
             h.app()
@@ -1881,7 +1881,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         );
     }
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -1895,7 +1895,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         added_resources.len()
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Extra files are listed as unused, pictures can move and be cleared, and
     // leaving an optional NPC idle slot empty is allowed.
@@ -1917,7 +1917,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         item: None,
         files,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let (unused_label, first_pixels) = {
             let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
@@ -1948,7 +1948,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
             .file_index
     };
     h.send(Msg::Gfx(GfxMsg::AddSlotMove { slot: 0, delta: 1 }));
-    let _ = h.render();
+    h.paint();
     {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             unreachable!()
@@ -1962,7 +1962,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         );
     }
     h.send(Msg::Gfx(GfxMsg::AddSlotClear { slot: 1 }));
-    let _ = h.render();
+    h.paint();
     {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             unreachable!()
@@ -1971,7 +1971,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         // Slot 1 (Idle Down) is optional; clearing slot 0 would be required.
         h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
     }
-    let _ = h.render();
+    h.paint();
 
     // Natural file order: 2 before 10 when names do not name a slot.
     let library = sheet_test_open_library(&mut h, "gfx021", original_id);
@@ -1988,7 +1988,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         item: None,
         files: dropped,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog natural");
@@ -2007,7 +2007,7 @@ fn r4_libraries_export_sheet_then_add_from_files_gives_identical_frames() {
         assert_eq!(names, ["1.png", "2.png", "10.png"]);
     }
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -2026,7 +2026,7 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
         id: original_id,
     };
     h.send(Msg::Document(DocumentMsg::Open(sheet_key.clone())));
-    let _ = h.render();
+    h.paint();
     let original_frames = sheet_doc(&h, &sheet_key).frames.clone();
     let export_dir = temp.path.join("npc-optional");
     fs::create_dir_all(&export_dir).expect("export folder");
@@ -2039,7 +2039,7 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
             path: export_dir.to_string_lossy().into_owned(),
         },
     )));
-    let _ = h.render();
+    h.paint();
     let files: Vec<DroppedFile> = (0..original_frames.len())
         .filter(|index| *index != 1)
         .map(|index| {
@@ -2054,7 +2054,7 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
         item: None,
         files,
     }));
-    let _ = h.render();
+    h.paint();
     let (ok, unused_label) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog");
@@ -2076,7 +2076,7 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
         "leaving an optional slot empty still allows Add"
     );
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     let new_id = dialogs::gfx_next_free_entry(&project, "gfx021");
     let open_root = h
         .app()
@@ -2106,7 +2106,7 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
         "the empty optional frame's bitmap is left out"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Mixed-size sheet (map item ground + icon): exported PNGs of different
     // sizes import together without the old dead-end message.
@@ -2116,7 +2116,7 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
         id: item_id,
     };
     h.send(Msg::Document(DocumentMsg::Open(item_sheet.clone())));
-    let _ = h.render();
+    h.paint();
     let item_frames = sheet_doc(&h, &item_sheet).frames.clone();
     let sizes: std::collections::BTreeSet<(u32, u32)> = item_frames
         .iter()
@@ -2134,14 +2134,14 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
             path: item_dir.to_string_lossy().into_owned(),
         },
     )));
-    let _ = h.render();
+    h.paint();
     let library = sheet_test_open_library(&mut h, "gfx023", item_id);
     h.send(Msg::Gfx(GfxMsg::DocFilesDropped {
         doc: library,
         item: None,
         files: vec![DroppedFile::from_path(item_dir)],
     }));
-    let _ = h.render();
+    h.paint();
     let (ok, warnings_label) = {
         let Some(crate::dialogs::GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
             panic!("Add dialog mixed");
@@ -2166,7 +2166,7 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
         "mixed frame sizes are accepted: {warnings_caption}"
     );
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     let new_item_id = dialogs::gfx_next_free_entry(&project, "gfx023");
     let new_item_frames = {
         let open = h.app().open.as_ref().unwrap();

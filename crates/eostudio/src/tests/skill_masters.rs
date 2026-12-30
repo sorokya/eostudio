@@ -40,10 +40,10 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
         let main_form = sh.app().form;
         sh.ui()
             .set_form_size(main_form, width as i32, height as i32);
-        let _ = sh.render();
+        sh.paint();
         let master_doc = m47_v1_open_record(&mut sh, "skill_masters", &master_key);
-        let _ = sh.render();
-        let _ = sh.render();
+        sh.paint();
+        sh.paint();
         let grid = sh
             .app()
             .documents
@@ -137,7 +137,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
                 widths[5]
             );
         }
-        let _ = sh.render();
+        sh.paint();
         save_app_screenshot(&mut sh, shot);
     }
 
@@ -152,7 +152,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
     let master_doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
 
     // 19. Required-spells modal: its picker is anchored under the slot field.
-    let _ = h.render();
+    h.paint();
     if let Some(grid) = h
         .app()
         .documents
@@ -169,7 +169,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
             row: master_row,
         }));
     }
-    let _ = h.render();
+    h.paint();
     let requires_button = h
         .app()
         .documents
@@ -189,8 +189,8 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
         })
         .expect("Required spells button");
     h.click_widget(requires_button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let modal = h
         .app()
         .documents
@@ -215,13 +215,13 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
         row: 0,
         checked: !before_checked,
     }));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m47-w3-required-spells-list.png");
     h.send(Msg::Editor(EditorMsg::RefListResult {
         doc: master_doc.clone(),
         result: bevel::ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -234,10 +234,10 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
 
     // 22. Map Items (gfx023) preview drawn on the isometric stage.
     h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
+    h.paint();
     let items_doc = m47_v1_open_gfx(&mut h, "gfx023");
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let (preview, has_ground) = {
             let gfx = h
@@ -268,7 +268,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
         ("gfx022", "m47-w3-gfx022-resource1.png"),
     ] {
         h.send(Msg::Document(DocumentMsg::CloseAll));
-        let _ = h.render();
+        h.paint();
         let doc = m47_v1_open_gfx(&mut h, file);
         let row = {
             let gfx = h
@@ -299,7 +299,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
             row,
         }));
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         let (scene_preview, image_preview) = {
             let gfx = h
                 .app()
@@ -390,7 +390,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
+    h.paint();
 
     // 1. Skill master: requirements panel title, no spell row, inline help,
     // and spell picking from the skills table.
@@ -411,8 +411,8 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         path: FieldPath::new("skills"),
         row: master_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (detail_group, detail_help, detail_has_spell, skills_grid) = {
         let editor = h
             .app()
@@ -467,9 +467,9 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
 
     // The Spell cell opens the shared spell picker with F2; picking changes the row.
     h.focus_widget(skills_grid);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::F(2), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let pick = h.app().ref_ui.picker.pick_list();
     assert!(h.ui()[pick].is_open(), "Spell cell opens the spell picker");
     let entries = h
@@ -498,7 +498,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         })
         .expect("another spell in the picker");
     h.send(Msg::Ref(RefMsg::Picked(pick_index)));
-    let _ = h.render();
+    h.paint();
     let after = edit::value_at(
         &h.app().open.as_ref().expect("open project").project,
         &RecordRef::new("skill_masters", master_key.clone()),
@@ -510,7 +510,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         "picking a spell updates the skills table row"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let restored = edit::value_at(
         &h.app().open.as_ref().expect("open project").project,
         &RecordRef::new("skill_masters", master_key.clone()),
@@ -531,16 +531,16 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
             doc: map_doc.clone(),
             tile: Some(stack_tile),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         // Let the destination-tile highlight expire before capturing the screenshot.
         h.run_timers_after(Duration::from_millis(1400));
-        let _ = h.render();
+        h.paint();
         // Hover a leaf first: it resolves to the shared tile.
         if let Some(leaf_point) = m48_c_leaf_screen_point(&h, &map_doc, stack_tile, 0, stack_count)
         {
             h.pointer_move(leaf_point);
-            let _ = h.render();
+            h.paint();
             let hovered = m47_v1_map_doc(&h, &map_doc).and_then(|map| map.hovered_tile());
             assert_eq!(
                 hovered,
@@ -551,11 +551,11 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         let (point, _) =
             m47_v1_map_tile_point(&h, &map_doc, stack_tile).expect("stack tile screen point");
         h.pointer_move(point);
-        let _ = h.render();
+        h.paint();
         h.pointer_move(Point::new(point.x + 1, point.y));
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(800));
-        let _ = h.render();
+        h.paint();
         let status = m47_v1_map_doc(&h, &map_doc).map(|map| map.status);
         let hint = status
             .map(|status| {
@@ -575,7 +575,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         );
         save_app_screenshot(&mut h, &format!("m48-c-aeven-stack-{zoom}.png"));
         h.pointer_leave();
-        let _ = h.render();
+        h.paint();
     }
     // A single spawn keeps the same marker on its own tile with no leaf.
     let (viewport, scene) = {
@@ -598,7 +598,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         doc: map_doc.clone(),
         visible: false,
     }));
-    let _ = h.render();
+    h.paint();
     let scene = {
         let viewport = m47_v1_map_doc(&h, &map_doc)
             .map(|map| map.viewport)
@@ -621,7 +621,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         doc: map_doc.clone(),
         visible: true,
     }));
-    let _ = h.render();
+    h.paint();
 
     // 3. Ground item stack: one marker, leafed items, tooltip, leaf hit-test.
     h.send(Msg::Map(MapMsg::SetZoom {
@@ -632,13 +632,13 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         doc: map_doc.clone(),
         tile: Some(item_tile),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.run_timers_after(Duration::from_millis(1400));
-    let _ = h.render();
+    h.paint();
     if let Some(leaf_point) = m48_c_leaf_screen_point(&h, &map_doc, item_tile, 0, 2) {
         h.pointer_move(leaf_point);
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             m47_v1_map_doc(&h, &map_doc).and_then(|map| map.hovered_tile()),
             Some(item_tile),
@@ -648,11 +648,11 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     let (point, _) =
         m47_v1_map_tile_point(&h, &map_doc, item_tile).expect("item tile screen point");
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.pointer_move(Point::new(point.x + 1, point.y));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui().has_tooltip(),
         "the map view shows no tooltip for an item stack"
@@ -694,7 +694,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     assert!(scene.lines.is_empty(), "item stack has no connector lines");
     save_app_screenshot(&mut h, "m48-c-item-stack.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
     drop(h);
 
     // 4. Skill master at 900x700 in a matching window.
@@ -708,7 +708,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     }
     let small_form = small.app().form;
     small.ui().set_form_size(small_form, 900, 700);
-    let _ = small.render();
+    small.paint();
     let small_doc = m47_v1_open_record(&mut small, "skill_masters", &master_key);
     if let Some(grid) = small
         .app()
@@ -726,8 +726,8 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         path: FieldPath::new("skills"),
         row: master_row,
     }));
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     let _ = u1_assert_skill_master_layout(&mut small, &small_doc, "900x700");
     {
         let grid = small
@@ -831,8 +831,8 @@ fn m48_d_skill_master_references_and_screenshots() {
             path: FieldPath::new("skills"),
             row: master_row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         doc
     };
 
@@ -846,14 +846,14 @@ fn m48_d_skill_master_references_and_screenshots() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let master_doc = open_master(&mut h);
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &master_doc);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let editor = w2_editor(&h, &master_doc);
     let violations = editor.layout_violations(h.ui(), 4);
@@ -913,8 +913,8 @@ fn m48_d_skill_master_references_and_screenshots() {
 
     let before_docs = h.app().documents.len();
     h.click_widget(first_link);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.app().documents.len() > before_docs,
         "clicking a reference row opens the referencing record"
@@ -932,13 +932,13 @@ fn m48_d_skill_master_references_and_screenshots() {
     }
     let small_form = small.app().form;
     small.ui().set_form_size(small_form, 900, 700);
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     let small_doc = open_master(&mut small);
     w2_settle_thumbs(&mut small);
     w2_scroll_top(&mut small, &small_doc);
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     let small_editor = w2_editor(&small, &small_doc);
     let small_violations = small_editor.layout_violations(small.ui(), 4);
     assert!(
@@ -997,7 +997,7 @@ fn m11_final_skill_grid_paints_inactive_and_active_selection() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let doc = m47_v1_open_record(&mut h, "skill_masters", &key);
-    let _ = h.render();
+    h.paint();
     let grid = h
         .app()
         .documents
@@ -1126,7 +1126,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
     }
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
-    let _ = h.render();
+    h.paint();
     let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
     let grid = w2_editor(&h, &doc)
         .grids
@@ -1139,7 +1139,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         path: FieldPath::new("skills"),
         row,
     }));
-    let _ = h.render();
+    h.paint();
     let button = w2_editor(&h, &doc)
         .master_details
         .get(&FieldPath::new("skills"))
@@ -1150,8 +1150,8 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         .map(|list| list.button)
         .expect("required spells button");
     h.click_widget(button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor_after = w2_editor(&h, &doc);
     let modal = editor_after
         .ref_list_modal
@@ -1203,7 +1203,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         row: required_row,
         checked: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[modal.list]
             .item(required_row)
@@ -1225,7 +1225,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         row: picked_row,
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[modal.list]
             .item(picked_row)
@@ -1243,7 +1243,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         doc: doc.clone(),
         result: bevel::ModalResult::Ok,
     }));
-    let _ = h.render();
+    h.paint();
     let picked_key = picked_option
         .key
         .clone()
@@ -1283,7 +1283,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         "the button count follows the saved slots"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("project");
         let target = RecordRef::new("skill_masters", master_key.clone());
@@ -1333,7 +1333,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         path: FieldPath::new("skills"),
         row,
     }));
-    let _ = wide.render();
+    wide.paint();
     let wide_button = w2_editor(&wide, &wide_doc)
         .master_details
         .get(&FieldPath::new("skills"))
@@ -1344,8 +1344,8 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         .map(|list| list.button)
         .expect("required spells button");
     wide.click_widget(wide_button);
-    let _ = wide.render();
-    let _ = wide.render();
+    wide.paint();
+    wide.paint();
     let wide_modal = w2_editor(&wide, &wide_doc)
         .ref_list_modal
         .clone()
@@ -1450,7 +1450,7 @@ fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width, height);
-        let _ = h.render();
+        h.paint();
         let doc = m47_v1_open_record(&mut h, "skill_masters", &empty_key);
         if let Some(grid) = h
             .app()
@@ -1469,8 +1469,8 @@ fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
             row: 0,
         }));
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = w2_editor(&h, &doc);
         let grid = editor
             .grids
@@ -1628,7 +1628,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width, height);
-        let _ = h.render();
+        h.paint();
         let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
         let grid = w2_editor(&h, &doc)
             .grids
@@ -1641,7 +1641,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
             path: FieldPath::new("skills"),
             row: master_row,
         }));
-        let _ = h.render();
+        h.paint();
         let button = w2_editor(&h, &doc)
             .master_details
             .get(&FieldPath::new("skills"))
@@ -1652,8 +1652,8 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
             .map(|list| list.button)
             .expect("Required spells button");
         h.click_widget(button);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let modal = w8_ref_list_modal(&h, &doc);
         let filter_rect = h.widget_rect(modal.filter).expect("filter box");
         let list_rect = h.widget_rect(modal.list).expect("spell list");
@@ -1702,7 +1702,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
         // Filter box narrows the checklist.
         h.focus_widget(modal.filter);
         h.type_text("Heal");
-        let _ = h.render();
+        h.paint();
         let filtered = w8_ref_list_modal(&h, &doc);
         assert!(
             !filtered.rows.is_empty() && filtered.rows.len() < all_rows,
@@ -1725,10 +1725,10 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
             doc: doc.clone(),
             text: String::new(),
         }));
-        let _ = h.render();
+        h.paint();
         let restored = w8_ref_list_modal(&h, &doc);
         h.ui()[restored.filter].set_text("");
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             restored.rows.len(),
             all_rows,
@@ -1737,14 +1737,14 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
 
         // Choose four, then a fifth is refused.
         h.send(Msg::Editor(EditorMsg::RefListClear { doc: doc.clone() }));
-        let _ = h.render();
+        h.paint();
         for row in 0..4 {
             h.send(Msg::Editor(EditorMsg::RefListToggle {
                 doc: doc.clone(),
                 row,
                 checked: true,
             }));
-            let _ = h.render();
+            h.paint();
         }
         let four = w8_ref_list_modal(&h, &doc);
         assert_eq!(
@@ -1764,7 +1764,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
             row: 4,
             checked: true,
         }));
-        let _ = h.render();
+        h.paint();
         let still_four = w8_ref_list_modal(&h, &doc);
         assert_eq!(
             still_four.draft.iter().filter(|id| **id != 0).count(),
@@ -1791,7 +1791,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
         );
         // Clear Chosen empties the selection; the dialog closes cleanly.
         h.click_widget(still_four.clear_button);
-        let _ = h.render();
+        h.paint();
         let cleared = w8_ref_list_modal(&h, &doc);
         assert!(
             cleared.draft.iter().all(|id| *id == 0),
@@ -1801,7 +1801,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
             doc: doc.clone(),
             result: bevel::ModalResult::Cancel,
         }));
-        let _ = h.render();
+        h.paint();
         assert!(
             h.app()
                 .documents

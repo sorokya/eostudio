@@ -5,10 +5,10 @@ use super::harness::*;
 use crate::msg::{DocumentMsg, GuiMsg, Msg};
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
+    h.paint();
     let _ = h.wait_for_message(Duration::from_millis(10));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn open_project(
@@ -5797,7 +5797,7 @@ fn perf_gui_drop_part_and_property_typing_release_timing() {
     }));
     // The drop is synchronous; one rendered frame covers the user-visible
     // update without the 10 ms background-message wait other tests need.
-    let _ = h.render();
+    h.paint();
     let drop_ms = start.elapsed().as_secs_f64() * 1000.0;
     perf_budget("drop a palette part", drop_ms, 50.0, true);
 

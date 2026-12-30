@@ -78,6 +78,18 @@ pub trait Fs: Send + Sync {
     fn write_bulk(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
         self.write(path, bytes)
     }
+    /// Replace several files, returning one result per input in order.
+    ///
+    /// The default calls [`write`](Self::write) for each file. Implementations may
+    /// batch temporary files and flush them in parallel, but every file keeps the
+    /// same crash-safety guarantee as `write`: a crash leaves either the old file
+    /// or the complete new one, never a partial file.
+    fn write_many(&self, writes: &[(&str, &[u8])]) -> Vec<Result<(), FsError>> {
+        writes
+            .iter()
+            .map(|(path, bytes)| self.write(path, bytes))
+            .collect()
+    }
     fn create_dir_all(&self, path: &str) -> Result<(), FsError>;
     fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError>;
     fn exists(&self, path: &str) -> Result<bool, FsError>;

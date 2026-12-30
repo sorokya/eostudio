@@ -199,7 +199,7 @@ fn open_compare_project(label: &str) -> (Harness<App>, TempDir, TestHooks) {
         assert!(Instant::now() < deadline, "project load timed out {label}");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     (h, temp, hooks)
 }
 
@@ -226,16 +226,16 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
     h.send(Msg::Compare(crate::msg::CompareMsg::PickFromTree(
         "record:items:iron_sword".to_owned(),
     )));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().compare_pick.is_some(), "tree record opens picker");
     // Filter to Steel Sword and accept.
     h.send(Msg::Compare(crate::msg::CompareMsg::PickerFilter(
         "Steel Sword".to_owned(),
     )));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Compare(crate::msg::CompareMsg::PickerSelect(Some(0))));
     h.send(Msg::Compare(crate::msg::CompareMsg::PickerAccept));
-    let _ = h.render();
+    h.paint();
     let doc_key = compare_key("items", "iron_sword", "steel_sword");
     assert!(h.app().documents.iter().any(|doc| doc.key == doc_key));
 
@@ -285,7 +285,7 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
     let only_check = selected_compare(&h).only_check;
     h.ui()[only_check].set_checked(false);
     h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(false)));
-    let _ = h.render();
+    h.paint();
     assert!(
         selected_compare(&h)
             .visible
@@ -294,7 +294,7 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
         "turning Only differences off shows equal rows"
     );
     h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(true)));
-    let _ = h.render();
+    h.paint();
 
     // Select the Name row and copy it to the right (undoable project edit).
     let name_row = selected_compare(&h)
@@ -304,19 +304,19 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
         .expect("name row visible");
     h.ui()[list].select(Some(name_row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(name_row))));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
         from: crate::msg::CompareSide::Left,
         group: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let right = &project.tables["items"][&key("steel_sword")];
         assert_eq!(right.get("name"), Some(&Value::Str("Iron Sword".into())));
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let right = &project.tables["items"][&key("steel_sword")];
@@ -324,7 +324,7 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
     }
     // Undo from the compare tab works too.
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
 
     // Copy the whole Stats group from left to right.
     let stats_row = selected_compare(&h)
@@ -340,7 +340,7 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
         from: crate::msg::CompareSide::Left,
         group: true,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let right = &project.tables["items"][&key("steel_sword")];
@@ -366,7 +366,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         "north_shop",
         "south_shop",
     ))));
-    let _ = h.render();
+    h.paint();
     {
         let compare = selected_compare(&h);
         let trade_rows: Vec<_> = compare
@@ -445,7 +445,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
     }
     let list = selected_compare(&h).list;
     h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(false)));
-    let _ = h.render();
+    h.paint();
     let buy_row = selected_compare(&h)
         .visible
         .iter()
@@ -460,7 +460,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         from: crate::msg::CompareSide::Left,
         group: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let right = &project.tables["shops"][&key("south_shop")];
@@ -473,7 +473,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         assert_eq!(first.get("buy_price"), Some(&Value::Int(100)));
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Maps compare properties only (no tiles).
     h.send(Msg::Document(DocumentMsg::Open(compare_key(
@@ -481,7 +481,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         "north_field",
         "south_field",
     ))));
-    let _ = h.render();
+    h.paint();
     let map_compare_key = compare_key("maps", "north_field", "south_field");
     let compare = h
         .app()
@@ -523,7 +523,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         from: crate::msg::CompareSide::Left,
         group: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let right = &project.map_documents[&key("south_field")];
@@ -541,18 +541,18 @@ fn r6_compare_from_two_selected_tree_records_and_record_tab_menu() {
     let tree = h.app().project_tree;
     let items_root = h.ui()[tree].find("table:items").expect("items table");
     h.send(Msg::Tree(TreeMsg::Expand(items_root)));
-    let _ = h.render();
+    h.paint();
     let left_node = h.ui()[tree].find("record:items:iron_sword").expect("left");
     let right_node = h.ui()[tree]
         .find("record:items:steel_sword")
         .expect("right");
     h.ui()[tree].select_many(vec![left_node, right_node]);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Compare,
         node_key: "record:items:iron_sword".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let item_compare_key = compare_key("items", "iron_sword", "steel_sword");
     assert!(
         h.app()
@@ -567,11 +567,11 @@ fn r6_compare_from_two_selected_tree_records_and_record_tab_menu() {
         key: key("iron_sword"),
     };
     h.send(Msg::Document(DocumentMsg::Open(record_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Compare(crate::msg::CompareMsg::PickFromDocument(
         record_doc,
     )));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().compare_pick.is_some(), "record menu opens picker");
 }
 
@@ -583,8 +583,8 @@ fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
         "front_left",
         "front_right",
     ))));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let compare = selected_compare(&h);
         assert_eq!(
@@ -627,7 +627,7 @@ fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
         from: crate::msg::CompareSide::Right,
         group: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let left = &project.tables["shops"][&key("front_left")];
@@ -645,7 +645,7 @@ fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
         );
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let left = &project.tables["shops"][&key("front_left")];
@@ -660,8 +660,8 @@ fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
         "tail_left",
         "tail_right",
     ))));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let list = selected_compare(&h).list;
     let row = selected_compare(&h)
         .visible
@@ -674,7 +674,7 @@ fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
         from: crate::msg::CompareSide::Right,
         group: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let project = &h.app().open.as_ref().unwrap().project;
         let left = &project.tables["shops"][&key("tail_left")];
@@ -700,9 +700,9 @@ fn r6_compare_group_copy_keeps_name_and_skips_missing_source() {
         "iron_sword",
         "steel_sword",
     ))));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(false)));
-    let _ = h.render();
+    h.paint();
     let list = selected_compare(&h).list;
     let name_row = selected_compare(&h)
         .visible
@@ -715,7 +715,7 @@ fn r6_compare_group_copy_keeps_name_and_skips_missing_source() {
         from: crate::msg::CompareSide::Left,
         group: true,
     }));
-    let _ = h.render();
+    h.paint();
     let project = &h.app().open.as_ref().unwrap().project;
     let right = &project.tables["items"][&key("steel_sword")];
     assert_eq!(
@@ -737,8 +737,8 @@ fn r6_compare_attached_copy_creates_missing_table_in_one_undo() {
     h.send(Msg::Document(DocumentMsg::Open(compare_key(
         "npcs", "goblin", "slime",
     ))));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     for table in ["drops", "talk"] {
         let list = selected_compare(&h).list;
         let copy = selected_compare(&h);
@@ -755,7 +755,7 @@ fn r6_compare_attached_copy_creates_missing_table_in_one_undo() {
             from: crate::msg::CompareSide::Left,
             group: false,
         }));
-        let _ = h.render();
+        h.paint();
         {
             let project = &h.app().open.as_ref().unwrap().project;
             let created = project
@@ -767,7 +767,7 @@ fn r6_compare_attached_copy_creates_missing_table_in_one_undo() {
             assert_eq!(created.len(), 1, "{table} created on target NPC");
         }
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         {
             let project = &h.app().open.as_ref().unwrap().project;
             let after = project
@@ -792,7 +792,7 @@ fn r6_compare_only_differences_weight_and_button_labels() {
         "iron_sword",
         "steel_sword",
     ))));
-    let _ = h.render();
+    h.paint();
     let (list, group_to_right, group_to_left, copy_to_right, copy_to_left) = {
         let compare = selected_compare(&h);
         (
@@ -813,7 +813,7 @@ fn r6_compare_only_differences_weight_and_button_labels() {
     );
     assert!(selected_compare(&h).rows[first].differs);
     h.send(Msg::Compare(crate::msg::CompareMsg::OnlyDifferences(false)));
-    let _ = h.render();
+    h.paint();
     let diff = selected_compare(&h)
         .visible
         .iter()
@@ -826,7 +826,7 @@ fn r6_compare_only_differences_weight_and_button_labels() {
     );
     h.ui()[list].select(None);
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(None)));
-    let _ = h.render();
+    h.paint();
     assert!(!h.ui()[copy_to_right].is_enabled());
     assert!(!h.ui()[copy_to_left].is_enabled());
     assert!(!h.ui()[group_to_right].is_enabled());
@@ -838,8 +838,8 @@ fn r6_compare_same_name_records_told_apart_and_one_side_summary() {
     let (mut h, _temp, _hooks) = open_compare_project("same-name");
     let doc_key = compare_key("npcs", "twin_a", "twin_b");
     h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let expected_left = crate::display::compare_side_name(
         &h.app().open.as_ref().expect("open").project,
         "npcs",
@@ -915,14 +915,14 @@ fn r5_compare_only_in_column_fits_the_disambiguated_names_at_1024() {
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
     maximize_main_form(&mut h);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Open(compare_key(
         "shops",
         "front_left",
         "front_right",
     ))));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let compare = selected_compare(&h);
     let list = compare.list;
     let status_text = compare
@@ -965,21 +965,21 @@ fn r6_compare_screenshots_both_sizes() {
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
         maximize_main_form(&mut h);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Document(DocumentMsg::Open(compare_key(
             "items",
             "iron_sword",
             "steel_sword",
         ))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let compare = selected_compare(&h);
         let list = compare.list;
         if !compare.visible.is_empty() {
             h.ui()[list].select(Some(0));
         }
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r6-compare-{label}.png"));
 
         h.send(Msg::Document(DocumentMsg::Open(compare_key(
@@ -987,8 +987,8 @@ fn r6_compare_screenshots_both_sizes() {
             "north_shop",
             "south_shop",
         ))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r6-compare-nested-{label}.png"));
 
         h.send(Msg::Document(DocumentMsg::Open(compare_key(
@@ -996,8 +996,8 @@ fn r6_compare_screenshots_both_sizes() {
             "front_left",
             "front_right",
         ))));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r6-compare-extra-trade-{label}.png"));
     }
 }

@@ -105,7 +105,7 @@ fn scroll_widget_visible(
     let current = h.ui()[scroll].position().y;
     let new_y = current + (target_rect.y - scroll_rect.y) - 12;
     h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
-    let _ = h.render();
+    h.paint();
 }
 
 fn picker_tile_point(h: &Harness<App>, tile: (i32, i32)) -> (Point, bevel::Rect) {
@@ -137,7 +137,7 @@ fn open_teleport_picker(
     assert_eq!(h.ui()[link].caption(), "Show on Map");
     scroll_widget_visible(h, doc, pick);
     h.click_widget(pick);
-    let _ = h.render();
+    h.paint();
     pick
 }
 
@@ -146,7 +146,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
     let Some((mut h, _temp, _hooks, project)) = g1_import_project("m5-e-teleport") else {
         return;
     };
-    let _ = h.render();
+    h.paint();
     let teleport_key = find_teleport_with_map(&project);
     let doc = m47_v1_open_record(&mut h, "items", &teleport_key);
     if w2_editor(&h, &doc)
@@ -231,12 +231,12 @@ fn m5_e_coordinate_picker_teleport_flow() {
         );
     }
     h.click_widget(drop);
-    let _ = h.render();
+    h.paint();
     let pick_list = h.app().coord_picker.as_ref().expect("picker open").map_list;
     assert!(h.ui()[pick_list].is_open(), "map selector list opens");
     assert_eq!(h.ui()[pick_list].placeholder_text(), "Filter\u{2026}");
     h.send(Msg::CoordPicker(CoordPickerMsg::MapPicked(other_index)));
-    let _ = h.render();
+    h.paint();
     let switched = h
         .app()
         .coord_picker
@@ -267,7 +267,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
     };
     let (point, _rect) = picker_tile_point(&h, target_tile);
     h.click(point);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().coord_picker.is_none(), "click closes the picker");
     let picked_map = record_value(&h, "items", &teleport_key, "spec1");
     assert_eq!(
@@ -290,7 +290,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
 
     // One undo restores all three fields.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let restored_map = record_value(&h, "items", &teleport_key, "spec1");
     let restored = Record::from_iter([
         ("spec1".to_owned(), restored_map),
@@ -313,10 +313,10 @@ fn m5_e_coordinate_picker_teleport_flow() {
 
     // Cancel changes nothing.
     open_teleport_picker(&mut h, &doc, "spec1");
-    let _ = h.render();
+    h.paint();
     assert!(h.app().coord_picker.is_some());
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().coord_picker.is_none(), "Esc cancels the picker");
     assert_eq!(
         record_value(&h, "items", &teleport_key, "spec2"),
@@ -347,7 +347,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
     h.send(Msg::CoordPicker(CoordPickerMsg::CenterOn {
         tile: Some(outside_tile),
     }));
-    let _ = h.render();
+    h.paint();
     let rect = h
         .widget_rect(h.app().coord_picker.as_ref().unwrap().map_view.viewport)
         .expect("picker viewport visible");
@@ -355,7 +355,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
         rect.x + rect.width / 2,
         rect.y + rect.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().coord_picker.is_some(),
         "out-of-bounds click ignored"
@@ -369,7 +369,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
         original.get("spec3").cloned().unwrap()
     );
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().coord_picker.is_none());
 
     // Show on map navigates to the record's map at its tile.
@@ -380,7 +380,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
             .expect("Show on map link")
     };
     h.click_widget(link);
-    let _ = h.render();
+    h.paint();
     let map_doc_key = DocKey::Map(original_map.clone());
     let map_doc = h
         .app()
@@ -400,7 +400,7 @@ fn m5_e_coordinate_picker_inn_triples_and_screenshot() {
     let Some((mut h, _temp, _hooks, project)) = g1_import_project("m5-e-inn") else {
         return;
     };
-    let _ = h.render();
+    h.paint();
     let inn_key = u1_find_inn_with_map(&project).expect("an inn with a spawn map");
     let doc = m47_v1_open_record(&mut h, "inns", &inn_key);
     w2_scroll_top(&mut h, &doc);
@@ -427,7 +427,7 @@ fn m5_e_coordinate_picker_inn_triples_and_screenshot() {
         .and_then(|cell| cell.coord_pick)
         .expect("spawn pick button");
     h.click_widget(spawn_pick);
-    let _ = h.render();
+    h.paint();
     let spawn_map = map_key_of(
         &project,
         project
@@ -450,7 +450,7 @@ fn m5_e_coordinate_picker_inn_triples_and_screenshot() {
     assert_eq!(picker.map_key, spawn_map);
     assert_eq!(picker.map_view.highlight, Some((spawn_x, spawn_y)));
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().coord_picker.is_none());
 }
 
@@ -503,7 +503,7 @@ fn r2_maps_coordinate_picker_accepts_last_tile_and_reports_outside() {
         "Y bounds include the last row"
     );
 
-    let _ = h.render();
+    h.paint();
     let teleport_key = find_teleport_with_map(&project);
     let doc = m47_v1_open_record(&mut h, "items", &teleport_key);
     if w2_editor(&h, &doc)
@@ -533,10 +533,10 @@ fn r2_maps_coordinate_picker_accepts_last_tile_and_reports_outside() {
     h.send(Msg::CoordPicker(CoordPickerMsg::CenterOn {
         tile: Some(last_tile),
     }));
-    let _ = h.render();
+    h.paint();
     let (point, _) = picker_tile_point(&h, last_tile);
     h.click(point);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().coord_picker.is_none(),
         "clicking the last tile closes the picker"
@@ -569,7 +569,7 @@ fn r2_maps_coordinate_picker_accepts_last_tile_and_reports_outside() {
     h.send(Msg::CoordPicker(CoordPickerMsg::CenterOn {
         tile: Some(outside_tile),
     }));
-    let _ = h.render();
+    h.paint();
     let rect = h
         .widget_rect(h.app().coord_picker.as_ref().unwrap().map_view.viewport)
         .expect("picker viewport visible");
@@ -577,7 +577,7 @@ fn r2_maps_coordinate_picker_accepts_last_tile_and_reports_outside() {
         rect.x + rect.width / 2,
         rect.y + rect.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().coord_picker.is_some());
     let status = h.app().status;
     let message = h.ui()[status].text(0).unwrap_or("").to_owned();
@@ -586,5 +586,5 @@ fn r2_maps_coordinate_picker_accepts_last_tile_and_reports_outside() {
         "rejected click explains itself: {message:?}"
     );
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }

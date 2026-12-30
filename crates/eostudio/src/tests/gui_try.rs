@@ -10,10 +10,10 @@ use bevel::{
 };
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
+    h.paint();
     let _ = h.wait_for_message(Duration::from_millis(10));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn open_project(
@@ -226,7 +226,7 @@ fn try_it_hint_lives_in_the_status_bar_not_a_canvas_tooltip() {
     h.pointer_move(point);
     settle(&mut h);
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui().has_tooltip(),
         "resting on the game view opens no tooltip: {:?}",
@@ -2499,7 +2499,7 @@ fn contents_pickers_open_screen_edit_this_screen_and_no_project_change() {
     // Show click areas toggles without touching the project.
     send_action(&mut h, &doc, TryItAction::ShowAreas(true));
     assert!(try_it_doc(&h, &doc).state.show_areas);
-    let _ = h.render();
+    h.paint();
 
     // Edit This Screen opens the editor for the screen under the last click.
     click_client(&mut h, &doc, 49 + 110, 13 + 62);
@@ -2574,7 +2574,7 @@ fn held_scroll_arrow_ticks_and_right_click_does_not_open_context_menu() {
     };
     for _ in 0..8 {
         h.run_timers();
-        let _ = h.render();
+        h.paint();
     }
     let after = match try_it_doc(&h, &doc).state.run.value("shop.scroll") {
         Some(eostudio_core::gui::GuiValue::Number(n)) => *n,
@@ -2664,7 +2664,7 @@ fn small_window_layout_holds_and_tab_order_reaches_every_pane() {
         "Open Screen",
         "Shift+Tab moves backwards in the same pane"
     );
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]

@@ -49,12 +49,12 @@ fn focused_name(h: &mut Harness<App>) -> String {
 /// Every Tab stop in the focused pane, starting with the currently focused control
 /// and ending before the cycle repeats.
 fn focus_cycle(h: &mut Harness<App>, limit: usize) -> Vec<String> {
-    let _ = h.render();
+    h.paint();
     let start = h.ui().focused();
     let mut names = vec![focused_name(h)];
     for _ in 0..limit {
         h.press_key(InputKey::Tab, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         let id = h.ui().focused();
         if id == start && names.len() > 1 {
             break;
@@ -68,8 +68,8 @@ fn focus_cycle(h: &mut Harness<App>, limit: usize) -> Vec<String> {
 }
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 #[test]
@@ -174,15 +174,15 @@ fn start_and_grid_tab_leave_the_widget_and_stay_in_the_document() {
     h.ui().focus(grid);
     settle(&mut h);
     h.press_key(InputKey::Right, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Down, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[grid].caret().is_some(),
         "arrow keys keep a focused cell in the grid"
     );
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let after_tab = h.ui().focused();
     assert_ne!(
         after_tab,
@@ -216,7 +216,7 @@ fn start_and_grid_tab_leave_the_widget_and_stay_in_the_document() {
     settle(&mut h);
     let before = h.ui()[fields_grid].caret();
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let after = h.ui().focused();
     assert_ne!(
         after,
@@ -587,7 +587,7 @@ fn focus_cues_show_on_ref_fields_viewports_and_graphics_grid() {
         h.ui().focus(focus);
     }
     h.ui().set_keyboard_cues(bevel::KeyboardCues::Always);
-    let _ = h.render();
+    h.paint();
     let focus_name = focused_name(&mut h);
     assert_eq!(focus_name, "Class requirement");
     save_app_screenshot(&mut h, "ux-keys-ref-field-focus.png");
@@ -605,22 +605,22 @@ fn focus_cues_show_on_ref_fields_viewports_and_graphics_grid() {
         .expect("map document")
         .viewport;
     h.ui().focus(viewport);
-    let _ = h.render();
+    h.paint();
     assert_eq!(focused_name(&mut h), "Map view");
     save_app_screenshot(&mut h, "ux-keys-map-view-focus.png");
     // Tab from the map view reaches the layer list, with its own focus cue.
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(focused_name(&mut h), "Layers");
     save_app_screenshot(&mut h, "ux-keys-map-layer-focus.png");
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(focused_name(&mut h), "Specs opacity");
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(focused_name(&mut h), "Markers opacity");
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(focused_name(&mut h), "Map view");
     m47_v1_close_all_docs(&mut h);
 
@@ -649,9 +649,9 @@ fn focus_cues_show_on_ref_fields_viewports_and_graphics_grid() {
         .expect("gfx list");
     h.ui().focus(gfx_list);
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.ui().focus(gfx_list);
-    let _ = h.render();
+    h.paint();
     assert_eq!(focused_name(&mut h), "Graphics");
     save_app_screenshot(&mut h, "ux-keys-graphics-grid-focus.png");
     m47_v1_close_all_docs(&mut h);
@@ -675,7 +675,7 @@ fn focus_cues_show_on_ref_fields_viewports_and_graphics_grid() {
             index: 1,
         }));
         for _ in 0..100 {
-            let _ = h.render();
+            h.paint();
             let ready = h
                 .app()
                 .documents
@@ -697,7 +697,7 @@ fn focus_cues_show_on_ref_fields_viewports_and_graphics_grid() {
             .map(|quest| quest.graph_canvas)
             .expect("quest graph canvas");
         h.ui().focus(canvas);
-        let _ = h.render();
+        h.paint();
         assert_eq!(focused_name(&mut h), "Quest state graph");
         save_app_screenshot(&mut h, "ux-keys-quest-graph-focus.png");
     }
@@ -1145,7 +1145,7 @@ fn send_key_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: crate::map_edit::
         doc: doc.clone(),
         edit,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]

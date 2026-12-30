@@ -3,8 +3,8 @@ use super::harness::*;
 use crate::msg::{FormulaMsg, SchemaMsg, StringsMsg};
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn open_project(
@@ -1345,7 +1345,7 @@ fn ux_fix1_graphics_and_map_markers_render_visible_art() {
                 doc: doc.clone(),
                 row,
             }));
-            let _ = h.render();
+            h.paint();
             let (
                 entry,
                 kind,
@@ -1644,8 +1644,8 @@ fn ux_fix1_previews_screenshots() {
         };
         let project = h.app().open.as_ref().expect("project").project.clone();
         let settle = |h: &mut Harness<App>| {
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
         };
         let shot = |h: &mut Harness<App>, name: &str| {
             settle(h);
@@ -1729,7 +1729,7 @@ fn ux_fix1_previews_screenshots() {
                     doc: doc.clone(),
                     row,
                 }));
-                let _ = h.render();
+                h.paint();
                 shot(&mut h, name);
             }
         }
@@ -2331,7 +2331,7 @@ fn fb5_records_feedback_screenshots() {
             .expect("an item");
         m47_v1_close_all_docs(&mut h);
         m47_v1_open_record(&mut h, "items", &item_key);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(
             &mut h,
             &format!("fb5-records-item-preview-{width}x{height}.png"),
@@ -2347,8 +2347,8 @@ fn fb5_records_feedback_screenshots() {
                 h.widget_rect(*button).is_some() && h.ui()[*button].caption() == "Simulate Drops"
             }) {
                 h.click_widget(button);
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
             }
             save_app_screenshot(
                 &mut h,
@@ -2364,8 +2364,8 @@ fn fb5_records_feedback_screenshots() {
         {
             m47_v1_close_all_docs(&mut h);
             h.send(Msg::Document(DocumentMsg::Open(DocKey::Quest(quest_key))));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             save_app_screenshot(
                 &mut h,
                 &format!("fb5-records-quest-header-{width}x{height}.png"),

@@ -10,8 +10,8 @@ use eostudio_egf::png::encode_png;
 use crate::msg::{StringsMsg, TreeAction, TreeMsg};
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn open_app(label: &str, width: i32, height: i32) -> Option<(Harness<App>, TempDir, TestHooks)> {
@@ -542,7 +542,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         .to_vec();
     assert_eq!(children.len(), item_count);
     h.press_key(InputKey::Down, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let selected = h.ui()[tree]
         .selection()
         .and_then(|node| h.ui()[tree].key(node).map(str::to_owned))
@@ -2072,7 +2072,7 @@ fn r2_fix_delete_on_focused_button_or_disabled_command_does_nothing() {
     let alpha = tree_node_key(&mut h, "record:items:alpha").expect("alpha row");
     let point = tree_label_point(&mut h, alpha).expect("alpha point");
     h.click(point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[tree].selection(), Some(alpha));
 
     let button = h
@@ -2081,9 +2081,9 @@ fn r2_fix_delete_on_focused_button_or_disabled_command_does_nothing() {
         .find(|button| h.widget_rect(*button).is_some())
         .expect("a visible focusable button");
     h.focus_widget(button);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Delete, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().delete_dialog.is_none(),
         "Delete on a focused button does nothing"
@@ -2102,9 +2102,9 @@ fn r2_fix_delete_on_focused_button_or_disabled_command_does_nothing() {
         .find(|button| h.widget_rect(*button).is_some() && !h.ui()[*button].is_enabled())
     {
         h.focus_widget(disabled);
-        let _ = h.render();
+        h.paint();
         h.press_key(InputKey::Delete, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert!(h.app().delete_dialog.is_none());
         assert_eq!(
             h.app().open.as_ref().unwrap().project.tables["items"].len(),
@@ -2133,7 +2133,7 @@ fn r2_fix_duplicate_opens_one_copy_and_selects_all_new_rows() {
         .collect();
     let first_key = h.ui()[tree].key(rows[0]).expect("first row key").to_owned();
     h.ui()[tree].select_many(rows);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Duplicate,
         node_key: first_key,
@@ -2182,12 +2182,12 @@ fn r2_fix_open_many_asks_above_ten_rows() {
     assert_eq!(rows.len(), 11);
     let first_key = h.ui()[tree].key(rows[0]).expect("first key").to_owned();
     h.ui()[tree].select_many(rows);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Open,
         node_key: first_key.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().documents.is_empty(),
         "more than ten rows wait for confirmation"
@@ -2209,14 +2209,14 @@ fn r2_fix_open_many_asks_above_ten_rows() {
         })
         .expect("Cancel button");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().documents.is_empty(), "Cancel opens no tabs");
 
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Open,
         node_key: first_key,
     }));
-    let _ = h.render();
+    h.paint();
     let open_all = h
         .widgets::<bevel::Button<Msg>>()
         .into_iter()
@@ -2242,10 +2242,10 @@ fn r2_find_tree_f2_renames_display_name_in_place() {
     let node = tree_node_key(&mut h, "record:items:alpha").expect("item row");
     let point = tree_label_point(&mut h, node).expect("row point");
     h.click(point);
-    let _ = h.render();
+    h.paint();
     h.focus_widget(tree);
     h.press_key(InputKey::F(2), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[tree].editing(),
         Some(node),
@@ -2257,7 +2257,7 @@ fn r2_find_tree_f2_renames_display_name_in_place() {
     );
     h.type_text("Renamed");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().unwrap().project.tables["items"][&Key::new("alpha").unwrap()]
             .get("name"),
@@ -2298,7 +2298,7 @@ fn r2_find_tree_multi_select_delete_duplicate_and_open() {
     h.hold(command_modifiers());
     h.click(beta_point);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[tree].selected_nodes().len(),
         2,
@@ -2306,7 +2306,7 @@ fn r2_find_tree_multi_select_delete_duplicate_and_open() {
     );
     h.focus_widget(tree);
     h.press_key(InputKey::Delete, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().delete_dialog.is_some(),
         "Delete for the selection opens one dialog"
@@ -2388,15 +2388,15 @@ fn r2_find_tree_show_in_tree_and_status_has_no_raw_key() {
     let beta = tree_node_key(&mut h, "record:items:beta").expect("beta row");
     let beta_point = tree_label_point(&mut h, beta).expect("beta point");
     h.click(beta_point);
-    let _ = h.render();
+    h.paint();
     let alpha_doc = DocKey::Record {
         table: "items".to_owned(),
         key: Key::new("alpha").expect("key"),
     };
     h.send(Msg::Document(DocumentMsg::Open(alpha_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Char('p'), command_shift_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[tree]
             .selection()
@@ -2411,7 +2411,7 @@ fn r2_find_tree_show_in_tree_and_status_has_no_raw_key() {
         action: TreeAction::CopyKey,
         node_key: "record:items:alpha".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.clipboard(), "alpha");
     let status = status_text(&mut h);
     assert!(
@@ -2454,7 +2454,7 @@ fn perf_duplicate_and_delete_one_and_hundred_items() {
         assert!(rows.len() >= count, "enough item rows");
         let tree = h.app().project_tree;
         h.ui()[tree].select_many(rows[..count].iter().copied());
-        let _ = h.render();
+        h.paint();
         let first_key = h.ui()[tree]
             .key(rows[0])
             .expect("first selected row key")
@@ -2465,7 +2465,7 @@ fn perf_duplicate_and_delete_one_and_hundred_items() {
             action: TreeAction::Duplicate,
             node_key: first_key,
         }));
-        let _ = h.render();
+        h.paint();
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(
             item_count(&h),
@@ -2483,7 +2483,7 @@ fn perf_duplicate_and_delete_one_and_hundred_items() {
         assert!(rows.len() >= count, "enough item rows to delete");
         let tree = h.app().project_tree;
         h.ui()[tree].select_many(rows[..count].iter().copied());
-        let _ = h.render();
+        h.paint();
         let first_key = h.ui()[tree]
             .key(rows[0])
             .expect("first selected row key")
@@ -2494,9 +2494,9 @@ fn perf_duplicate_and_delete_one_and_hundred_items() {
             action: TreeAction::Delete,
             node_key: first_key,
         }));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Tree(TreeMsg::DeleteResult(ModalResult::Ok)));
-        let _ = h.render();
+        h.paint();
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(
             item_count(&h),

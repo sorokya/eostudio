@@ -12,8 +12,8 @@ use eostudio_core::edit::Command;
 use eostudio_core::project::NativeFs;
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn status_message(h: &mut Harness<App>) -> String {
@@ -107,7 +107,7 @@ fn wait_project_open(h: &mut Harness<App>, deadline: Instant) {
     while h.app().open.is_none() || h.app().pending_load.is_some() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
     settle(h);
 }
@@ -856,7 +856,7 @@ fn r2_edit_undo_history_resets_on_close_open_and_switch() {
     {
         assert!(Instant::now() < deadline, "switch to project B timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
     settle(&mut h);
     assert!(
@@ -1516,7 +1516,7 @@ fn r2_edit_close_project_switch_and_exit_prompt_for_invalid_fields() {
     {
         assert!(Instant::now() < deadline, "switch to project B timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
     settle(&mut h);
 

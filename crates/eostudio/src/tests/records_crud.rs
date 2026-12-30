@@ -9,7 +9,7 @@ fn load_project(h: &mut Harness<App>, project_dir: &Path) {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn item_with_refs(project: &Project, refs: &RefIndex) -> Option<(Key, Vec<RefSite>)> {
@@ -58,7 +58,7 @@ fn type_into(h: &mut Harness<App>, edit: Handle<Edit<Msg>>, text: &str) {
     } else {
         h.type_text(text);
     }
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
         action: TreeAction::Delete,
         node_key: format!("record:items:{item_key}"),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_some(), "delete dialog opens");
     let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h
         .widgets::<bevel::LinkLabel<Msg>>()
@@ -200,7 +200,7 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
         .collect();
     let link = links[0];
     h.click_widget(link);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_none(), "link closes the dialog");
     assert!(
         expected_docs.iter().any(|expected| h
@@ -216,15 +216,15 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
         table: "items".to_owned(),
         key: item_key.clone(),
     })));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Delete,
         node_key: format!("record:items:{item_key}"),
     }));
-    let _ = h.render();
+    h.paint();
     let delete_button = button_with_caption(&mut h, "Delete Anyway").expect("Delete Anyway button");
     h.click_widget(delete_button);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_none());
     {
         let open = h.app().open.as_ref().unwrap();
@@ -255,7 +255,7 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
     let tree = h.app().project_tree;
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert!(open.project.tables["items"].contains_key(&item_key));
@@ -268,10 +268,10 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
         );
     }
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().open.as_ref().unwrap().project.tables["items"].contains_key(&item_key));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.as_ref().unwrap().project.tables["items"].contains_key(&item_key));
 }
 
@@ -317,14 +317,14 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc.clone(),
         path: FieldPath::new("name"),
         value: "Edited before rename".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     {
         let app = h.app();
         let document = app.documents.iter().find(|d| d.key == doc).unwrap();
@@ -344,7 +344,7 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
         action: TreeAction::RenameKey,
         node_key: format!("record:items:{item_key}"),
     }));
-    let _ = h.render();
+    h.paint();
     let (edit, validation, references, ok) = {
         let dialog = h
             .app()
@@ -410,7 +410,7 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
     );
     save_app_screenshot(&mut h, "m5-a-rename-dialog.png");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().rename_key_dialog.is_none());
 
     let new_key = Key::new(new_key_text).unwrap();
@@ -480,7 +480,7 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let app = h.app();
         let open = app.open.as_ref().unwrap();
@@ -510,7 +510,7 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
         );
     }
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     {
         let app = h.app();
         let open = app.open.as_ref().unwrap();
@@ -543,7 +543,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     h.ui()[tree].select(Some(maps_node));
     h.focus_widget(tree);
     h.press_key(InputKey::Char('n'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let (width_edit, height_edit, validation, ok) = {
         let dialog = h
             .app()
@@ -568,7 +568,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     type_into(&mut h, height_edit, "8");
     assert!(h.ui()[ok].is_enabled(), "valid size enables OK");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().new_map_dialog.is_none());
 
     let new_map_key = {
@@ -604,7 +604,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
         action: TreeAction::Duplicate,
         node_key: format!("map:{new_map_key}"),
     }));
-    let _ = h.render();
+    h.paint();
     let copy_key = {
         let open = h.app().open.as_ref().unwrap();
         let schema = open.project.map_schema().expect("maps schema");
@@ -628,14 +628,14 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     // F2 on the selected map row renames its display name in place.
     h.focus_widget(tree);
     h.press_key(InputKey::F(2), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().rename_key_dialog.is_none(),
         "F2 does not open the file-key dialog"
     );
     h.type_text("Harbor");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         let schema = open.project.map_schema().expect("maps schema");
@@ -647,7 +647,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
         action: TreeAction::RenameKey,
         node_key: format!("map:{}", copy_key.as_str()),
     }));
-    let _ = h.render();
+    h.paint();
     let (edit, ok) = {
         let dialog = h
             .app()
@@ -659,7 +659,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     type_into(&mut h, edit, "harbor");
     assert!(h.ui()[ok].is_enabled());
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert!(!open.project.map_documents.contains_key(&copy_key));
@@ -683,14 +683,14 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     h.ui()[tree].select(Some(harbor_node));
     h.focus_widget(tree);
     h.press_key(InputKey::Delete, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().delete_dialog.is_some(),
         "Del opens the delete dialog"
     );
     let delete_button = button_with_caption(&mut h, "Delete").expect("Delete button");
     h.click_widget(delete_button);
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert!(!open.project.map_documents.contains_key(&hero_key("harbor")));
@@ -704,7 +704,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     );
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .open
@@ -715,7 +715,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
             .contains_key(&hero_key("harbor"))
     );
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .open
@@ -726,7 +726,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
             .contains_key(&hero_key("harbor"))
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Deleting a map referenced by warps warns with links to the warp maps.
     let (warp_target, warp_source_map) = {
@@ -758,7 +758,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
         action: TreeAction::Delete,
         node_key: format!("map:{warp_target}"),
     }));
-    let _ = h.render();
+    h.paint();
     let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h
         .widgets::<bevel::LinkLabel<Msg>>()
         .into_iter()
@@ -769,7 +769,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
         .find(|link| h.ui()[*link].caption().contains("Warp"))
         .expect("delete dialog lists the inbound warp");
     h.click_widget(warp_link);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_none());
     assert!(
         h.app()
@@ -819,7 +819,7 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let name_path = FieldPath::new("name");
     let old_name = {
         let open = h.app().open.as_ref().unwrap();
@@ -855,13 +855,13 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
         value: new_name.clone(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
 
     // With the tree focused, Undo talks to the empty project stack, not the document.
     let tree = h.app().project_tree;
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -880,7 +880,7 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
         action: TreeAction::New,
         node_key: "table:items".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let created_key = {
         let open = h.app().open.as_ref().unwrap();
         open.project.tables["items"]
@@ -891,7 +891,7 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
     };
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert!(!open.project.tables["items"].contains_key(&created_key));
@@ -923,7 +923,7 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
     };
     h.focus_widget(name_edit);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -945,17 +945,17 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
         value: new_name.clone(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Delete,
         node_key: format!("record:items:{item_key}"),
     }));
-    let _ = h.render();
+    h.paint();
     let delete_button = button_with_caption(&mut h, "Delete Anyway")
         .or_else(|| button_with_caption(&mut h, "Delete"))
         .expect("Delete button");
     h.click_widget(delete_button);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().documents.iter().any(|document| document.key == doc),
         "deleted record document closes"
@@ -970,7 +970,7 @@ fn m5_a_undo_routing_follows_focus_and_drops_deleted_undo_entries() {
     );
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert!(open.project.tables["items"].contains_key(&item_key));
@@ -996,7 +996,7 @@ fn w3_new_map_asks_for_name_and_tile_size() {
         action: TreeAction::New,
         node_key: "table:maps".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let (name_edit, width_edit, height_edit, validation, ok) = {
         let dialog = h
             .app()
@@ -1047,14 +1047,14 @@ fn w3_new_map_asks_for_name_and_tile_size() {
     h.send(Msg::Tree(TreeMsg::NewMapWidth("12".to_owned())));
     type_into(&mut h, height_edit, "9");
     h.send(Msg::Tree(TreeMsg::NewMapHeight("9".to_owned())));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[validation].caption().contains("12 \u{00d7} 9 tiles"),
         "size updates in tiles: {}",
         h.ui()[validation].caption()
     );
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("project open");
     let schema = open.project.map_schema().expect("maps schema");
     let (_, map) = open

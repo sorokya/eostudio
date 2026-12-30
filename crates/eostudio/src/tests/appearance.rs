@@ -7,8 +7,8 @@ use crate::msg::{MenuMsg, Msg};
 use bevel::{Button, ModalResult, Scheme, Theme};
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn dialog_button(h: &mut Harness<App>, caption: &str) -> Option<Handle<Button<Msg>>> {
@@ -474,10 +474,10 @@ fn find_quest_key(project: &Project, needle: &str) -> Option<Key> {
 }
 
 fn settle_review(h: &mut Harness<App>) {
-    let _ = h.render();
+    h.paint();
     let _ = h.wait_for_message(Duration::from_millis(10));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn review_shot(h: &mut Harness<App>, theme: &str, size: &str, name: &str) {
@@ -557,7 +557,7 @@ fn ux_theme_review_screenshots() {
                 }));
                 let deadline = Instant::now() + Duration::from_secs(30);
                 loop {
-                    let _ = h.render();
+                    h.paint();
                     let ready = h
                         .app()
                         .documents
@@ -792,7 +792,7 @@ fn capture_open_documents(
             h.ui().focus(graph_canvas);
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
-                let _ = h.render();
+                h.paint();
                 let ready = h
                     .app()
                     .documents
@@ -1086,7 +1086,7 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
         }));
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            let _ = h.render();
+            h.paint();
             let ready = h
                 .app()
                 .documents

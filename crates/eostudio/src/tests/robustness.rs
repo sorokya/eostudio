@@ -242,9 +242,9 @@ fn wait_for_project_open(h: &mut Harness<App>, path: &Path, timeout: Duration) {
             h.app().pending_load
         );
         let _ = h.wait_for_message(Duration::from_millis(25));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
 }
 
 #[derive(Clone, Debug)]
@@ -688,7 +688,7 @@ fn perform_action(h: &mut Harness<App>, rng: &mut RobustRng, ctx: &RobustCtx, ac
         Action::Resize(width, height) => {
             let form = h.app().form;
             h.ui().set_form_size(form, *width, *height);
-            let _ = h.render();
+            h.paint();
         }
         Action::DialogKey(choice) => perform_dialog_key(h, rng, *choice),
         Action::StringsEdit(op) => perform_strings_edit(h, rng, ctx, *op),
@@ -1067,7 +1067,7 @@ fn perform_map_stroke(h: &mut Harness<App>, rng: &mut RobustRng, ctx: &RobustCtx
         (a.1 + rng.below(3) as i32 - 1).clamp(0, hh - 1),
     );
     map_center_on(h, &doc, a);
-    let _ = h.render();
+    h.paint();
     let Some((pa, _)) = tile_point(h, &doc, a) else {
         return;
     };
@@ -1106,7 +1106,7 @@ fn perform_map_clipboard(h: &mut Harness<App>, rng: &mut RobustRng, ctx: &Robust
     );
     let mid = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
     map_center_on(h, &doc, mid);
-    let _ = h.render();
+    h.paint();
     if let (Some((p1, _)), Some((p2, _))) = (tile_point(h, &doc, from), tile_point(h, &doc, to)) {
         h.pointer_move(p1);
         h.mouse_button(MouseButton::Left, true);
@@ -1136,7 +1136,7 @@ fn perform_map_clipboard(h: &mut Harness<App>, rng: &mut RobustRng, ctx: &Robust
             rng.below(hh.max(1) as usize) as i32,
         );
         map_center_on(h, &doc, target);
-        let _ = h.render();
+        h.paint();
         if let Some((point, _)) = tile_point(h, &doc, target) {
             h.click(point);
         }
@@ -1478,7 +1478,7 @@ fn assert_in_inner(name: &str, rect: bevel::Rect, parent: bevel::Rect) {
 }
 
 fn assert_invariants(h: &mut Harness<App>) {
-    let _ = h.render();
+    h.paint();
     let form = h.app().form;
     let caption = h
         .ui()
@@ -1640,7 +1640,7 @@ fn assert_invariants(h: &mut Harness<App>) {
             if !violations.is_empty() {
                 // A resize probe message changes widget bounds after the first layout pass;
                 // settle one more frame before treating the layout as inconsistent.
-                let _ = h.render();
+                h.paint();
                 violations = editor.layout_violations(h.ui(), 4);
             }
             if !violations.is_empty() {
@@ -1919,7 +1919,7 @@ fn check_save_reload(h: &mut Harness<App>) {
         h.send(Msg::Editor(EditorMsg::CancelField { doc, path }));
     }
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("OK").is_none() && h.app().open.is_some(),
         "saving the writable fixture failed unexpectedly (open={})",
@@ -2168,7 +2168,7 @@ fn robust_click_dialog_button(h: &mut Harness<App>, caption: &str) {
         .find::<Button<Msg>>(caption)
         .unwrap_or_else(|| panic!("dialog button {caption:?} is visible"));
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
 }
 
 fn robust_open_item(h: &mut Harness<App>, item: &str) -> DocKey {
@@ -2177,7 +2177,7 @@ fn robust_open_item(h: &mut Harness<App>, item: &str) -> DocKey {
         key: robust_key(item),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     doc
 }
 
@@ -2202,12 +2202,12 @@ fn robustness_switching_projects_prompts_save_dont_save_cancel() {
         value: "Unsaved A".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(robust_item_name(&h, "sword").as_deref(), Some("Unsaved A"));
 
     // Recent list while dirty: Cancel (Esc) keeps the current project and its edit.
     h.send(Msg::Menu(MenuMsg::OpenRecent(dir_b.clone())));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("Save").is_some()
             && h.find::<Button<Msg>>("Don't Save").is_some()
@@ -2215,7 +2215,7 @@ fn robustness_switching_projects_prompts_save_dont_save_cancel() {
         "switching projects asks Save / Don't Save / Cancel"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.as_ref().is_some_and(|open| open.path == dir_a),
         "Cancel keeps the current project open"
@@ -2232,7 +2232,7 @@ fn robustness_switching_projects_prompts_save_dont_save_cancel() {
 
     // Don't Save switches to B and leaves A on disk untouched.
     h.send(Msg::Menu(MenuMsg::OpenRecent(dir_b.clone())));
-    let _ = h.render();
+    h.paint();
     robust_click_dialog_button(&mut h, "Don't Save");
     wait_for_project_open(&mut h, &dir_b, Duration::from_secs(30));
     assert_eq!(robust_item_name(&h, "shield").as_deref(), Some("Shield"));
@@ -2248,9 +2248,9 @@ fn robustness_switching_projects_prompts_save_dont_save_cancel() {
         value: "Saved B".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::OpenRecent(dir_a.clone())));
-    let _ = h.render();
+    h.paint();
     assert!(h.find::<Button<Msg>>("Save").is_some());
     robust_click_dialog_button(&mut h, "Save");
     wait_for_project_open(&mut h, &dir_a, Duration::from_secs(30));
@@ -2269,38 +2269,38 @@ fn robustness_switching_projects_prompts_save_dont_save_cancel() {
         value: "Dirty A2".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::OpenProject));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Project(ProjectMsg::OpenDialogPath(
         dir_b.to_string_lossy().into_owned(),
     )));
     h.send(Msg::Project(ProjectMsg::OpenDialogResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("Save").is_some(),
         "Open Project from the dialog asks before switching"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.as_ref().is_some_and(|open| open.path == dir_a));
     assert_eq!(robust_item_name(&h, "sword").as_deref(), Some("Dirty A2"));
 
     // New Project while dirty asks before creating anything; Cancel creates no folder.
     h.send(Msg::Menu(MenuMsg::NewProject));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Work(WorkMsg::NewProjectFolder(
         new_dir.to_string_lossy().into_owned(),
     )));
     h.send(Msg::Work(WorkMsg::NewProjectName("Brand New".to_owned())));
     h.send(Msg::Work(WorkMsg::NewProjectResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("Save").is_some(),
         "New Project asks before replacing a dirty project"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         !new_dir.exists(),
         "Cancel must not create the new project folder"
@@ -2318,7 +2318,7 @@ fn robustness_non_closable_welcome_and_start_tabs_have_no_close_glyph() {
     {
         let _hooks = TestHooks::set(Some(config.clone()), None);
         let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
-        let _ = h.render();
+        h.paint();
         let dock = h.app().dock;
         let welcome = crate::shell::welcome::WELCOME_ID;
         assert!(h.app().welcome_panel.is_some());
@@ -2369,7 +2369,7 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["items/sword.toml".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(robust_item_name(&h, "sword"), None);
     assert!(
         h.app()
@@ -2419,7 +2419,7 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
         h.send(Msg::Watch(WatchMsg::Changed {
             paths: vec!["items/sword.toml".to_owned()],
         }));
-        let _ = h.render();
+        h.paint();
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o644));
         assert_eq!(robust_item_name(&h, "sword"), None);
         assert!(
@@ -2438,7 +2438,7 @@ fn robustness_external_malformed_unreadable_and_deleted_record_files() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["items/sword.toml".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(robust_item_name(&h, "sword"), None);
     assert!(
         !h.app().documents.iter().any(|document| document.key == doc),
@@ -2463,7 +2463,7 @@ fn robustness_opening_project_with_malformed_record_toml_loads_the_rest_and_list
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_project_open(&mut h, &project_dir, Duration::from_secs(30));
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("project still opens");
     assert!(open.project.tables["items"].contains_key(&Key::new("shield").unwrap()));
     assert!(!open.project.tables["items"].contains_key(&Key::new("sword").unwrap()));
@@ -2525,7 +2525,7 @@ fn robustness_missing_graphics_does_not_crash_editors_or_maps() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["gfx".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     for doc in [
         DocKey::Record {
             table: "items".to_owned(),
@@ -2539,8 +2539,8 @@ fn robustness_missing_graphics_does_not_crash_editors_or_maps() {
         DocKey::Gfx(gfx_file),
     ] {
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert!(
             h.app().documents.iter().any(|document| document.key == doc),
             "document {doc:?} still opens without graphics"
@@ -2548,7 +2548,7 @@ fn robustness_missing_graphics_does_not_crash_editors_or_maps() {
     }
     // A save still works and does not resurrect/crash on missing graphics.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_some());
     assert!(
         h.find::<Button<Msg>>("OK").is_none(),
@@ -2583,7 +2583,7 @@ fn robustness_read_only_project_reports_save_failure_and_keeps_edits() {
         value: "Edited In Read Only".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let before = fs::read_to_string(project_dir.join("items/sword.toml")).expect("read before");
     let mut restore = Vec::new();
     for path in [
@@ -2605,7 +2605,7 @@ fn robustness_read_only_project_reports_save_failure_and_keeps_edits() {
     fs::set_permissions(&project_dir, fs::Permissions::from_mode(0o555))
         .expect("make project folder read-only");
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0),
@@ -2643,12 +2643,12 @@ fn robustness_read_only_project_reports_save_failure_and_keeps_edits() {
     let after = fs::read_to_string(project_dir.join("items/sword.toml")).expect("read after");
     assert_eq!(before, after, "failed save does not alter the file");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     // Closing with Save also keeps the project open when the save fails.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     robust_click_dialog_button(&mut h, "Save");
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.is_some(),
         "failed save during Close Project keeps the project open"
@@ -2706,7 +2706,7 @@ fn r5_async_failed_save_with_waiting_exit_keeps_project_open_and_unwritten_dirty
     let doc = robust_open_item(&mut h, "sword");
     let quest = DocKey::Quest(robust_key("q1"));
     h.send(Msg::Document(DocumentMsg::Open(quest.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc.clone(),
         path: FieldPath::new("name"),
@@ -2717,7 +2717,7 @@ fn r5_async_failed_save_with_waiting_exit_keeps_project_open_and_unwritten_dirty
         doc: quest,
         text: "state Start\n{\n\taction End()\n}\n".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let before = fs::read_to_string(project_dir.join("items/sword.toml")).expect("item file");
     let mut restore = Vec::new();
     for path in [project_dir.clone(), project_dir.join("items")] {
@@ -2735,17 +2735,17 @@ fn r5_async_failed_save_with_waiting_exit_keeps_project_open_and_unwritten_dirty
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     robust_click_dialog_button(&mut h, "Save");
     hold.store(false, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0),
@@ -2883,13 +2883,13 @@ fn robustness_polymorphic_reference_survives_type_change_and_reload() {
         key: npc_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Enum {
         doc: doc.clone(),
         path: FieldPath::new("type"),
         row: passive_row,
     }));
-    let _ = h.render();
+    h.paint();
     let behavior = h.app().open.as_ref().expect("project open").project.tables["npcs"][&npc_key]
         .get("behavior_id")
         .cloned();
@@ -2899,7 +2899,7 @@ fn robustness_polymorphic_reference_survives_type_change_and_reload() {
         "switching to Passive converts the reference key to its numeric id"
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("OK").is_none(),
         "save after type change succeeds"
@@ -2921,9 +2921,9 @@ fn robustness_polymorphic_reference_survives_type_change_and_reload() {
         path: FieldPath::new("type"),
         row: shop_row,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let reopened = Project::load(&NativeFs, &root).expect("reload after switching back");
     assert_eq!(
         reopened.tables["npcs"][&npc_key].get("behavior_id"),
@@ -2950,10 +2950,10 @@ fn robustness_record_editor_layout_survives_hidden_resize_and_dock_changes() {
     // sword is hidden while the window shrinks to 640x480.
     let form = h.app().form;
     h.ui().set_form_size(form, 640, 480);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Activate(sword.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = h
         .app()
         .documents
@@ -2968,10 +2968,10 @@ fn robustness_record_editor_layout_survives_hidden_resize_and_dock_changes() {
     );
     // Resize back up and toggle the Project dock while the editor is active.
     h.ui().set_form_size(form, 1920, 1080);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Project)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = h
         .app()
         .documents
@@ -3021,15 +3021,15 @@ fn run_large_fill(
     wait_for_project_open(&mut h, &project_dir, Duration::from_secs(30));
     let doc = DocKey::Map(map_key.clone());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     // Entity-layer Fill only fills inside a selection; select the whole map
     // with synthetic Select-tool drag events before timing the bulk fill.
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: MapEditMsg::SetTool(Tool::Select),
     }));
-    let _ = h.render();
+    h.paint();
     let (p0, p1) = {
         let map = m47_v1_map_doc(&h, &doc).expect("map doc");
         (
@@ -3056,7 +3056,7 @@ fn run_large_fill(
             },
         }));
     }
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         m47_v1_map_doc(&h, &doc)
             .expect("map doc")
@@ -3078,7 +3078,7 @@ fn run_large_fill(
         doc: doc.clone(),
         tile: Some((10, 10)),
     }));
-    let _ = h.render();
+    h.paint();
     let undo_before = doc_index(&h, &doc);
     let undo_len = h.app().documents[undo_before].undo.len();
     let map = m47_v1_map_doc(&h, &doc).expect("map doc");
@@ -3087,7 +3087,7 @@ fn run_large_fill(
     let started = Instant::now();
     h.click(Point::new(rect.x + sx, rect.y + sy));
     let elapsed = started.elapsed();
-    let _ = h.render();
+    h.paint();
     (elapsed, temp, hooks, h, doc, map_key, undo_before, undo_len)
 }
 
@@ -3115,7 +3115,7 @@ fn robustness_large_fill_completes_quickly_in_one_undo_step() {
         run_large_fill("robust-fill-limit");
     assert_large_fill_state(&h, &map_key, undo_before, undo_len);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let map = &h.app().open.as_ref().expect("open").project.map_documents[&map_key];
     assert!(
         map.entity_layers
@@ -3151,7 +3151,7 @@ fn robustness_review_screenshots_at_review_sizes() {
     {
         let _hooks = TestHooks::set(Some(config.clone()), None);
         let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, "ux-robust-welcome-1024.png");
     }
     for (width, height) in [(1024, 768), (1920, 1080), (2560, 1440), (640, 480)] {
@@ -3160,10 +3160,10 @@ fn robustness_review_screenshots_at_review_sizes() {
         wait_for_project_open(&mut h, &project_a, Duration::from_secs(30));
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
+        h.paint();
         let _doc = robust_open_item(&mut h, "sword");
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-robust-editor-{width}.png"));
     }
     {
@@ -3177,12 +3177,12 @@ fn robustness_review_screenshots_at_review_sizes() {
             value: "Unsaved Sword".to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, "ux-robust-switch-prompt-1024.png");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -3242,8 +3242,8 @@ fn robustness_long_reference_caption_fits_field_width() {
         let doc = robust_open_item(&mut h, "long_ref_item");
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = h
             .app()
             .documents

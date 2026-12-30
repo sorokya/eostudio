@@ -116,7 +116,7 @@ fn open_record(h: &mut Harness<App>, item: &str) -> DocKey {
         key: key(item),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     doc
 }
 
@@ -194,7 +194,7 @@ fn make_studio_edit(h: &mut Harness<App>, doc: &DocKey, name: &str) {
         value: name.to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -344,7 +344,7 @@ fn studio_own_saves_are_ignored_by_the_watcher() {
     let doc = open_record(&mut h, "sword");
     make_studio_edit(&mut h, &doc, "Studio Sword");
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let path = project_path(&h, "items/sword.toml");
     let saved = fs::read_to_string(&path).expect("read saved record");
     assert!(
@@ -390,7 +390,7 @@ fn delayed_own_save_events_after_undo_do_not_reload() {
     let doc = open_record(&mut h, "sword");
     make_studio_edit(&mut h, &doc, "Saved Sword");
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let path = project_path(&h, "items/sword.toml");
     let saved = fs::read_to_string(&path).expect("read saved record");
     assert!(
@@ -408,7 +408,7 @@ fn delayed_own_save_events_after_undo_do_not_reload() {
 
     // Undo the studio edit in memory before the save's watcher events arrive.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         item_name(&h, "sword").as_deref(),
         Some("Sword"),
@@ -427,7 +427,7 @@ fn delayed_own_save_events_after_undo_do_not_reload() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["items/sword.toml".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
 
     assert_eq!(
         item_name(&h, "sword").as_deref(),
@@ -476,13 +476,13 @@ fn dirty_document_changed_on_disk_dialog_keep_and_use_disk() {
         Some("Studio Sword"),
         "external change does not silently overwrite studio edits"
     );
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "r2-files-changed-on-disk.png");
 
     // Keep Mine keeps the studio edit, leaves the document dirty and closes the dialog.
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().changed_on_disk_dialog.is_none());
     assert!(h.app().watch.pending.is_empty());
     assert_eq!(item_name(&h, "sword").as_deref(), Some("Studio Sword"));
@@ -550,7 +550,7 @@ fn bulk_edited_record_without_tab_changed_on_disk_uses_dialog() {
         action: TreeAction::BulkEdit,
         node_key: "table:items".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().bulk_edit_dialog.is_some(), "bulk editor opens");
     h.send(Msg::Bulk(crate::msg::BulkMsg::SelectAll));
     h.send(Msg::Bulk(crate::msg::BulkMsg::StrText {
@@ -558,7 +558,7 @@ fn bulk_edited_record_without_tab_changed_on_disk_uses_dialog() {
         text: "Bulk Sword".to_owned(),
     }));
     h.send(Msg::Bulk(crate::msg::BulkMsg::Apply));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().bulk_edit_dialog.is_none());
     assert_eq!(item_name(&h, "sword").as_deref(), Some("Bulk Sword"));
     assert!(h.app().open.as_ref().unwrap().project.is_dirty());
@@ -598,6 +598,7 @@ fn bulk_edited_record_without_tab_changed_on_disk_uses_dialog() {
 
 #[test]
 fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
+    crate::watch::set_watching_off_for_test(true);
     for choice in ["keep", "use", "diff"] {
         let label = format!("r2-files-save-conflict-{choice}");
         let Some((mut h, _temp, _hooks)) = open_watch_fixture(&label, &[("sword", "Sword")]) else {
@@ -608,7 +609,7 @@ fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
         let path = project_path(&h, "items/sword.toml");
         replace_record_name(&path, "Sword", "Disk Sword");
         h.send(Msg::Menu(MenuMsg::Save));
-        let _ = h.render();
+        h.paint();
         assert!(
             h.app().changed_on_disk_dialog.is_some(),
             "Ctrl+S opens Changed on Disk instead of overwriting"
@@ -619,7 +620,7 @@ fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
             "keep" => {
                 let keep = wait_dialog_button(&mut h, "Keep Mine");
                 h.click_widget(keep);
-                let _ = h.render();
+                h.paint();
                 assert!(h.app().changed_on_disk_dialog.is_none());
                 assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
                 let disk = fs::read_to_string(&path).expect("saved record");
@@ -658,7 +659,7 @@ fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
             "diff" => {
                 let show = wait_dialog_button(&mut h, "Show Diff");
                 h.click_widget(show);
-                let _ = h.render();
+                h.paint();
                 let (showing_diff, diff_list, diff_memo) = {
                     let dialog = h
                         .app()
@@ -705,7 +706,7 @@ fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
                 );
                 let cancel = dialog_button(&mut h, "Cancel").expect("Cancel button");
                 h.click_widget(cancel);
-                let _ = h.render();
+                h.paint();
                 assert!(h.app().changed_on_disk_dialog.is_none());
                 assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
                 assert_eq!(
@@ -739,8 +740,8 @@ fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
         id: 1,
     };
     h.send(Msg::Document(DocumentMsg::Open(paint_key.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let panel_id = paint_key.panel_id();
     let dock = h.app().dock;
 
@@ -787,7 +788,7 @@ fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
         },
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().documents[doc_index(&h, &paint_key)].dirty);
     assert!(h.app().documents[doc_index(&h, &paint_key)].undo.can_undo());
     assert_eq!(h.ui()[dock].is_panel_dirty(&panel_id), Some(true));
@@ -809,7 +810,7 @@ fn external_png_change_then_use_disk_reloads_bitmap_undo_and_caches() {
     );
     let show = wait_dialog_button(&mut h, "Show Diff");
     h.click_widget(show);
-    let _ = h.render();
+    h.paint();
     let diff_handle = h
         .app()
         .changed_on_disk_dialog
@@ -950,7 +951,7 @@ _high_water = 2
         .find::<Button<Msg>>("OK")
         .expect("lock repair prompt is shown");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
 
     // A conflicted lock appearing while the project is open is repaired on reload too.
     let second_conflict = "\
@@ -1001,7 +1002,7 @@ _high_water = 2
         .find::<Button<Msg>>("OK")
         .expect("reload lock repair prompt is shown");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -1098,7 +1099,7 @@ fn changed_on_disk_dialog_keyboard_and_screenshots_both_sizes() {
         let path = project_path(&h, "items/sword.toml");
         replace_record_name(&path, "Sword", "Disk Sword");
         let _ = wait_for_conflict(&mut h, "items/sword.toml");
-        let _ = h.render();
+        h.paint();
         let cancel = changed_on_disk_cancel(&mut h);
         let dialog = h.app().changed_on_disk_dialog.as_ref().unwrap();
         let form = dialog.form;
@@ -1143,7 +1144,7 @@ fn changed_on_disk_dialog_keyboard_and_screenshots_both_sizes() {
         let mut reached_show_diff = false;
         for _ in 0..8 {
             h.press_key(InputKey::Tab, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             let show = h
                 .app()
                 .changed_on_disk_dialog
@@ -1156,7 +1157,7 @@ fn changed_on_disk_dialog_keyboard_and_screenshots_both_sizes() {
         }
         assert!(reached_show_diff, "Tab reaches Show Diff by keyboard");
         h.press_key(InputKey::Space, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert!(
             h.app()
                 .changed_on_disk_dialog
@@ -1171,7 +1172,7 @@ fn changed_on_disk_dialog_keyboard_and_screenshots_both_sizes() {
         let mut reached_keep = false;
         for _ in 0..10 {
             h.press_key(InputKey::Tab, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             let keep = h
                 .app()
                 .changed_on_disk_dialog
@@ -1184,7 +1185,7 @@ fn changed_on_disk_dialog_keyboard_and_screenshots_both_sizes() {
         }
         assert!(reached_keep, "Tab reaches Keep Mine by keyboard");
         h.press_key(InputKey::Enter, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert!(
             h.app().changed_on_disk_dialog.is_none(),
             "Enter activates Keep Mine"
@@ -1207,13 +1208,13 @@ fn keep_mine_records_accepted_disk_version_and_save_rechecks_after_changes() {
     let _ = wait_for_conflict(&mut h, "items/sword.toml");
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().changed_on_disk_dialog.is_none());
     assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
 
     // The next Ctrl+S does not ask again for the version already kept.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().changed_on_disk_dialog.is_none(),
         "Keep Mine accepted that disk version and Ctrl+S saves it"
@@ -1230,12 +1231,12 @@ fn keep_mine_records_accepted_disk_version_and_save_rechecks_after_changes() {
     make_studio_edit(&mut h, &doc, "Mine Two");
     replace_record_name(&path, "Mine Sword", "Disk Two");
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().changed_on_disk_dialog.is_some());
     replace_record_name(&path, "Disk Two", "Disk Three");
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().changed_on_disk_dialog.is_some(),
         "a disk change while the dialog was open is caught again"
@@ -1248,7 +1249,7 @@ fn keep_mine_records_accepted_disk_version_and_save_rechecks_after_changes() {
     );
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().changed_on_disk_dialog.is_none());
     assert!(
         fs::read_to_string(&path)
@@ -1271,14 +1272,14 @@ fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() 
     let path = project_path(&h, "items/sword.toml");
     replace_record_name(&path, "Sword", "Disk Sword");
     h.send(Msg::Menu(MenuMsg::CloseDocument));
-    let _ = h.render();
+    h.paint();
     let save = wait_dialog_button(&mut h, "Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().changed_on_disk_dialog.is_some());
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().documents.iter().any(|document| document.key == doc),
         "the tab closes after the save resolves"
@@ -1294,13 +1295,13 @@ fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() 
     make_studio_edit(&mut h, &doc, "Mine Again");
     replace_record_name(&path, "Mine Sword", "Disk Again");
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let save = wait_dialog_button(&mut h, "Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     let cancel = wait_dialog_button(&mut h, "Cancel");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_some(), "Cancel keeps the project open");
     assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Again"));
     assert!(
@@ -1312,13 +1313,13 @@ fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() 
 
     // Close Project after Save -> Use Disk completes the close.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let save = wait_dialog_button(&mut h, "Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     let use_disk = wait_dialog_button(&mut h, "Use Disk");
     h.click_widget(use_disk);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.is_none(),
         "the requested Close Project continues after the save/conflict finishes"
@@ -1342,13 +1343,13 @@ fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() 
     let path = project_path(&h, "items/sword.toml");
     replace_record_name(&path, "Sword", "Disk Switch");
     h.send(Msg::Menu(MenuMsg::OpenRecent(other.clone())));
-    let _ = h.render();
+    h.paint();
     let save = wait_dialog_button(&mut h, "Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     assert!(
         wait_until(&mut h, Duration::from_secs(10), |app| {
             app.open.as_ref().is_some_and(|open| open.path == other)
@@ -1359,6 +1360,7 @@ fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() 
 
 #[test]
 fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it() {
+    crate::watch::set_watching_off_for_test(true);
     let Some(server) = eostudio_testdata::server() else {
         return;
     };
@@ -1373,11 +1375,11 @@ fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it()
     replace_record_name(&path, "Sword", "Disk Sword");
 
     h.send(Msg::Menu(MenuMsg::ImportProject));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![
         server.join("pub/dat001.eif"),
     ])));
-    let _ = h.render();
+    h.paint();
     let row_index = h
         .app()
         .import_dialog
@@ -1388,11 +1390,11 @@ fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it()
         .position(|row| row.info.label == "Items")
         .expect("Items row");
     h.send(Msg::Work(WorkMsg::ImportSelect(Some(row_index))));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Work(WorkMsg::ImportExisting(true)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Work(WorkMsg::ImportStart));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().changed_on_disk_dialog.is_some(),
         "starting an import with a newer disk version asks first"
@@ -1402,7 +1404,7 @@ fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it()
     // and the import dialog stays open without starting a job.
     let cancel = changed_on_disk_cancel(&mut h);
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().changed_on_disk_dialog.is_none());
     assert!(h.app().import_dialog.is_some());
     assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
@@ -1416,10 +1418,10 @@ fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it()
 
     // Resolving the conflict lets the requested import continue.
     h.send(Msg::Work(WorkMsg::ImportStart));
-    let _ = h.render();
+    h.paint();
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     assert!(
         wait_until(&mut h, Duration::from_secs(120), |app| {
             app.import_dialog.is_none()
@@ -1436,6 +1438,7 @@ fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it()
 
 #[test]
 fn save_continuation_exit_is_dropped_on_cancel_and_exits_after_keep_mine() {
+    crate::watch::set_watching_off_for_test(true);
     let Some((mut h, _temp, _hooks)) =
         open_watch_fixture("r2-files-continue-exit", &[("sword", "Sword")])
     else {
@@ -1448,13 +1451,13 @@ fn save_continuation_exit_is_dropped_on_cancel_and_exits_after_keep_mine() {
     replace_record_name(&path, "Sword", "Disk Sword");
 
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     let save = wait_dialog_button(&mut h, "Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     let cancel = wait_dialog_button(&mut h, "Cancel");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_some(), "Cancel keeps the app open");
     assert_eq!(item_name(&h, "sword").as_deref(), Some("Mine Sword"));
     assert!(
@@ -1465,18 +1468,18 @@ fn save_continuation_exit_is_dropped_on_cancel_and_exits_after_keep_mine() {
     );
 
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     let save = wait_dialog_button(&mut h, "Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     let keep = wait_dialog_button(&mut h, "Keep Mine");
     h.click_widget(keep);
-    let _ = h.render();
+    h.paint();
     // The save runs in the background; the exit follows when it is done.
     let deadline = Instant::now() + Duration::from_secs(30);
     while h.form_state(main_form).is_some() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         h.form_state(main_form),
@@ -1513,9 +1516,9 @@ fn r5_background_save_is_ignored_by_watcher_before_save_finishes() {
         hold: Some(hold.clone()),
         hold_after: Some(hold_after.clone()),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     hold.store(false, Ordering::SeqCst);
     let sword_path = project_path(&h, "items/sword.toml");
     let shield_path = project_path(&h, "items/shield.toml");
@@ -1697,7 +1700,7 @@ fn open_watch_gfx_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHoo
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     Some((h, temp, hooks, png))
 }
 
@@ -1956,7 +1959,7 @@ fn seen_content_save_s2_then_back_to_s1_reloads_s1() {
     make_studio_edit(&mut h, &doc, "Saved One");
     let before_batch = h.app().watch.batch_count;
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let path = project_path(&h, "items/sword.toml");
     let s1 = fs::read(&path).expect("saved S1 bytes");
     assert!(
@@ -2002,7 +2005,7 @@ fn seen_content_saved_file_delete_then_restore_same_bytes_reloads() {
     make_studio_edit(&mut h, &doc, "Saved Sword");
     let before_batch = h.app().watch.batch_count;
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let path = project_path(&h, "items/sword.toml");
     let saved = fs::read(&path).expect("saved bytes");
     assert!(
@@ -2114,7 +2117,7 @@ fn open_watch_fixture_with_client_file(label: &str) -> Option<(Harness<App>, Tem
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
-    let _ = h.render();
+    h.paint();
     Some((h, temp, hooks))
 }
 
@@ -2133,7 +2136,7 @@ fn folder_event_for_existing_client_folder_is_skipped_before_content_check() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["client/help".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().output_lines,
         output_before,
@@ -2168,7 +2171,7 @@ fn removed_client_folder_is_noticed_and_removes_the_files_under_it() {
     h.send(Msg::Watch(WatchMsg::Changed {
         paths: vec!["client/help".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().watch.reload_count > reload_before,
         "removing the folder is a real reload"
@@ -2282,8 +2285,8 @@ fn external_bitmap_replacement_drops_stale_paint_layers_with_a_message() {
         id: 7,
     };
     h.send(Msg::Document(DocumentMsg::Open(key.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (frame_resource, frame_slice, frame_rect) = {
         let index = doc_index(&h, &key);
         let frame = &h.app().documents[index]
@@ -2299,9 +2302,9 @@ fn external_bitmap_replacement_drops_stale_paint_layers_with_a_message() {
         doc: key.clone(),
         action: PaintLayerAction::Add,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let toml_rel = eostudio_core::gfx_layers::layer_toml_path(&layer_key);
     let png_rel = eostudio_core::gfx_layers::layer_png_path(&layer_key, 1);
     let root = h.app().open.as_ref().expect("open").path.to_path_buf();
@@ -2371,7 +2374,7 @@ fn external_bitmap_replacement_drops_stale_paint_layers_with_a_message() {
         "Output has no raw id or jargon: {matching:?}"
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(!root.join(&toml_rel).exists());
     assert!(!root.join(&png_rel).exists());
     let root_text = root.to_string_lossy().into_owned();

@@ -8,8 +8,8 @@ use bevel::{Key as BevelKey, ModalResult};
 use eostudio_core::drops::effective_drop_rates;
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn status_message(h: &mut Harness<App>) -> String {
@@ -458,7 +458,7 @@ fn ux_grids_entry_mode_tabs_adds_and_opens_the_picker() {
     let grid = npc.grid;
     h.focus_widget(grid);
     h.ui()[grid].select(Some((0, 0)));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Tab, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(h.ui()[grid].caret(), Some((0, 1)), "Tab moves right");
@@ -1139,7 +1139,7 @@ fn ux_grids_escape_restores_invalid_cell_and_drop_percent_marks_cut_rows() {
     settle(&mut h);
     h.ui()[grid].select(Some((0, rate_col)));
     h.ui()[grid].select(Some((0, chance_col)));
-    let _ = h.render();
+    h.paint();
     let zero_hint = h.ui()[grid].cell_hint(0, rate_col).unwrap_or("").to_owned();
     assert!(
         zero_hint.contains("never drops") || zero_hint.contains("chance is 0"),
@@ -2647,14 +2647,14 @@ fn type_in_grid_cell(
 }
 
 fn trigger_build_dialog_by_key(h: &mut Harness<App>) {
-    h.press_key(InputKey::Char('b'), Modifiers::ALT);
+    open_main_menu(h, 'b');
     settle(h);
     let items = h.menu_items();
     assert!(
         items.iter().any(|(caption, enabled)| {
             caption.replace('&', "").starts_with("Build Project") && *enabled
         }),
-        "Alt+B opens the Build menu with Build Project enabled: {items:?}"
+        "the Build menu opens with Build Project enabled: {items:?}"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
     settle(h);
@@ -2662,14 +2662,14 @@ fn trigger_build_dialog_by_key(h: &mut Harness<App>) {
 }
 
 fn trigger_export_dialog_by_key(h: &mut Harness<App>) {
-    h.press_key(InputKey::Char('p'), Modifiers::ALT);
+    open_main_menu(h, 'p');
     settle(h);
     let items = h.menu_items();
     assert!(
         items
             .iter()
             .any(|(caption, _)| caption.replace('&', "") == "Export"),
-        "Alt+P opens the Project menu with Export: {items:?}"
+        "the Project menu opens with Export: {items:?}"
     );
     // Validate -> Import -> Export -> Vanilla Server.
     h.press_key(InputKey::Down, Modifiers::NONE);

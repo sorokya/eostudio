@@ -67,14 +67,14 @@ fn shop_craft_slot_cells_edit_add_pick_undo_save_and_snapshot() {
     );
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1920, 1080);
-    let _ = h.render();
+    h.paint();
     let doc = DocKey::Record {
         table: "shops".to_owned(),
         key: shop_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (panel_id, crafts_grid) = {
         let app = h.app();
         let document = app
@@ -133,7 +133,7 @@ fn shop_craft_slot_cells_edit_add_pick_undo_save_and_snapshot() {
     let outer_pick = h.app().ref_ui.picker.pick_list();
     if h.ui()[outer_pick].is_open() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     }
     let new_craft_index = existing_crafts;
     let new_ingredient_cell_path =
@@ -253,8 +253,8 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
     let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     assert!(
         editor.tab_captions().is_empty(),
@@ -332,7 +332,7 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
     );
     // The whole editor fits: scrolling the page does not move it.
     h.ui()[scroll].scroll_to(Point::new(0, 1000));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[scroll].position().y,
         0,
@@ -344,7 +344,7 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
         tab: 0,
         section: 1,
     }));
-    let _ = h.render();
+    h.paint();
     check_editor(&mut h, "1024x768 crafts");
     let crafts_rect = h
         .widget_rect(crafts)
@@ -387,10 +387,10 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
     }
     let wide_form = wide.app().form;
     wide.ui().set_form_size(wide_form, 1920, 1080);
-    let _ = wide.render();
+    wide.paint();
     let wide_doc = m47_v1_open_record(&mut wide, "shops", &shop_key);
-    let _ = wide.render();
-    let _ = wide.render();
+    wide.paint();
+    wide.paint();
     let wide_editor = w2_editor(&wide, &wide_doc);
     assert!(wide_editor.tab_captions().is_empty());
     let (trades_1920, crafts_1920) = (
@@ -451,7 +451,7 @@ fn check_editor_wide(h: &mut Harness<App>, doc: &DocKey, label: &str) {
     );
     let scroll = editor.scroll;
     h.ui()[scroll].scroll_to(Point::new(0, 1000));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[scroll].position().y,
         0,
@@ -470,20 +470,20 @@ fn r5_shop_list_tab_has_no_empty_strip_below_tabs() {
         u1_find_shop_with_trades_and_crafts(&project).expect("a shop with trades and crafts");
     let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     // Switching the tab strip re-lays both lists out as frameless pages.
     h.send(Msg::Editor(EditorMsg::SectionTab {
         doc: doc.clone(),
         tab: 0,
         section: 1,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::SectionTab {
         doc: doc.clone(),
         tab: 0,
         section: 0,
     }));
-    let _ = h.render();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     let tabs = editor.tab_layouts[0]
         .section_tabs
@@ -522,7 +522,7 @@ fn r5_packed_record_header_grows_the_name_field() {
         .expect("a shop");
     let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     let name = match editor.fields.get(&FieldPath::new("name")) {
         Some(FieldBinding::Str { widget }) => *widget,
@@ -547,7 +547,7 @@ fn r5_inn_map_and_coordinate_rows_are_even() {
         let inn_key = u1_find_inn_with_map(&project).expect("an inn with a map");
         let doc = m47_v1_open_record(&mut h, "inns", &inn_key);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         let editor = w2_editor(&h, &doc);
         let find_cell = |name: &str| {
             editor
@@ -606,7 +606,7 @@ fn w1_inn_coordinate_pairs_layout_fits_both_sizes_and_screenshots() {
         let doc = m47_v1_open_record(&mut h, "inns", &inn_key);
         w2_settle_thumbs(&mut h);
         w2_scroll_top(&mut h, &doc);
-        let _ = h.render();
+        h.paint();
         assert_editor_layout_fits(&mut h, &doc, &format!("inn {size}"));
 
         let editor = w2_editor(&h, &doc);
@@ -663,7 +663,7 @@ fn w1_shop_editor_layout_fits_both_sizes_and_screenshots() {
         let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
         w2_settle_thumbs(&mut h);
         w2_scroll_top(&mut h, &doc);
-        let _ = h.render();
+        h.paint();
         assert_editor_layout_fits(&mut h, &doc, &format!("shop {size}"));
         let editor = w2_editor(&h, &doc);
         let class_ref = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));
@@ -692,7 +692,7 @@ fn w1_shop_editor_layout_fits_both_sizes_and_screenshots() {
                 tab: 0,
                 section: 1,
             }));
-            let _ = h.render();
+            h.paint();
             check_grid(&mut h, "crafts");
         } else {
             check_grid(&mut h, "crafts");
@@ -731,7 +731,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
         );
         let doc = m47_v1_open_record(&mut h, "shops", &key);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         let editor = w2_editor(&h, &doc);
         let violations = editor.layout_violations(h.ui(), 4);
         assert!(
@@ -801,7 +801,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
         };
         // No page scroll bar when the list tab fits the editor.
         h.ui()[scroll].scroll_to(Point::new(0, 1000));
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             h.ui()[scroll].position().y,
             0,
@@ -855,7 +855,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             // The tabs are real keyboard controls: focus them and press Right.
             h.focus_widget(tabs);
             h.press_key(InputKey::Right, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             let editor = w2_editor(&h, &doc);
             let violations = editor.layout_violations(h.ui(), 4);
             assert!(
@@ -956,7 +956,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             // Focusing the grid shows the list help paragraph in the help strip.
             h.ui()[crafts].select(None);
             h.focus_widget(crafts);
-            let _ = h.render();
+            h.paint();
             let (_title, body) = w2_editor(&h, &doc).help_text();
             assert!(
                 body.contains("Recipes the shop offers"),
@@ -991,7 +991,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             button_offsets.push(check_buttons(&mut h, "crafts"));
             h.ui()[crafts].select(None);
             h.focus_widget(crafts);
-            let _ = h.render();
+            h.paint();
             let (_title, body) = w2_editor(&h, &doc).help_text();
             assert!(
                 body.contains("Recipes the shop offers"),
@@ -1029,13 +1029,13 @@ fn r3_shop_other_editors_and_empty_state_screenshots() {
         .expect("a shop without crafts");
     let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::SectionTab {
         doc: doc.clone(),
         tab: 0,
         section: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let editor = w2_editor(&h, &doc);
     let violations = editor.layout_violations(h.ui(), 4);
     assert!(
@@ -1072,7 +1072,7 @@ fn r3_shop_other_editors_and_empty_state_screenshots() {
     let inn_doc = m47_v1_open_record(&mut h, "inns", &inn_key);
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &inn_doc);
-    let _ = h.render();
+    h.paint();
     let editor = w2_editor(&h, &inn_doc);
     let violations = editor.layout_violations(h.ui(), 4);
     assert!(violations.is_empty(), "inn layout: {violations:#?}");
@@ -1107,7 +1107,7 @@ fn r3_shop_other_editors_and_empty_state_screenshots() {
     let (master_key, _) = u1_find_skill_master(&project).expect("a skill master");
     let master_doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let editor = w2_editor(&h, &master_doc);
     let violations = editor.layout_violations(h.ui(), 4);
     assert!(
@@ -1180,7 +1180,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     let key = Key::new("witch").expect("witch");
     let doc = m47_v1_open_record(&mut h, "shops", &key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let (grid, columns, target) = {
         let editor = w2_editor(&h, &doc);
         let binding = editor.grids.get(&FieldPath::new("crafts")).expect("crafts");
@@ -1211,9 +1211,9 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     let pick = h.app().ref_ui.picker.pick_list();
     assert!(h.ui()[pick].is_open(), "slot picker opens");
     h.type_text("royal potion");
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().unwrap();
     let item_path = FieldPath::new("crafts[0].ingredients[3].item_id");
     let amount_path = FieldPath::new("crafts[0].ingredients[3].amount");
@@ -1238,7 +1238,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     };
     let after_pick = undo_cursor(&h);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().unwrap();
     assert_eq!(
         edit::value_at(&open.project, &target, &item_path).unwrap(),
@@ -1252,7 +1252,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     assert_eq!(h.ui()[grid].cell(0, 7), "");
     assert_eq!(h.ui()[grid].cell(0, 8), "");
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].cell(0, 8), "1");
 
     // Clearing the item clears the amount in one undo step.
@@ -1264,7 +1264,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     assert!(h.ui()[pick].is_open());
     h.press_key(InputKey::Home, Modifiers::NONE);
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().unwrap();
     assert_eq!(
         edit::value_at(&open.project, &target, &item_path).unwrap(),
@@ -1288,7 +1288,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("7");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().unwrap();
     assert_eq!(
         edit::value_at(
@@ -1309,7 +1309,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
         col: 8,
         text: "5".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         edit::value_at(
             &h.app().open.as_ref().unwrap().project,
@@ -1325,9 +1325,9 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     let pick = h.app().ref_ui.picker.pick_list();
     assert!(h.ui()[pick].is_open());
     h.type_text("royal potion");
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         edit::value_at(
             &h.app().open.as_ref().unwrap().project,
@@ -1345,7 +1345,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     h.focus_widget(grid);
     let before_cursor = undo_cursor(&h);
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         for (index, (item, amount)) in [
@@ -1392,7 +1392,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     h.focus_widget(grid);
     let before_item_paste = undo_cursor(&h);
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -1425,7 +1425,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     let key = Key::new("witch").expect("witch");
     let doc = m47_v1_open_record(&mut h, "shops", &key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let export_shop = |h: &Harness<App>| -> Vec<u8> {
         let mut project = (*h.app().open.as_ref().expect("open").project).clone();
         let files = vanilla::export(&mut project).expect("vanilla export");
@@ -1460,14 +1460,14 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     h.focus_widget(grid);
     h.ui()[grid].select(Some((0, 0)));
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].caret(),
         Some((0, 1)),
         "Tab to ingredient 1 item"
     );
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].caret(),
         Some((0, 2)),
@@ -1476,7 +1476,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("5");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         edit::value_at(
             &h.app().open.as_ref().unwrap().project,
@@ -1489,7 +1489,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     );
     assert_ne!(export_shop(&h), before, "the edited slot exports");
     h.press_key(InputKey::Char('z'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         edit::value_at(
             &h.app().open.as_ref().unwrap().project,
@@ -1510,7 +1510,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     h.ui()[grid].select(Some((0, 3)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(12), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let blob = DocKey::Record {
         table: "items".to_owned(),
         key: Key::new("blob_slime").expect("blob slime"),
@@ -1524,14 +1524,14 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     );
     // The grid menu and duplicate/move act on whole recipe rows.
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Char('d'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].rows(), 13, "duplicate adds a recipe row");
     h.press_key(InputKey::Char('z'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].rows(), 12, "undo removes the duplicated row");
     let first_item = |h: &Harness<App>| match edit::value_at(
         &h.app().open.as_ref().unwrap().project,
@@ -1547,14 +1547,14 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Down, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     assert_ne!(
         first_item(&h),
         original_first,
         "Alt+Down moves the recipe row"
     );
     h.press_key(InputKey::Char('z'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(first_item(&h), original_first);
     // Tab past the last cell adds a new recipe from the keyboard.
     let rows = h.ui()[grid].rows();
@@ -1563,7 +1563,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     h.ui()[grid].select(Some((last_row, last_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].rows(),
         rows + 1,
@@ -1575,14 +1575,14 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
         "the new recipe opens its crafted item picker"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::GridEscape {
         doc: doc.clone(),
         path: FieldPath::new("crafts"),
         row: rows,
         col: 0,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].rows(),
         rows,
@@ -1606,7 +1606,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
     let key = Key::new("witch").expect("witch");
     let doc = m47_v1_open_record(&mut h, "shops", &key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let (trades, crafts, target) = {
         let editor = w2_editor(&h, &doc);
         (
@@ -1643,7 +1643,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("25");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[trades_grid].cell(0, 1), "25");
     assert_eq!(
         edit::value_at(
@@ -1655,14 +1655,14 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
         Value::Int(25)
     );
     h.press_key(InputKey::Char('z'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[trades_grid].cell(0, 1), "Not sold");
 
     // Reference help never shows an internal 64,008 range.
     let crafts_grid = crafts.grid;
     h.ui()[crafts_grid].select(Some((0, 1)));
     h.focus_widget(crafts_grid);
-    let _ = h.render();
+    h.paint();
     let (title, body) = w2_editor(&h, &doc).help_text();
     assert_eq!(title, "Ingredient");
     assert!(
@@ -1674,7 +1674,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
     // Scalar reference fields omit the range too.
     h.ui()[trades_grid].select(Some((0, 1)));
     h.focus_widget(trades_grid);
-    let _ = h.render();
+    h.paint();
     let (buy_title, buy_body) = w2_editor(&h, &doc).help_text();
     assert_eq!(buy_title, "Player buys");
     assert!(
@@ -1717,7 +1717,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
         doc: doc.clone(),
         path: FieldPath::new("crafts"),
     }));
-    let _ = h.render();
+    h.paint();
     let captions: Vec<String> = w2_editor(&h, &doc)
         .tab_layouts
         .iter()

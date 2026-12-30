@@ -23,7 +23,7 @@ fn open_fixture(label: &str) -> Option<(TempDir, TestHooks, Harness<App>, Key)> 
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     m47_v1_open_map(&mut h, &map_key);
-    h.render();
+    h.paint();
     Some((temp, hooks, h, map_key))
 }
 
@@ -32,7 +32,7 @@ fn send_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
         doc: doc.clone(),
         edit,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn send_tool(h: &mut Harness<App>, doc: &DocKey, tool: Tool) {
@@ -61,7 +61,7 @@ fn send_command(h: &mut Harness<App>, doc: &DocKey, command: Command) {
         command,
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn create_small_map(h: &mut Harness<App>, open_doc: &DocKey, width: i32, height: i32) -> Key {
@@ -73,7 +73,7 @@ fn create_small_map(h: &mut Harness<App>, open_doc: &DocKey, width: i32, height:
     let key = key.clone();
     send_command(h, open_doc, command);
     m47_v1_open_map(h, &key);
-    h.render();
+    h.paint();
     key
 }
 
@@ -86,8 +86,8 @@ fn viewport_of(
 
 fn activate_doc(h: &mut Harness<App>, doc: &DocKey) {
     h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn center_on(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
@@ -95,7 +95,7 @@ fn center_on(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn tile_point(h: &Harness<App>, doc: &DocKey, tile: (i32, i32)) -> (Point, bevel::Rect) {
@@ -119,13 +119,13 @@ fn drag_tiles(h: &mut Harness<App>, doc: &DocKey, from: (i32, i32), to: (i32, i3
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(p2);
     h.mouse_button(MouseButton::Left, false);
-    h.render();
+    h.paint();
 }
 
 fn focus_view(h: &mut Harness<App>, doc: &DocKey) {
     let viewport = viewport_of(h, doc);
     h.focus_widget(viewport);
-    h.render();
+    h.paint();
 }
 
 /// Double-clicks a map tile through the harness (which scripts the click count, so
@@ -146,7 +146,7 @@ fn double_click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         "tile {tile:?} is visible in the map viewport"
     );
     h.double_click(position);
-    h.render();
+    h.paint();
 }
 
 fn setup_map_content(
@@ -299,7 +299,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     let (ground_key, grid_key, npc_layer, grid_value, npc_ref) =
         setup_map_content(&mut h, &doc_a, &key_a, 6, 6);
     h.send(Msg::View(ViewMsg::ToggleMapSpecs));
-    h.render();
+    h.paint();
     center_on(&mut h, &doc_a, (3, 3));
     send_tool(&mut h, &doc_a, Tool::Select);
 
@@ -322,7 +322,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
 
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('c'), command_modifiers());
-    h.render();
+    h.paint();
     let copied = h
         .app()
         .clipboard
@@ -362,7 +362,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     let before_preview = h.render();
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    h.render();
+    h.paint();
     assert!(map_doc_at(&h, &doc_a).edit.paste_preview.is_some());
     h.pointer_move(target);
     let after_preview = h.render();
@@ -404,7 +404,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     );
     save_app_screenshot(&mut h, "fb4-maps-paste-preview.png");
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    h.render();
+    h.paint();
     assert!(
         map_doc_at(&h, &doc_a).edit.paste_preview.is_none(),
         "Esc cancels the floating paste preview"
@@ -416,12 +416,12 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('c'), command_modifiers());
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    h.render();
+    h.paint();
     let (target, _) = tile_point(&h, &doc_a, (4, 4));
     h.pointer_move(target);
-    h.render();
+    h.paint();
     h.click(target);
-    h.render();
+    h.paint();
     assert!(map_doc_at(&h, &doc_a).edit.paste_preview.is_none());
     let after_paste = project_map(&h, &key_a);
     assert_eq!(
@@ -465,10 +465,10 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
 
     // Undo and redo of paste are exact.
     h.send(Msg::Menu(MenuMsg::Undo));
-    h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key_a), before_paste, "undo paste exact");
     h.send(Msg::Menu(MenuMsg::Redo));
-    h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key_a), after_paste, "redo paste exact");
 
     // Cut is one undo step and clears every copied layer in the selection.
@@ -490,7 +490,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     focus_view(&mut h, &doc_a);
     let undo_len_before_cut = h.app().documents[undo_before_paste].undo.len();
     h.press_key(BevelKey::Char('x'), command_modifiers());
-    h.render();
+    h.paint();
     let after_cut = project_map(&h, &key_a);
     assert_eq!(map_model::graphic_cell(&after_cut, &ground_key, 1, 1), None);
     assert_eq!(map_model::graphic_cell(&after_cut, &ground_key, 2, 1), None);
@@ -505,10 +505,10 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
         "cut is one undo step"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key_a), before_cut, "undo cut exact");
     h.send(Msg::Menu(MenuMsg::Redo));
-    h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key_a), after_cut, "redo cut exact");
 
     // Cross-map paste: the clipboard is app-owned and works in another map tab.
@@ -517,12 +517,12 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     center_on(&mut h, &doc_b, (3, 3));
     focus_view(&mut h, &doc_b);
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    h.render();
+    h.paint();
     let (target_b, _) = tile_point(&h, &doc_b, (2, 2));
     h.pointer_move(target_b);
-    h.render();
+    h.paint();
     h.click(target_b);
-    h.render();
+    h.paint();
     let map_b = project_map(&h, &key_b);
     assert_eq!(map_model::graphic_cell(&map_b, &ground_key, 2, 2), Some(5));
     assert_eq!(map_model::graphic_cell(&map_b, &ground_key, 3, 2), Some(6));
@@ -548,12 +548,12 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     // The UI paste reports the clipped count in the status bar.
     focus_view(&mut h, &doc_b);
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    h.render();
+    h.paint();
     let (edge_point, _) = tile_point(&h, &doc_b, (6, 6));
     h.pointer_move(edge_point);
-    h.render();
+    h.paint();
     h.click(edge_point);
-    h.render();
+    h.paint();
     let status = h.app().status;
     let message = h.ui()[status].text(0).unwrap_or("").to_owned();
     assert!(
@@ -567,7 +567,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     drag_tiles(&mut h, &doc_a, (4, 4), (5, 4));
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Delete, Modifiers::NONE);
-    h.render();
+    h.paint();
     let after_delete = project_map(&h, &key_a);
     assert_eq!(
         map_model::graphic_cell(&after_delete, &ground_key, 4, 4),
@@ -590,7 +590,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('c'), command_modifiers());
-    h.render();
+    h.paint();
     let all_layers = h.app().clipboard.clone().expect("clipboard");
     assert!(
         all_layers
@@ -609,7 +609,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     );
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('c'), command_modifiers());
-    h.render();
+    h.paint();
     let visible_only = h.app().clipboard.clone().expect("clipboard");
     assert!(
         visible_only
@@ -641,7 +641,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     assert!(rect.width > 0);
     h.pointer_move(warp_point);
     double_click_tile(&mut h, &source_doc, warp_tile);
-    h.render();
+    h.paint();
     let dest_doc = DocKey::Map(dest_key.clone());
     assert_eq!(
         map_doc_at(&h, &dest_doc).center,
@@ -660,7 +660,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     assert!(!h.app().nav_history.can_forward());
     // Main-toolbar Back button returns to the source map.
     click_toolbar_button(&mut h, crate::shell::toolbar::BACK);
-    h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock]
             .active_document_id()
@@ -672,7 +672,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     assert_eq!(map_doc_at(&h, &source_doc).center, source_center);
     // Forward returns to the destination at its target tile.
     click_toolbar_button(&mut h, crate::shell::toolbar::FORWARD);
-    h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock]
             .active_document_id()
@@ -685,7 +685,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     // Alt+Left / Alt+Right navigate history from the focused map view.
     focus_view(&mut h, &dest_doc);
     h.press_key(BevelKey::Left, Modifiers::ALT);
-    h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock]
             .active_document_id()
@@ -695,7 +695,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     );
     focus_view(&mut h, &source_doc);
     h.press_key(BevelKey::Right, Modifiers::ALT);
-    h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock]
             .active_document_id()
@@ -710,7 +710,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     h.pointer_move(center_point);
     h.mouse_button(MouseButton::Back, true);
     h.mouse_button(MouseButton::Back, false);
-    h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock]
             .active_document_id()
@@ -721,7 +721,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     );
     h.mouse_button(MouseButton::Forward, true);
     h.mouse_button(MouseButton::Forward, false);
-    h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock]
             .active_document_id()
@@ -746,7 +746,7 @@ fn m7_d_screenshots() {
     let center = map_doc_at(&h, &doc).center;
     center_on(&mut h, &doc, center);
     w2_settle_thumbs(&mut h);
-    h.render();
+    h.paint();
 
     // 1. Isometric selection.
     send_tool(&mut h, &doc, Tool::Select);
@@ -754,21 +754,21 @@ fn m7_d_screenshots() {
     let to = (center.0 + 1, center.1);
     drag_tiles(&mut h, &doc, from, to);
     w2_settle_thumbs(&mut h);
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m7-d-iso-selection.png");
 
     // 2. Floating paste preview at the hovered tile.
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('c'), command_modifiers());
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    h.render();
+    h.paint();
     center_on(&mut h, &doc, center);
     let (target, _) = tile_point(&h, &doc, (center.0 + 2, center.1 + 1));
     h.pointer_move(target);
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m7-d-paste-preview.png");
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    h.render();
+    h.paint();
 }
 
 #[test]
@@ -808,7 +808,7 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
     assert!(map_doc_at(&h, &doc).edit.selection.is_some());
     let (outside, _) = tile_point(&h, &doc, (5, 5));
     h.click(outside);
-    h.render();
+    h.paint();
     assert_eq!(
         map_doc_at(&h, &doc).edit.selection,
         Some(Selection::single((5, 5))),
@@ -820,7 +820,7 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
     assert!(map_doc_at(&h, &doc).edit.selection.is_some());
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    h.render();
+    h.paint();
     assert!(
         map_doc_at(&h, &doc).edit.selection.is_none(),
         "Esc deselects"
@@ -835,7 +835,7 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
     );
     let (inside, _) = tile_point(&h, &doc, (1, 1));
     h.right_click(inside);
-    h.render();
+    h.paint();
     let items: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -851,19 +851,19 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
 
     // Edit menu commands work on the map selection.
     h.send(Msg::Menu(MenuMsg::Copy));
-    h.render();
+    h.paint();
     assert!(
         h.app().clipboard.is_some(),
         "Edit > Copy copies the selection"
     );
     h.send(Msg::Menu(MenuMsg::Paste));
-    h.render();
+    h.paint();
     assert!(
         map_doc_at(&h, &doc).edit.paste_preview.is_some(),
         "Edit > Paste starts the paste preview"
     );
     h.send(Msg::Menu(MenuMsg::SelectNone));
-    h.render();
+    h.paint();
     assert!(
         map_doc_at(&h, &doc).edit.selection.is_none(),
         "Edit > Select None clears the selection"
@@ -875,7 +875,7 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
         Some(5)
     );
     h.send(Msg::Menu(MenuMsg::Cut));
-    h.render();
+    h.paint();
     let after_cut = project_map(&h, &key);
     assert_eq!(
         map_model::graphic_cell(&after_cut, &ground_key, 1, 1),
@@ -883,10 +883,10 @@ fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
         "Edit > Cut clears the selected cells"
     );
     h.send(Msg::Menu(MenuMsg::SelectNone));
-    h.render();
+    h.paint();
     drag_tiles(&mut h, &doc, (2, 1), (2, 2));
     h.send(Msg::Menu(MenuMsg::Delete));
-    h.render();
+    h.paint();
     let after_delete = project_map(&h, &key);
     assert_eq!(
         map_model::graphic_cell(&after_delete, &ground_key, 2, 1),
@@ -922,7 +922,7 @@ fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view(
         },
     );
     h.send(Msg::View(ViewMsg::ToggleMapSpecs));
-    h.render();
+    h.paint();
     send_edit(
         &mut h,
         &source_doc,
@@ -937,7 +937,7 @@ fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view(
     let (warp_point, _) = tile_point(&h, &source_doc, warp_tile);
     h.pointer_move(warp_point);
     double_click_tile(&mut h, &source_doc, warp_tile);
-    h.render();
+    h.paint();
     let dest_doc = DocKey::Map(dest_key.clone());
     {
         let dest = map_doc_at(&h, &dest_doc);
@@ -966,14 +966,14 @@ fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view(
         },
     );
     h.send(Msg::View(ViewMsg::ToggleMapSpecs));
-    h.render();
+    h.paint();
     send_edit(
         &mut h,
         &dest_doc,
         MapEditMsg::SetActiveLayer(ground.clone()),
     );
     h.send(Msg::View(ViewMsg::MapBack));
-    h.render();
+    h.paint();
     {
         let source = map_doc_at(&h, &source_doc);
         assert!(
@@ -990,7 +990,7 @@ fn fb4_warp_follow_carries_view_and_active_layer_and_history_restores_each_view(
         );
     }
     h.send(Msg::View(ViewMsg::MapForward));
-    h.render();
+    h.paint();
     {
         let dest = map_doc_at(&h, &dest_doc);
         assert!(
@@ -1066,7 +1066,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key), before, "undo restores the moved map");
     let status = h.app().status;
     assert_eq!(
@@ -1100,7 +1100,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
     let undo_copied = h.app().documents[doc_index(&h, &doc)].undo.cursor();
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key), before, "undo copy is one step");
     assert_eq!(
         h.app().documents[doc_index(&h, &doc)].undo.cursor(),
@@ -1149,7 +1149,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_map(&h, &key),
         before,
@@ -1159,7 +1159,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
     // A click selects exactly one tile.
     let (point, _) = tile_point(&h, &doc, (5, 5));
     h.click(point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         map_doc_at(&h, &doc).edit.selection,
         Some(Selection::single((5, 5))),
@@ -1169,7 +1169,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
     // Ctrl+A selects the whole map (every tile 0..=width, 0..=height).
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('a'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         map_doc_at(&h, &doc).edit.selection,
         Some(Selection {
@@ -1197,7 +1197,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(target);
     h.mouse_button(MouseButton::Left, false);
-    h.render();
+    h.paint();
     assert_eq!(
         map_doc_at(&h, &doc).edit.selection,
         Some(Selection {
@@ -1295,15 +1295,15 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     );
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('c'), command_modifiers());
-    let _ = h.render();
+    h.paint();
 
     // Paste skips the empty middle cell by default, keeps the explicit 0.
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let (target, _) = tile_point(&h, &doc, (1, 3));
     h.pointer_move(target);
     h.click(target);
-    let _ = h.render();
+    h.paint();
     let after_default = project_map(&h, &key);
     assert_eq!(
         map_model::graphic_cell(&after_default, &ground_key, 1, 3),
@@ -1344,10 +1344,10 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     );
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.pointer_move(target);
     h.click(target);
-    let _ = h.render();
+    h.paint();
     let after_exact = project_map(&h, &key);
     assert_eq!(
         map_model::graphic_cell(&after_exact, &ground_key, 2, 3),
@@ -1358,12 +1358,12 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     // Shift+click keeps the paste active for another placement.
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let (other, _) = tile_point(&h, &doc, (1, 5));
     h.hold(Modifiers::SHIFT);
     h.click(other);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         map_doc_at(&h, &doc).edit.paste_preview.is_some(),
         "Shift+click keeps the paste active"
@@ -1380,7 +1380,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     h.mouse_button(MouseButton::Right, true);
     h.pointer_move(Point::new(other.x + 45, other.y + 22));
     h.mouse_button(MouseButton::Right, false);
-    let _ = h.render();
+    h.paint();
     assert!(
         map_doc_at(&h, &doc).edit.paste_preview.is_some(),
         "right-drag pans without canceling the paste"
@@ -1397,7 +1397,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     // Right-click cancels the floating paste and does not open the tile menu.
     let (cancel_point, _) = tile_point(&h, &doc, (3, 5));
     h.right_click(cancel_point);
-    let _ = h.render();
+    h.paint();
     assert!(
         map_doc_at(&h, &doc).edit.paste_preview.is_none(),
         "right-click cancels the paste"
@@ -1409,7 +1409,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
     // The next right-click opens the normal tile menu again.
     let (menu_point, _) = tile_point(&h, &doc, (3, 5));
     h.right_click(menu_point);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.menu_items().is_empty(),
         "right-click opens the context menu after canceling a paste"
@@ -1538,7 +1538,7 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
 
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('h'), command_shift_modifiers());
-    let _ = h.render();
+    h.paint();
     let mirrored = project_map(&h, &key);
     assert_eq!(
         map_model::graphic_cell(&mirrored, &ground_key, 1, 1),
@@ -1584,7 +1584,7 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key), before, "mirror is one undo step");
     let status = h.app().status;
     assert_eq!(
@@ -1596,7 +1596,7 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
     // Top-bottom also swaps the wall layers and turns Down into Left.
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('j'), command_shift_modifiers());
-    let _ = h.render();
+    h.paint();
     let flipped = project_map(&h, &key);
     assert_eq!(
         map_model::graphic_cell(&flipped, &ground_key, 2, 2),
@@ -1632,7 +1632,7 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_map(&h, &key),
         before,
@@ -1642,9 +1642,9 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
     // Mirror the floating paste preview: same transformations, no map change.
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('c'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(map_doc_at(&h, &doc).edit.paste_preview.is_some());
     send_edit(&mut h, &doc, MapEditMsg::MirrorLeftRight);
     assert_eq!(
@@ -1783,7 +1783,7 @@ fn r2_mb_overlapping_move_keeps_repeated_tiles_specs_and_entity_indices() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_map(&h, &key),
         before,
@@ -1842,7 +1842,7 @@ fn r2_mb_move_skips_empty_by_default_and_exact_replaces_with_preview_and_esc() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Exact Replace clears the destination under the empty source cell.
     send_edit(
@@ -1862,7 +1862,7 @@ fn r2_mb_move_skips_empty_by_default_and_exact_replaces_with_preview_and_esc() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     send_edit(
         &mut h,
         &doc,
@@ -1880,7 +1880,7 @@ fn r2_mb_move_skips_empty_by_default_and_exact_replaces_with_preview_and_esc() {
     h.pointer_move(p1);
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(p2);
-    let _ = h.render();
+    h.paint();
     let preview = map_doc_at(&h, &doc)
         .edit
         .paste_preview
@@ -1888,7 +1888,7 @@ fn r2_mb_move_skips_empty_by_default_and_exact_replaces_with_preview_and_esc() {
     assert_eq!(preview.tile, Some((3, 1)));
     assert!(map_doc_at(&h, &doc).edit.paste_clipboard.is_some());
     h.press_key(BevelKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         map_doc_at(&h, &doc).edit.selection,
         Some(Selection::from_corners((1, 1), (2, 1))),
@@ -1897,7 +1897,7 @@ fn r2_mb_move_skips_empty_by_default_and_exact_replaces_with_preview_and_esc() {
     assert!(map_doc_at(&h, &doc).edit.selection_drag.is_none());
     assert!(map_doc_at(&h, &doc).edit.paste_preview.is_none());
     h.mouse_button(MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_map(&h, &key),
         before_drag,
@@ -2030,7 +2030,7 @@ fn r2_mb_mirror_non_square_moves_contents_follows_scope_and_refuses_overflow() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(project_map(&h, &key), before);
 
     // Visible Layers scope leaves hidden walls untouched.
@@ -2072,7 +2072,7 @@ fn r2_mb_mirror_non_square_moves_contents_follows_scope_and_refuses_overflow() {
     );
     focus_view(&mut h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     send_edit(
         &mut h,
         &doc,
@@ -2226,10 +2226,10 @@ fn r2_mb_handles_omit_middle_edges_on_small_selections_at_half_zoom() {
         doc: doc.clone(),
         zoom: 50,
     }));
-    let _ = h.render();
+    h.paint();
     let (point, rect) = tile_point(&h, &doc, (3, 3));
     h.click(point);
-    let _ = h.render();
+    h.paint();
     let selection = map_doc_at(&h, &doc).edit.selection.expect("selection");
     let handles = select::handle_screen_positions(selection, map_doc_at(&h, &doc));
     assert_eq!(
@@ -2303,15 +2303,15 @@ fn r2_mb_paste_with_brush_active_does_not_limit_next_stroke() {
     drag_tiles(&mut h, &doc, (1, 1), (1, 1));
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('c'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     send_tool(&mut h, &doc, Tool::Brush);
     focus_view(&mut h, &doc);
     h.press_key(BevelKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let (target, _) = tile_point(&h, &doc, (4, 4));
     h.pointer_move(target);
     h.click(target);
-    let _ = h.render();
+    h.paint();
     assert_eq!(map_doc_at(&h, &doc).edit.tool, Tool::Brush);
     assert!(map_doc_at(&h, &doc).edit.selection.is_some());
     let status = h.app().status;
@@ -2325,7 +2325,7 @@ fn r2_mb_paste_with_brush_active_does_not_limit_next_stroke() {
     h.pointer_move(paint);
     h.mouse_button(MouseButton::Left, true);
     h.mouse_button(MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         map_model::graphic_cell(&project_map(&h, &key), &ground_key, 1, 5),
         Some(5),
@@ -2383,7 +2383,7 @@ fn perf_largest_map_select_actions_release() {
         .max_by_key(|(_, area)| *area)
         .expect("a map");
     let doc = m47_v1_open_map(&mut h, &largest_key);
-    let _ = h.render();
+    h.paint();
     let selection = Selection {
         x0: 0,
         y0: 0,

@@ -49,9 +49,9 @@ fn wait_project(h: &mut Harness<App>, path: &Path) {
             path.display()
         );
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn click_host_point(h: &mut Harness<App>, local: Point) {
@@ -95,7 +95,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
 
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let host = h.app().dock;
     let palette_id = crate::map_edit::palette::PALETTE_PANEL_ID;
     let entity_id = crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID;
@@ -140,13 +140,13 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         .expect("entity dock")
         .panel;
     h.ui().activate_panel(entity_panel);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: MapEditMsg::SetActiveLayer(LayerId::Entity(entity_key)),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].is_panel_active(palette_id),
         Some(true),
@@ -166,7 +166,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         .expect("entity dock")
         .panel;
     h.ui().activate_panel(entity_panel);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: MapEditMsg::CopyLayer {
@@ -174,7 +174,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
             layer: LayerId::Graphic("ground".to_owned()),
         },
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_active(palette_id), Some(true));
     assert_eq!(h.ui()[host].panel_title(palette_id), Some("Ground"));
 
@@ -183,7 +183,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         doc: doc.clone(),
         edit: MapEditMsg::SetTool(Tool::EyeDropper),
     }));
-    let _ = h.render();
+    h.paint();
     let entity_panel = h
         .app()
         .entity_list_dock
@@ -191,13 +191,13 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         .expect("entity dock")
         .panel;
     h.ui().activate_panel(entity_panel);
-    let _ = h.render();
+    h.paint();
     let center = m47_v1_map_doc(&h, &doc)
         .map(|map| map.center)
         .unwrap_or((0, 0));
     if let Some((point, _)) = m47_v1_map_tile_point(&h, &doc, center) {
         h.click(point);
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             h.ui()[host].is_panel_active(palette_id),
             Some(true),
@@ -208,13 +208,13 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     // Pinned panels have borders and visible splitters in the main workspace.
     let palette_panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
     h.ui().activate_panel(palette_panel);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "fb2-docks-pinned-panels.png");
 
     // Change pin state (Git auto-hides), close Find, and resize zones.
     let git_panel = h.app().git_panel;
     h.ui().activate_panel(git_panel);
-    let _ = h.render();
+    h.paint();
     let git_pin = h.ui()[host]
         .pin_rect(dock::GIT_ID)
         .expect("Git has a pin button");
@@ -225,14 +225,14 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
             git_pin.y + git_pin.height / 2,
         ),
     );
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].panel_state(dock::GIT_ID),
         Some(DockPanelState::AutoHidden),
         "clicking the Git pin collapses it to the auto-hide strip"
     );
     h.send(Msg::Dock(DockMsg::CloseRequested(dock::FIND_ID.to_owned())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_closed(dock::FIND_ID), Some(true));
     let mut layout = h.ui()[host].layout();
     layout.sizes.left = 260;
@@ -242,7 +242,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     let git_list = h.app().git.widgets.list;
     h.ui()[git_list].set_column_width(0, 333);
     h.send(Msg::Dock(DockMsg::LayoutChanged));
-    let _ = h.render();
+    h.paint();
     let saved = h.ui()[host].layout();
     let loaded = Settings::load();
     let key = Settings::project_key(&project_dir);
@@ -255,7 +255,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
 
     // Close and reopen the same project in the harness.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_none());
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
     wait_project(&mut h, &project_dir);
@@ -289,7 +289,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     // Opening a map after reopen gets the saved map-dock tab group back.
     let _ = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     for id in map_panel_ids {
         assert_eq!(
             h.ui()[host].is_panel_closed(id),
@@ -314,10 +314,10 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         .expect("properties dock")
         .panel;
     h.ui().activate_panel(properties_panel);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[host].is_panel_active(properties_id), Some(true));
     h.send(Msg::Dock(DockMsg::Activate(properties_id.to_owned())));
-    let _ = h.render();
+    h.paint();
 
     // Pin Git back to the bottom group and reopen again: it stays docked/pinned.
     let git_panel = h.app().git_panel;
@@ -326,19 +326,19 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         .dock_to(git_panel, Some(problems_panel), DockSide::Tabbed);
     h.ui().activate_panel(git_panel);
     h.send(Msg::Dock(DockMsg::LayoutChanged));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].panel_state(dock::GIT_ID),
         Some(DockPanelState::Docked)
     );
     assert_eq!(h.ui()[host].is_panel_pinned(dock::GIT_ID), Some(true));
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
     wait_project(&mut h, &project_dir);
     let git_panel = h.app().git_panel;
     h.ui().activate_panel(git_panel);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].is_panel_closed(dock::GIT_ID),
         Some(false),
@@ -353,7 +353,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     save_app_screenshot(&mut h, "fb2-docks-reopened-git-pinned.png");
     let _ = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].is_panel_active(properties_id),
         Some(true),
@@ -367,7 +367,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         .save(&NativeFs, &other_dir.to_string_lossy())
         .expect("save other project");
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::OpenRecent(other_dir.clone())));
     wait_project(&mut h, &other_dir);
     assert_eq!(
@@ -395,7 +395,7 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
     wait_project(&mut h, &project_dir);
-    let _ = h.render();
+    h.paint();
     let host = h.app().dock;
 
     // Expand sections in the project tree.
@@ -403,7 +403,7 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     for key in ["table:classes", "table:items"] {
         let node = h.ui()[tree].find(key).expect("tree section");
         h.send(Msg::Tree(TreeMsg::Expand(node)));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         h.app().tree.expanded_sections(),
@@ -424,9 +424,9 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     w2_settle_thumbs(&mut h);
     let strings_doc = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(strings_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[host].active_document_id(),
         Some(item_doc.panel_id().as_str())
@@ -437,7 +437,7 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     h.ui()[problems_list].set_column_width(3, 411);
     let find_list = h.app().find.widgets.list;
     h.ui()[find_list].set_column_width(0, 255);
-    let _ = h.render();
+    h.paint();
     let panels_before: Vec<DocKey> = h
         .app()
         .documents
@@ -448,7 +448,7 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     // Close and reopen the project: documents, active tab, tree expansion and
     // both panel column widths come back.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_none());
     assert!(h.app().welcome_panel.is_some());
     let saved = Settings::load();
@@ -554,7 +554,7 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
         .collect();
     for doc in &docs {
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
     }
     let dock = h.app().dock;
     assert_eq!(
@@ -565,7 +565,7 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
 
     // Visit docs[1] so the MRU order is docs[1], docs[3], docs[2], docs[0].
     h.send(Msg::Document(DocumentMsg::Activate(docs[1].clone())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(docs[1].panel_id().as_str())
@@ -573,7 +573,7 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
 
     // Closing a non-active tab must not change the active document.
     h.send(Msg::Dock(DockMsg::CloseRequested(docs[2].panel_id())));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .documents
@@ -590,7 +590,7 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
     // Closing the active tab activates the most recently used remaining document,
     // which here is docs[3], not the first tab.
     h.send(Msg::Dock(DockMsg::CloseRequested(docs[1].panel_id())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(docs[3].panel_id().as_str()),
@@ -612,7 +612,7 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
         "Ctrl+Tab uses the same MRU order"
     );
     h.send(Msg::Menu(MenuMsg::PreviousDocument));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(docs[3].panel_id().as_str()),
@@ -621,13 +621,13 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
 
     // With one tab left, closing the active tab activates nothing and shows no stale tab.
     h.send(Msg::Dock(DockMsg::CloseRequested(docs[0].panel_id())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(docs[3].panel_id().as_str())
     );
     h.send(Msg::Dock(DockMsg::CloseRequested(docs[3].panel_id())));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().documents.is_empty(), "the last document closed");
     assert_eq!(
         h.ui()[dock].active_document_id(),
@@ -660,7 +660,7 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
         let form = h.app().form;
         h.ui()
             .set_form_size(form, width as i32 - 4, height as i32 - 4);
-        let _ = h.render();
+        h.paint();
         let project_panel = h.app().project_panel;
         let git_panel = h.app().git_panel;
         let find_panel = h.app().find_panel;
@@ -676,7 +676,7 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
         h.ui().activate_panel(find_panel);
         h.ui().activate_panel(problems_panel);
         h.ui().activate_panel(project_panel);
-        let _ = h.render();
+        h.paint();
         let image = h.render();
         let sides = [
             ("left", project_panel),
@@ -733,7 +733,7 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
             host_rect.x + pin.x + pin.width / 2,
             host_rect.y + pin.y + pin.height / 2,
         ));
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             h.ui()[host].panel_state(dock::FIND_ID),
             Some(DockPanelState::AutoHidden)
@@ -746,7 +746,7 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
             host_rect.y + tab.y + tab.height / 2,
         ));
         h.run_timers_after(Duration::from_millis(400));
-        let _ = h.render();
+        h.paint();
         assert!(h.ui()[host].is_flyout_open(dock::FIND_ID));
         let flyout = h.ui()[host].flyout_rect().expect("flyout rect");
         let image = h.render();
@@ -805,10 +805,10 @@ fn expanded_item_keys(h: &mut Harness<App>, count: usize) -> Vec<Key> {
     let tree = h.app().project_tree;
     let root = h.ui()[tree].find("table:items").expect("Items section");
     h.send(Msg::Tree(TreeMsg::Expand(root)));
-    let _ = h.render();
+    h.paint();
     let tree = h.app().project_tree;
     h.ui()[tree].select(Some(root));
-    let _ = h.render();
+    h.paint();
     let tree = h.app().project_tree;
     let children = h.ui()[tree]
         .children(root)
@@ -835,8 +835,8 @@ fn expanded_item_keys(h: &mut Harness<App>, count: usize) -> Vec<Key> {
 fn click_tree_item(h: &mut Harness<App>, key: &Key) {
     let point = tree_record_point(h, &format!("record:items:{}", key.as_str()));
     h.click(point);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 #[test]
@@ -863,7 +863,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     let doc1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     let doc2 = m47_v1_open_record(&mut h, "items", &keys[1]);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     let id1 = doc1.panel_id();
     let id2 = doc2.panel_id();
@@ -872,7 +872,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     // Window > Split Editor via its Ctrl+\ shortcut.
     h.ui().focus(dock);
     h.press_key(InputKey::Char('\\'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let status_handle = h.app().status;
     let status_text = h.ui()[status_handle].text(0).unwrap_or("").to_owned();
     assert!(
@@ -900,7 +900,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
         host_rect.x + tab1.x + tab1.width / 2,
         host_rect.y + tab1.y + tab1.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
     assert_eq!(h.ui()[dock].active_document_group(), 0);
     assert_eq!(h.ui()[dock].is_panel_active(&id2), Some(true));
@@ -912,10 +912,10 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
         host_rect.x + tab2.x + tab2.width / 2,
         host_rect.y + tab2.y + tab2.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
     h.send(Msg::Menu(MenuMsg::PinTab));
-    let _ = h.render();
+    h.paint();
     let doc2_state = h
         .app()
         .documents
@@ -930,7 +930,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
 
     // Palette offers the enabled split/pin commands and hides the inapplicable ones.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let labels: BTreeSet<String> = h
         .app()
         .search_state
@@ -948,11 +948,11 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     assert!(!labels.contains("Pin Tab"), "already pinned: {labels:?}");
     assert!(labels.contains("Unpin Tab"));
     h.send(Msg::Search(crate::msg::SearchMsg::Cancel));
-    let _ = h.render();
+    h.paint();
 
     // Unpin and pin again through the commands.
     h.send(Msg::Menu(MenuMsg::UnpinTab));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .documents
@@ -963,7 +963,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     );
     assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id2), Some(false));
     h.send(Msg::Menu(MenuMsg::PinTab));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -980,7 +980,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
         host_rect.x + doc1_tab.x + doc1_tab.width / 2,
         host_rect.y + doc1_tab.y + doc1_tab.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     click_tree_item(&mut h, &keys[2]);
     let doc3 = DocKey::Record {
         table: "items".to_owned(),
@@ -1000,7 +1000,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     assert_eq!(h.ui()[dock].document_group_of(&id3), Some(0));
     assert_eq!(h.ui()[dock].is_panel_preview(&id3), Some(true));
     h.send(Msg::Menu(MenuMsg::PinTab));
-    let _ = h.render();
+    h.paint();
     let doc3_state = h
         .app()
         .documents
@@ -1066,7 +1066,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     // Closing the active pinned tab closes just that tab and keeps both groups.
     let id3 = doc3.panel_id();
     h.send(Msg::Dock(DockMsg::CloseRequested(id3.clone())));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .documents
@@ -1086,17 +1086,17 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
         host_rect.x + tab1.x + tab1.width / 2,
         host_rect.y + tab1.y + tab1.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
     h.send(Msg::Menu(MenuMsg::MoveTabToOtherGroup));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].document_group_of(&id1), Some(1));
     assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
     assert!(h.ui()[dock].is_document_area_split());
 
     h.ui().focus(dock);
     h.press_key(InputKey::Right, command_alt_modifiers());
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].document_group_of(&id1), Some(0));
     assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
     assert!(h.ui()[dock].is_document_area_split());
@@ -1110,7 +1110,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
         host_rect.x + tab2.x + tab2.width / 2,
         host_rect.y + tab2.y + tab2.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
     assert_eq!(
         h.ui()[dock].active_document_id_in_group(0),
@@ -1123,7 +1123,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
 
     // Closing the project saves the workspace's groups, pinned tabs and active tabs.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let saved = Settings::load();
     let workspace = saved.workspace_for(&Settings::project_key(&project_dir));
     let enc1 = crate::documents::encode_document_key(&doc1);
@@ -1146,7 +1146,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
     wait_project(&mut h, &project_dir);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     assert!(h.ui()[dock].is_document_area_split(), "split restored");
     assert_eq!(h.ui()[dock].document_group_of(&id2), Some(1));
@@ -1174,7 +1174,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     // Ctrl+Shift+\ closes the split and merges the groups.
     h.ui().focus(dock);
     h.press_key(InputKey::Char('\\'), command_shift_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui()[dock].is_document_area_split(),
         "Ctrl+Shift+\\ closes the split"
@@ -1207,14 +1207,14 @@ fn w3_docs_split_pinned_screenshots_and_layout_at_1024_and_1920() {
         let form = h.app().form;
         h.ui()
             .set_form_size(form, width as i32 - 4, height as i32 - 4);
-        let _ = h.render();
+        h.paint();
         let doc1 = m47_v1_open_record(&mut h, "items", &keys[0]);
         let doc2 = m47_v1_open_record(&mut h, "items", &keys[1]);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         let dock = h.app().dock;
         h.send(Msg::Menu(MenuMsg::SplitEditor));
-        let _ = h.render();
+        h.paint();
         assert!(h.ui()[dock].is_document_area_split());
         // Pin the left document and keep the right document active.
         let host_rect = h.widget_rect(dock).expect("host");
@@ -1224,16 +1224,16 @@ fn w3_docs_split_pinned_screenshots_and_layout_at_1024_and_1920() {
             host_rect.x + tab1.x + tab1.width / 2,
             host_rect.y + tab1.y + tab1.height / 2,
         ));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::PinTab));
-        let _ = h.render();
+        h.paint();
         let id2 = doc2.panel_id();
         let tab2 = h.ui()[dock].tab_rect(&id2).expect("right tab");
         h.click(Point::new(
             host_rect.x + tab2.x + tab2.width / 2,
             host_rect.y + tab2.y + tab2.height / 2,
         ));
-        let _ = h.render();
+        h.paint();
         assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
         assert_eq!(h.ui()[dock].is_panel_tab_pinned(&id1), Some(true));
         assert!(h.ui()[dock].is_document_area_split());
@@ -1282,7 +1282,7 @@ fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
     let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
     let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: d1.clone(),
         path: FieldPath::new("name"),
@@ -1295,10 +1295,10 @@ fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
         value: "Dirty Two".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Activate(d3.clone())));
     h.send(Msg::Menu(MenuMsg::PinTab));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -1310,7 +1310,7 @@ fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
 
     // Close All asks once, lists both unsaved tabs, then closes all unpinned tabs.
     h.send(Msg::Menu(MenuMsg::CloseAllDocuments));
-    let _ = h.render();
+    h.paint();
     let visible: Vec<_> = h
         .widgets::<Label>()
         .into_iter()
@@ -1334,7 +1334,7 @@ fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
         })
         .expect("Don't Save button");
     h.click_widget(dont_save);
-    let _ = h.render();
+    h.paint();
     let remaining: Vec<DocKey> = h
         .app()
         .documents
@@ -1347,11 +1347,11 @@ fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
     // Close Others keeps the active tab and any pinned tab.
     let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Activate(d1.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::CloseOthers));
-    let _ = h.render();
+    h.paint();
     let remaining: Vec<DocKey> = h
         .app()
         .documents
@@ -1364,7 +1364,7 @@ fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
 
     // Reopen Closed Tab returns the last closed tab.
     h.press_key(InputKey::Char('t'), command_shift_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().documents.iter().any(|document| document.key == d2),
         "Ctrl+Shift+T reopens the closed tab"
@@ -1387,8 +1387,8 @@ fn r2_find_unsaved_prompt_lists_records_without_a_tab() {
         action: TreeAction::New,
         node_key: "table:items".to_owned(),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let open = h.app().open.as_ref().expect("project open");
     let new_key = open
         .project
@@ -1407,8 +1407,8 @@ fn r2_find_unsaved_prompt_lists_records_without_a_tab() {
         key: new_key.clone(),
     };
     h.send(Msg::Dock(DockMsg::CloseRequested(made_doc.panel_id())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         !h.app().documents.iter().any(|doc| doc.key == made_doc),
         "the created record's tab is closed, leaving the record unsaved with no tab"
@@ -1425,9 +1425,9 @@ fn r2_find_unsaved_prompt_lists_records_without_a_tab() {
         value: "Tab With Edits".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let visible: Vec<_> = h
         .widgets::<Label>()
         .into_iter()
@@ -1447,7 +1447,7 @@ fn r2_find_unsaved_prompt_lists_records_without_a_tab() {
         "prompt also lists the dirty tab: {joined:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_some(), "Cancel keeps the project open");
 }
 
@@ -1462,7 +1462,7 @@ fn r2_find_ctrl_tab_previous_and_window_cycle_share_sequence() {
     let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
     let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     let id1 = d1.panel_id();
     let id2 = d2.panel_id();
@@ -1490,10 +1490,10 @@ fn r2_find_ctrl_tab_previous_and_window_cycle_share_sequence() {
 
     // Window > Next Document uses the same sequence code instead of swapping two tabs.
     h.send(Msg::Menu(MenuMsg::NextDocument));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
     h.send(Msg::Menu(MenuMsg::NextDocument));
-    let _ = h.render();
+    h.paint();
     assert_ne!(
         h.ui()[dock].active_document_id(),
         Some(id3.as_str()),
@@ -1511,7 +1511,7 @@ fn r2_find_tab_context_menu_offers_tree_close_others_and_reopen() {
     assert!(keys.len() >= 2);
     let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     let _ = m47_v1_open_record(&mut h, "items", &keys[1]);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     let panel_id = d1.panel_id();
     let host_rect = h.widget_rect(dock).expect("dock host");
@@ -1521,7 +1521,7 @@ fn r2_find_tab_context_menu_offers_tree_close_others_and_reopen() {
         host_rect.y + tab.y + tab.height / 2,
     );
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     let captions: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -1565,7 +1565,7 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
             coalesce: false,
         }));
     }
-    let _ = h.render();
+    h.paint();
     let (title1, title2, title3) = {
         let open = h.app().open.as_ref().expect("project open");
         (
@@ -1576,7 +1576,7 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
     };
     h.send(Msg::Document(DocumentMsg::Activate(d3.clone())));
     h.send(Msg::Menu(MenuMsg::PinTab));
-    let _ = h.render();
+    h.paint();
 
     // A dirty record without a tab also stays in the project on Close All.
     let before_keys: BTreeSet<String> = project
@@ -1589,8 +1589,8 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
         action: TreeAction::New,
         node_key: "table:items".to_owned(),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (new_key, no_tab_title) = {
         let open = h.app().open.as_ref().expect("project open");
         let key = open
@@ -1611,7 +1611,7 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
         key: new_key,
     };
     h.send(Msg::Dock(DockMsg::CloseRequested(no_tab_doc.panel_id())));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().documents.iter().any(|doc| doc.key == no_tab_doc),
         "created record tab is closed but its edit stays unsaved"
@@ -1619,9 +1619,9 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
 
     // Close All lists only the unpinned dirty tabs that Don't Save will revert.
     h.send(Msg::Document(DocumentMsg::Activate(d1.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::CloseAllDocuments));
-    let _ = h.render();
+    h.paint();
     let visible_labels: Vec<Handle<Label>> = h
         .widgets::<Label>()
         .into_iter()
@@ -1657,11 +1657,11 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
         })
         .expect("Cancel button");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
 
     // Close Others keeps the active tab and the pinned tab, so only d2 is listed.
     h.send(Msg::Menu(MenuMsg::CloseOthers));
-    let _ = h.render();
+    h.paint();
     let visible_labels: Vec<Handle<Label>> = h
         .widgets::<Label>()
         .into_iter()
@@ -1697,7 +1697,7 @@ fn r2_fix_close_bulk_prompt_lists_only_closed_tabs() {
         })
         .expect("Cancel button");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.is_some(),
         "Cancel leaves the project open with its unsaved records"
@@ -1731,7 +1731,7 @@ fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
     layout.sizes.bottom = 260;
     large.ui().apply_dock_layout(host, &layout);
     large.send(Msg::Dock(DockMsg::LayoutChanged));
-    let _ = large.render();
+    large.paint();
     assert_eq!(Settings::load().problems_dock_height, Some(260));
     drop(large);
     drop(hooks);
@@ -1741,8 +1741,8 @@ fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
     let small_form = small.app().form;
     small.ui().set_form_size(small_form, 900, 700);
     wait_project(&mut small, &project_dir);
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     let host = small.app().dock;
     let restored = small.ui()[host].layout();
     assert!(
@@ -1785,7 +1785,7 @@ fn r7_choose_menu_item(h: &mut Harness<App>, needle: &str) {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 fn r7_tab_menu_captions(h: &mut Harness<App>) -> Vec<String> {
@@ -1808,7 +1808,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
     let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     let id2 = d2.panel_id();
     assert_eq!(
@@ -1820,7 +1820,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     // bring it to the front.
     let point = r7_tab_point(&mut h, &d2);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(d3.panel_id().as_str()),
@@ -1876,7 +1876,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     // The pinned tab's menu offers Unpin Tab and unpins only that tab.
     let point = r7_tab_point(&mut h, &d2);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     let captions = r7_tab_menu_captions(&mut h);
     assert!(
         captions.iter().any(|caption| caption == "Unpin Tab"),
@@ -1904,7 +1904,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     // Clicking the pin glyph on a pinned tab unpins it without activating it.
     let point = r7_tab_point(&mut h, &d2);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     r7_choose_menu_item(&mut h, "Pin Tab");
     let host = h.widget_rect(dock).expect("dock host");
     let pin = h.ui()[dock]
@@ -1914,7 +1914,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
         host.x + pin.x + pin.width / 2,
         host.y + pin.y + pin.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .documents
@@ -1933,11 +1933,11 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     let tree = h.app().project_tree;
     if let Some(root) = h.ui()[tree].find("table:items") {
         h.send(Msg::Tree(TreeMsg::Expand(root)));
-        let _ = h.render();
+        h.paint();
     }
     let point = r7_tab_point(&mut h, &d1);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(d3.panel_id().as_str())
@@ -1959,7 +1959,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     // Close acts on the clicked tab, not the active one.
     let point = r7_tab_point(&mut h, &d1);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     r7_choose_menu_item(&mut h, "Close");
     assert!(
         !h.app().documents.iter().any(|document| document.key == d1),
@@ -1974,13 +1974,13 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     // Close Others keeps the clicked tab and pinned tabs, closing the rest.
     let d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     h.send(Msg::Document(DocumentMsg::Activate(d3.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::PinTab));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dock].is_panel_tab_pinned(&d3.panel_id()), Some(true));
     let point = r7_tab_point(&mut h, &d1);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(d3.panel_id().as_str()),
@@ -2000,7 +2000,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
     // Reopen Closed Tab reopens the last closed tab without activating the clicked tab.
     let point = r7_tab_point(&mut h, &d1);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     r7_choose_menu_item(&mut h, "Reopen Closed Tab");
     assert!(
         h.app().documents.iter().any(|document| document.key == d2),
@@ -2037,25 +2037,25 @@ fn r7_tab_menu_with_pinned_tab_screenshot_at_1024() {
     wait_project(&mut h, &project_dir);
     let form = h.app().form;
     h.ui().set_form_size(form, 1020, 764);
-    let _ = h.render();
+    h.paint();
     let keys = m47_v1_sorted_keys(&project, "items");
     assert!(keys.len() >= 3, "three items for tabs");
     let _d1 = m47_v1_open_record(&mut h, "items", &keys[0]);
     let d2 = m47_v1_open_record(&mut h, "items", &keys[1]);
     let d3 = m47_v1_open_record(&mut h, "items", &keys[2]);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
 
     // Pin the middle tab from its own menu so its pin glyph stays visible at the left,
     // then open the tab menu on another tab.
     let point = r7_tab_point(&mut h, &d2);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     r7_choose_menu_item(&mut h, "Pin Tab");
-    let _ = h.render();
+    h.paint();
     let point = r7_tab_point(&mut h, &d3);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     let captions = r7_tab_menu_captions(&mut h);
     assert!(
         captions.iter().any(|caption| caption == "Pin Tab"),
@@ -2063,5 +2063,5 @@ fn r7_tab_menu_with_pinned_tab_screenshot_at_1024() {
     );
     save_app_screenshot(&mut h, "r7-tab-menu-pinned-1024.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
