@@ -2612,3 +2612,111 @@ fn r12_layer_words_help_and_palette_icon_picker() {
     }
     assert!(h.ui()[clear_btn].is_enabled());
 }
+
+#[test]
+fn r12_tile_types_have_one_add_button_and_clear_layer_actions() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-tile-actions", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r12_tile_types_have_one_add_button_and_clear_layer_actions: no test data"
+        );
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let (tile_row, picture_row, add_tile) = {
+        let state = schema_state(&h, &doc);
+        let layers = state.layers.as_ref().unwrap();
+        let tile = layers
+            .rows
+            .iter()
+            .position(|row| row.kind == crate::schema_doc::layers::LayerKind::TileTypes)
+            .expect("tile types row");
+        let picture = layers
+            .rows
+            .iter()
+            .position(|row| row.kind == crate::schema_doc::layers::LayerKind::Picture)
+            .expect("picture row");
+        (tile, picture, layers.add_tile_btn)
+    };
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: tile_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerTileSelect {
+            doc: doc.clone(),
+            row: 0,
+            col: 0,
+        },
+    );
+    let visible_add_buttons: Vec<_> = h
+        .widgets::<bevel::Button<Msg>>()
+        .into_iter()
+        .filter(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().starts_with("Add Tile Type")
+        })
+        .collect();
+    assert_eq!(
+        visible_add_buttons,
+        vec![add_tile],
+        "only the top-left Add Tile Type remains"
+    );
+    {
+        let layers = schema_state(&h, &doc).layers.as_ref().unwrap();
+        assert_eq!(layers.selected_tile, Some(0));
+        for (name, button, reason) in [
+            ("Remove", layers.remove_btn, "Enums"),
+            ("Up", layers.up_btn, "number"),
+            ("Down", layers.down_btn, "number"),
+        ] {
+            assert!(
+                !h.ui()[button].is_enabled(),
+                "{name} is disabled for tile types"
+            );
+            let hint = h.ui()[button].hint_text().to_owned();
+            assert!(
+                hint.contains(reason) && hint.chars().count() <= 80,
+                "{name} explains why in its tooltip: {hint:?}"
+            );
+        }
+    }
+
+    // Picture layers still have working Remove / Up / Down.
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: picture_row,
+        },
+    );
+    {
+        let layers = schema_state(&h, &doc).layers.as_ref().unwrap();
+        for (name, button, hint) in [
+            (
+                "Remove",
+                layers.remove_btn,
+                "Remove the selected picture layer",
+            ),
+            ("Up", layers.up_btn, "Move the selected picture layer up"),
+            (
+                "Down",
+                layers.down_btn,
+                "Move the selected picture layer down",
+            ),
+        ] {
+            assert!(
+                h.ui()[button].is_enabled(),
+                "{name} is enabled for pictures"
+            );
+            assert_eq!(h.ui()[button].hint_text(), hint);
+        }
+    }
+}

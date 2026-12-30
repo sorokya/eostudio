@@ -209,7 +209,6 @@ pub(crate) struct LayersState {
     pub(crate) tile_title: Handle<Label>,
     pub(crate) tile_hint: Handle<Label>,
     pub(crate) tile_grid: Handle<Grid<Msg>>,
-    pub(crate) tile_add_btn: Handle<Button<Msg>>,
     pub(crate) selected_tile: Option<usize>,
 
     pub rows: Vec<LayerRef>,
@@ -960,13 +959,6 @@ pub(crate) fn build(
                 }
             }),
     );
-    let tile_add_btn = ui.add(
-        scroll,
-        Button::new("Add Tile Type...")
-            .bounds(236, 310, 118, 22)
-            .on_click(action_msg(doc_key, SchemaLayerAction::AddTileType)),
-    );
-
     LayersState {
         list,
         add_picture_btn,
@@ -1041,7 +1033,6 @@ pub(crate) fn build(
         tile_title,
         tile_hint,
         tile_grid,
-        tile_add_btn,
         selected_tile: None,
         rows: Vec::new(),
         selected: None,
@@ -1172,14 +1163,7 @@ pub(crate) fn refresh(
 
     let selected = state.selected.clone();
     let selected_kind = selected.as_ref().map(|row| row.kind);
-    ui[state.remove_btn].set_enabled(matches!(
-        selected_kind,
-        Some(LayerKind::Picture | LayerKind::Objects)
-    ));
-    let can_move = matches!(selected_kind, Some(LayerKind::Picture | LayerKind::Objects));
-    ui[state.up_btn].set_enabled(can_move);
-    ui[state.down_btn].set_enabled(can_move);
-    ui[state.add_tile_btn].set_enabled(!map.grid_layers.is_empty());
+    refresh_layer_buttons(ui, state, selected_kind, !map.grid_layers.is_empty());
 
     refresh_picture(ui, state, schema, map, project, selected.as_ref());
     refresh_objects(ui, state, schema, project, selected.as_ref());
@@ -1188,6 +1172,56 @@ pub(crate) fn refresh(
     if let Some(dialog) = &state.dialog {
         refresh_dialog(ui, dialog, schema, project);
     }
+}
+
+fn refresh_layer_buttons(
+    ui: &mut Ui<Msg>,
+    state: &LayersState,
+    selected: Option<LayerKind>,
+    has_tile_grid: bool,
+) {
+    let (can_remove, can_move, remove_hint, up_hint, down_hint) = match selected {
+        Some(LayerKind::Picture) => (
+            true,
+            true,
+            "Remove the selected picture layer",
+            "Move the selected picture layer up",
+            "Move the selected picture layer down",
+        ),
+        Some(LayerKind::Objects) => (
+            true,
+            true,
+            "Remove the selected objects layer",
+            "Move the selected objects layer up",
+            "Move the selected objects layer down",
+        ),
+        Some(LayerKind::TileTypes) => (
+            false,
+            false,
+            "Tile types are removed on the Enums page",
+            "Tile type order is fixed by its number",
+            "Tile type order is fixed by its number",
+        ),
+        None => (
+            false,
+            false,
+            "Select a layer first",
+            "Select a layer first",
+            "Select a layer first",
+        ),
+    };
+    ui[state.remove_btn].set_enabled(can_remove);
+    ui[state.up_btn].set_enabled(can_move);
+    ui[state.down_btn].set_enabled(can_move);
+    ui[state.remove_btn].set_hint(remove_hint);
+    ui[state.up_btn].set_hint(up_hint);
+    ui[state.down_btn].set_hint(down_hint);
+    ui[state.add_tile_btn].set_enabled(has_tile_grid);
+    ui[state.add_tile_btn].set_hint(if has_tile_grid {
+        "Add a tile type to the tile grid's list"
+    } else {
+        "Add a tile grid layer before adding tile types"
+    });
 }
 
 fn show_picture(ui: &mut Ui<Msg>, state: &mut LayersState, visible: bool) {
@@ -1261,7 +1295,6 @@ fn show_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, visible: bool) {
     ui[state.tile_title].set_visible(visible);
     ui[state.tile_hint].set_visible(visible);
     ui[state.tile_grid].set_visible(visible);
-    ui[state.tile_add_btn].set_visible(visible);
 }
 
 fn refresh_picture(
@@ -1674,6 +1707,9 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, schema: &Schema, _pr
     {
         state.selected_tile = None;
     }
+    if state.selected_tile.is_none() && !colors.is_empty() {
+        state.selected_tile = Some(0);
+    }
     ui[state.tile_grid].select(state.selected_tile.map(|row| (row, 0)));
 }
 
@@ -1842,7 +1878,6 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
     let tile_grid_h = (h - 86).clamp(110, 320);
     set!(state.tile_grid, rx, 52, rw, tile_grid_h);
     super::ui::fit_schema_grid_columns(ui, state.tile_grid, rw, tile_grid_h, 0);
-    set!(state.tile_add_btn, rx, 56 + tile_grid_h, 118, 22);
 }
 
 // ---------------------------------------------------------------------------
