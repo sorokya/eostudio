@@ -82,6 +82,9 @@ const COUNT_LABELS: &[(&str, &str)] = &[
     ("ehf", "help pages"),
     ("gfx_files", "graphics libraries"),
     ("passthrough", "extra client files"),
+    ("extra_server_files", "extra server files"),
+    ("extra_eoserv_files", "extra EOSERV files"),
+    ("extra_deep_files", "extra Deep files"),
 ];
 
 fn count_label(key: &str) -> Option<&'static str> {
