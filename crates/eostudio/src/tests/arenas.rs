@@ -377,6 +377,358 @@ fn type_into_edit(h: &mut Harness<App>, handle: Handle<bevel::Edit<Msg>>, text: 
     h.paint();
 }
 
+#[test]
+fn arena_map_overlay_and_context_menu() {
+    let Some(mut f) = open_arena_fixture("arena-overlay", 1024, 768) else {
+        eprintln!("skipping arena overlay test: test data is missing");
+        return;
+    };
+    let map_key = f.map_key.clone();
+    let arena_key = f.arena_key.clone();
+    let map_doc = DocKey::Map(map_key.clone());
+    f.h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    f.h.paint();
+    f.h.paint();
+    let (viewport, overlay_canvas) = {
+        let state =
+            f.h.app()
+                .documents
+                .iter()
+                .find(|document| document.key == map_doc)
+                .and_then(|document| document.map.as_ref())
+                .expect("map doc");
+        (state.viewport, state.arena_canvas().expect("arena canvas"))
+    };
+    let baseline = f.h.ui()[viewport].renderer().scene().sprites.len();
+    assert!(!f.h.ui()[overlay_canvas].is_visible());
+    click_toolbar_button(&mut f.h, crate::shell::toolbar::ARENA);
+    f.h.paint();
+    f.h.paint();
+    let toolbar = f.h.app().toolbar;
+    assert!(f.h.ui()[toolbar].is_down(crate::shell::toolbar::ARENA));
+    assert!(f.h.ui()[overlay_canvas].is_visible());
+    let after = f.h.ui()[viewport].renderer().scene().sprites.len();
+    assert!(
+        after >= baseline + f.places().len() * 2,
+        "arena overlay adds both markers per place: {baseline} -> {after}"
+    );
+    save_app_screenshot(&mut f.h, "r12-arenas-map-overlay-1024.png");
+    click_toolbar_button(&mut f.h, crate::shell::toolbar::ARENA);
+    f.h.paint();
+    f.h.paint();
+    let toolbar = f.h.app().toolbar;
+    assert!(!f.h.ui()[toolbar].is_down(crate::shell::toolbar::ARENA));
+    assert!(!f.h.ui()[overlay_canvas].is_visible());
+    assert_eq!(
+        f.h.ui()[viewport].renderer().scene().sprites.len(),
+        baseline,
+        "hiding the arena overlay restores the map scene"
+    );
+    click_toolbar_button(&mut f.h, crate::shell::toolbar::ARENA);
+    f.h.paint();
+    f.h.paint();
+
+    // Right-click a map tile: the context menu opens the map's arena.
+    let rect = f.h.widget_rect(viewport).expect("viewport");
+    let point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    f.h.right_click(point);
+    f.h.paint();
+    let items = f.h.menu_items();
+    assert!(
+        items
+            .iter()
+            .any(|(caption, enabled)| caption == "Open Arena" && *enabled),
+        "map context menu has Open Arena: {items:?}"
+    );
+    choose_menu_item(&mut f.h, "Open Arena");
+    let record_doc = DocKey::Record {
+        table: "arenas".to_owned(),
+        key: arena_key,
+    };
+    assert!(
+        f.h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == record_doc && document.open),
+        "Open Arena opens the arena record"
+    );
+
+    // A map without an arena offers New Arena... and creates one bound to the map.
+    let project = &f.h.app().open.as_ref().expect("open").project;
+    let arena_maps: BTreeSet<Key> = arena_format::project_arenas(project)
+        .into_iter()
+        .filter_map(|(_, _, spec)| {
+            let schema = project.schema("arenas")?;
+            let map_field = schema
+                .fields
+                .iter()
+                .find(|field| field.role(&Role::ArenaMap))?;
+            let record = project.tables["arenas"].values().find(|record| {
+                arena_format::extract(schema, record, 0).places == spec.places
+                    && matches!(
+                        record.get(&map_field.name),
+                        Some(Value::Ref(RefValue::Key(_)))
+                    )
+            })?;
+            match record.get(&map_field.name) {
+                Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+                _ => None,
+            }
+        })
+        .collect();
+    let other_map = project
+        .map_documents
+        .keys()
+        .find(|key| !arena_maps.contains(*key))
+        .cloned()
+        .expect("a map without an arena");
+    let other_doc = DocKey::Map(other_map.clone());
+    f.h.send(Msg::Document(DocumentMsg::Open(other_doc.clone())));
+    f.h.paint();
+    f.h.paint();
+    let other_viewport =
+        f.h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == other_doc)
+            .and_then(|document| document.map.as_ref())
+            .expect("other map")
+            .viewport;
+    let rect = f.h.widget_rect(other_viewport).expect("viewport");
+    f.h.right_click(Point::new(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+    ));
+    f.h.paint();
+    let items = f.h.menu_items();
+    assert!(
+        items
+            .iter()
+            .any(|(caption, enabled)| caption == "New Arena..." && *enabled),
+        "map context menu has New Arena...: {items:?}"
+    );
+    let before_count = f.h.app().open.as_ref().unwrap().project.tables["arenas"].len();
+    choose_menu_item(&mut f.h, "New Arena...");
+    f.h.paint();
+    f.h.paint();
+    let project = &f.h.app().open.as_ref().unwrap().project;
+    assert_eq!(project.tables["arenas"].len(), before_count + 1);
+    let new_key =
+        f.h.app()
+            .documents
+            .iter()
+            .find(|document| {
+                document.open
+                    && document.key != other_doc
+                    && document.key != record_doc
+                    && document
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.target.table == "arenas")
+            })
+            .map(|document| match &document.key {
+                DocKey::Record { key, .. } => key.clone(),
+                _ => panic!("record doc"),
+            })
+            .expect("new arena record opened");
+    let record = &project.tables["arenas"][&new_key];
+    let schema = project.schema("arenas").expect("schema");
+    let map_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::ArenaMap))
+        .expect("map field");
+    assert!(
+        matches!(record.get(&map_field.name), Some(Value::Ref(RefValue::Key(key))) if key == &other_map),
+        "new arena points at its map"
+    );
+    let new_doc = DocKey::Record {
+        table: "arenas".to_owned(),
+        key: new_key.clone(),
+    };
+    let page =
+        f.h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == new_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.arena.as_deref())
+            .expect("arena page for new record");
+    assert_eq!(page.target.key, new_key);
+}
+
+fn choose_menu_item(h: &mut Harness<App>, needle: &str) {
+    let items = h.menu_items();
+    let index = items
+        .iter()
+        .position(|(caption, enabled)| *enabled && caption.replace('&', "").contains(needle))
+        .unwrap_or_else(|| panic!("menu item {needle} in {items:?}"));
+    for _ in 0..=index {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    h.paint();
+}
+
+fn capture_arena_page(f: &mut ArenaFixture, key: &Key, width: i32, height: i32, name: &str) {
+    let form = f.h.app().form;
+    f.h.ui().set_form_size(form, width, height);
+    let doc = DocKey::Record {
+        table: "arenas".to_owned(),
+        key: key.clone(),
+    };
+    f.h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    f.h.paint();
+    f.h.paint();
+    f.h.paint();
+    let page =
+        f.h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.arena.as_deref())
+            .expect("arena page open");
+    let root = f.h.widget_rect(page.root).expect("arena page root");
+    let map = f.h.widget_rect(page.map_group).expect("map group");
+    let arena = f.h.widget_rect(page.arena_group).expect("arena group");
+    let places = f.h.widget_rect(page.places_group).expect("places group");
+    assert!(
+        map.x >= root.x && map.right() <= root.right(),
+        "{name}: map fits"
+    );
+    assert!(
+        arena.right() <= root.right() && places.right() <= root.right(),
+        "{name}: right column fits"
+    );
+    assert!(
+        places.bottom() <= root.bottom() + 1,
+        "{name}: places group fits {places:?} in {root:?}"
+    );
+    assert!(
+        f.h.widget_rect(page.overlay)
+            .is_some_and(|rect| rect.width >= 240 && rect.height >= 120),
+        "{name}: map viewport is usable"
+    );
+    let image = f.h.render();
+    assert_eq!(
+        (image.width, image.height),
+        (width as u32, height as u32),
+        "{name}: screenshot has the requested size"
+    );
+    save_app_screenshot(&mut f.h, name);
+}
+
+#[test]
+fn r12_arena_original_five_on_real_maps_screenshots() {
+    let arenas: Vec<(Key, i64, _)> = {
+        let Some(f) = open_arena_fixture("arena-five-1024", 1024, 768) else {
+            eprintln!("skipping arena screenshot test: test data is missing");
+            return;
+        };
+        let project = f.h.app().open.as_ref().expect("open").project.clone();
+        let mut arenas = arena_format::project_arenas(&project);
+        arenas.sort_by_key(|(_, map_id, _)| *map_id);
+        assert_eq!(
+            arenas
+                .iter()
+                .map(|(_, map_id, _)| *map_id)
+                .collect::<Vec<_>>(),
+            vec![46, 137, 138, 183, 184],
+            "the five original arenas"
+        );
+        arenas
+    };
+
+    {
+        let Some(mut f) = open_arena_fixture("arena-shots-1024", 1024, 768) else {
+            return;
+        };
+        let form = f.h.app().form;
+        f.h.ui().set_form_size(form, 1024, 768);
+        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 46).unwrap();
+        capture_arena_page(
+            &mut f,
+            key,
+            1024,
+            768,
+            "r12-arenas-original-1-classic-1024.png",
+        );
+        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
+            bevel::Scheme::classic_dark(),
+        )));
+        f.h.paint();
+        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 137).unwrap();
+        capture_arena_page(
+            &mut f,
+            key,
+            1024,
+            768,
+            "r12-arenas-original-2-dark-1024.png",
+        );
+    }
+
+    {
+        let Some(mut f) = open_arena_fixture("arena-shots-1600", 1600, 900) else {
+            return;
+        };
+        let form = f.h.app().form;
+        f.h.ui().set_form_size(form, 1600, 900);
+        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 138).unwrap();
+        capture_arena_page(
+            &mut f,
+            key,
+            1600,
+            900,
+            "r12-arenas-original-3-classic-1600.png",
+        );
+        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
+            bevel::Scheme::classic_dark(),
+        )));
+        f.h.paint();
+        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 183).unwrap();
+        capture_arena_page(
+            &mut f,
+            key,
+            1600,
+            900,
+            "r12-arenas-original-4-dark-1600.png",
+        );
+        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
+            bevel::Scheme::windows_standard(),
+        )));
+        f.h.paint();
+        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 184).unwrap();
+        capture_arena_page(
+            &mut f,
+            key,
+            1600,
+            900,
+            "r12-arenas-original-5-classic-1600.png",
+        );
+
+        // The map editor's Arena overlay on a real map in Classic Dark at 1600x900.
+        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
+            bevel::Scheme::classic_dark(),
+        )));
+        f.h.paint();
+        let map_doc = DocKey::Map(f.map_key.clone());
+        f.h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+        f.h.paint();
+        f.h.paint();
+        click_toolbar_button(&mut f.h, crate::shell::toolbar::ARENA);
+        f.h.send(Msg::Map(MapMsg::SetZoom {
+            doc: map_doc,
+            zoom: 50,
+        }));
+        f.h.paint();
+        f.h.paint();
+        let image = f.h.render();
+        assert_eq!((image.width, image.height), (1600, 900));
+        save_app_screenshot(&mut f.h, "r12-arenas-map-overlay-1600-dark.png");
+    }
+}
+
 fn wait_for_import_done(h: &mut Harness<App>, target: &Path) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !h

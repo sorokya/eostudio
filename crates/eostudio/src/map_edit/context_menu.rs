@@ -330,6 +330,30 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         );
     }
 
+    let arena = crate::arena_doc::arena_for_map(&open.project, map_key);
+    if let Some((arena_key, _)) = arena {
+        menu = menu.item(
+            MenuItem::new("Open Arena")
+                .image(icon::MAPS)
+                .on_click(Msg::Arena(crate::arena_doc::ArenaMsg::OpenForMap {
+                    map: map_key.clone(),
+                })),
+        );
+        let _ = arena_key;
+    } else if open
+        .project
+        .schema(eostudio_formats::arenas::TABLE)
+        .is_some()
+    {
+        menu = menu.item(
+            MenuItem::new("New Arena...")
+                .image(icon::MAPS)
+                .on_click(Msg::Arena(crate::arena_doc::ArenaMsg::NewForMap {
+                    map: map_key.clone(),
+                })),
+        );
+    }
+    menu = menu.separator();
     let warp_here = map_doc::warp_at(map, schema, tile).is_some();
     let return_warp = crate::map_edit::warps::warp_at(&open.project, schema, map, tile);
     let warp_target = map_doc::activation_entries(&open.project, map, tile)

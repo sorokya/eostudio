@@ -30,15 +30,16 @@ pub const GRID: usize = 18;
 pub const SPECS: usize = 19;
 pub const ANIMATE: usize = 20;
 pub const OVERLAYS: usize = 21;
-pub const MINIMAP: usize = 22;
-pub const WALKABILITY: usize = 23;
-pub const SEP_ZOOM: usize = 24;
-pub const ZOOM_OUT: usize = 25;
-pub const ZOOM_IN: usize = 26;
-pub const ZOOM_ACTUAL: usize = 27;
-pub const SEP_NAV: usize = 28;
-pub const BACK: usize = 29;
-pub const FORWARD: usize = 30;
+pub const ARENA: usize = 22;
+pub const MINIMAP: usize = 23;
+pub const WALKABILITY: usize = 24;
+pub const SEP_ZOOM: usize = 25;
+pub const ZOOM_OUT: usize = 26;
+pub const ZOOM_IN: usize = 27;
+pub const ZOOM_ACTUAL: usize = 28;
+pub const SEP_NAV: usize = 29;
+pub const BACK: usize = 30;
+pub const FORWARD: usize = 31;
 
 /// Every button hidden when the active document is not a map document.
 pub const MAP_BUTTONS: &[usize] = &[
@@ -54,6 +55,7 @@ pub const MAP_BUTTONS: &[usize] = &[
     SPECS,
     ANIMATE,
     OVERLAYS,
+    ARENA,
     MINIMAP,
     WALKABILITY,
     SEP_ZOOM,
@@ -240,6 +242,12 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                 .on_click(|| Msg::View(ViewMsg::ToggleMapOverlays)),
         )
         .button(
+            ToolButton::check("Arena")
+                .image(icon::MAPS)
+                .hint("Arena: show this map's arena places and links")
+                .on_click(|| Msg::View(ViewMsg::ToggleMapArena)),
+        )
+        .button(
             ToolButton::check("Minimap")
                 .image(icon::MAPS)
                 .hint("Minimap: show or hide the map overview")
@@ -381,6 +389,7 @@ pub fn set_map_state(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, map: Optio
         set_down(bar, SPECS, map.show_specs);
         set_down(bar, ANIMATE, map.animate);
         set_down(bar, OVERLAYS, map.show_editor_overlays);
+        set_down(bar, ARENA, map.show_arena);
         set_down(bar, MINIMAP, map.show_minimap);
         set_down(bar, WALKABILITY, map.show_walkability);
         set_enabled_at(bar, ZOOM_OUT, map.zoom > ZOOM_LEVELS[0]);

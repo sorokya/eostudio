@@ -2756,6 +2756,7 @@ impl App {
             | ViewMsg::ToggleMapWalkability
             | ViewMsg::ToggleMapAnimate
             | ViewMsg::ToggleMapOverlays
+            | ViewMsg::ToggleMapArena
             | ViewMsg::MapTool(_)
             | ViewMsg::SetBrushShapePreset(_)
             | ViewMsg::OpenBrushShapeEditor => self.handle_map_view(ui, message),
@@ -2852,6 +2853,10 @@ impl App {
                     let visible = !state.show_editor_overlays;
                     map_doc::set_editor_overlays(ui, state, map, &open.project, source, visible);
                 }
+                ViewMsg::ToggleMapArena => {
+                    let visible = !state.show_arena;
+                    map_doc::set_show_arena(ui, state, map, &open.project, source, visible);
+                }
                 ViewMsg::ToggleMapWalkability => {
                     let visible = !state.show_walkability;
                     map_doc::set_walkability(ui, state, map, &open.project, source, visible);
@@ -2875,6 +2880,7 @@ impl App {
                 | ViewMsg::ToggleMapWalkability
                 | ViewMsg::ToggleMapAnimate
                 | ViewMsg::ToggleMapOverlays
+                | ViewMsg::ToggleMapArena
         ) && let Some(view) = self
             .documents
             .get(index)
