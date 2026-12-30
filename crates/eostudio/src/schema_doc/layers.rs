@@ -458,14 +458,17 @@ pub(crate) fn build(
                 }
             }),
     );
-    let pic_opacity_label = ui.add(scroll, label("Opacity:", false).bounds(500, 132, 52, 14));
+    let pic_opacity_label = ui.add(
+        scroll,
+        label("Opacity (%):", false).bounds(500, 132, 58, 14),
+    );
     let pic_opacity_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Opacity")
-            .range(0, 255)
-            .hint("0 is color-keyed; 255 is solid")
-            .bounds(554, 126, 56, 21)
+            .accessible_name("Opacity percent")
+            .range(1, 100)
+            .hint("100% is solid; 1% is almost transparent")
+            .bounds(560, 126, 50, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |value| {
@@ -1261,7 +1264,11 @@ fn refresh_picture(
     }
     set_spin(ui, state.pic_offx_spin, layer.offset_x);
     set_spin(ui, state.pic_offy_spin, layer.offset_y);
-    set_spin(ui, state.pic_opacity_spin, i32::from(layer.blend_alpha));
+    set_spin(
+        ui,
+        state.pic_opacity_spin,
+        opacity_percent_from_stored(layer.blend_alpha),
+    );
     let anim_index = match layer.animation {
         AnimationRule::None => 0,
         AnimationRule::Tile => 1,
@@ -2213,7 +2220,10 @@ fn setting_changed(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, key: &str,
                 "offset_x" => layer.offset_x = value.parse().unwrap_or(layer.offset_x),
                 "offset_y" => layer.offset_y = value.parse().unwrap_or(layer.offset_y),
                 "opacity" => {
-                    layer.blend_alpha = value.parse().unwrap_or(i32::from(layer.blend_alpha)) as u8
+                    let percent = value
+                        .parse::<i32>()
+                        .unwrap_or_else(|_| opacity_percent_from_stored(layer.blend_alpha));
+                    layer.blend_alpha = opacity_stored_from_percent(percent);
                 }
                 "order" => layer.order = value.parse().unwrap_or(layer.order),
                 "resource_offset" => {
@@ -2356,6 +2366,24 @@ fn setting_changed(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, key: &str,
             status::set_message(ui, app.status, error);
             super::refresh_schema_doc(app, ui, doc_key);
         }
+    }
+}
+
+/// Stored `blend_alpha` 0 means no blending (fully solid); 1..=255 blends by alpha.
+fn opacity_percent_from_stored(stored: u8) -> i32 {
+    if stored == 0 {
+        100
+    } else {
+        (((u32::from(stored) * 100 + 127) / 255) as i32).clamp(1, 100)
+    }
+}
+
+fn opacity_stored_from_percent(percent: i32) -> u8 {
+    if percent >= 100 {
+        0
+    } else {
+        let percent = percent.clamp(1, 99);
+        (((percent * 255 + 50) / 100) as u8).clamp(1, 254)
     }
 }
 

@@ -2346,3 +2346,125 @@ fn r12_symbol_picker_has_builtins_and_letter_for_objects_and_tiles() {
         Some("chest")
     );
 }
+
+#[test]
+fn r12_layer_opacity_shows_percent_and_keeps_stored_values() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-opacity", 1024, 768)
+    else {
+        eprintln!("skipping r12_layer_opacity_shows_percent_and_keeps_stored_values: no test data");
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let shadow_row = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .position(|row| row.key == "shadow")
+        .expect("shadow layer row");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: shadow_row,
+        },
+    );
+    let opacity_spin = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .pic_opacity_spin;
+    let source_before = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .schema_files
+        .get("maps")
+        .expect("schema source")
+        .clone();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let shadow = open
+            .project
+            .schema("maps")
+            .unwrap()
+            .graphic_layer("shadow")
+            .unwrap();
+        assert_eq!(shadow.blend_alpha, 48);
+        assert_eq!(h.ui()[opacity_spin].get_value(), 19, "stored 48 shows 19%");
+    }
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema_files
+            .get("maps")
+            .unwrap(),
+        &source_before,
+        "merely opening the page does not rewrite the schema bytes"
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: doc.clone(),
+            key: "name".into(),
+            value: "Shadow Layer".into(),
+        },
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .graphic_layer("shadow")
+            .unwrap()
+            .blend_alpha,
+        48,
+        "editing another setting keeps the stored blend value"
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: doc.clone(),
+            key: "opacity".into(),
+            value: "100".into(),
+        },
+    );
+    let shown = h.ui()[opacity_spin].get_value();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        assert_eq!(schema.graphic_layer("shadow").unwrap().blend_alpha, 0);
+        assert_eq!(shown, 100);
+        assert!(
+            !schema.to_toml().contains("blend_alpha"),
+            "100% is stored as the default 0 (no blending)"
+        );
+    }
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: doc.clone(),
+            key: "opacity".into(),
+            value: "50".into(),
+        },
+    );
+    let shown = h.ui()[opacity_spin].get_value();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        assert_eq!(schema.graphic_layer("shadow").unwrap().blend_alpha, 128);
+        assert_eq!(shown, 50);
+    }
+}
