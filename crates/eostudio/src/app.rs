@@ -4865,6 +4865,7 @@ impl App {
                 &table,
                 &open.project,
                 self.ref_ui.service(),
+                self.bitmaps.as_ref(),
             );
             let mut document = Document::new(key.clone(), panel, None, None, None);
             document.preview = preview;
@@ -8232,6 +8233,7 @@ impl App {
                 let view = map_doc::view_state(state);
                 if let Some(schema) = open.project.map_schema() {
                     crate::map_edit::layers::ensure_state(state, schema, &view, Some(map));
+                    state.edit.ensure_defaults(&open.project, schema);
                     crate::map_edit::layers::refresh_rows(ui, state);
                 }
                 map_doc::refresh(ui, state, map, &open.project, source);
@@ -8305,6 +8307,7 @@ impl App {
                 let view = map_doc::view_state(state);
                 if let Some(schema) = open.project.map_schema() {
                     crate::map_edit::layers::ensure_state(state, schema, &view, Some(map));
+                    state.edit.ensure_defaults(&open.project, schema);
                 }
                 crate::map_edit::layers::refresh_rows(ui, state);
                 map_doc::refresh(ui, state, map, &open.project, source);
@@ -8490,6 +8493,18 @@ impl App {
                     }
                 )
             });
+        if effects
+            .iter()
+            .any(|effect| matches!(effect, ProjectEffect::SchemaChanged { .. }))
+            && let Some(schema) = self
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema())
+                .cloned()
+            && let Some(source) = self.bitmaps.as_ref()
+        {
+            source.set_map_schema(schema);
+        }
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;

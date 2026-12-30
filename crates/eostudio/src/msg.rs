@@ -1008,6 +1008,71 @@ pub enum SchemaMsg {
         table: String,
         key: Key,
     },
+    /// Select a row in the map Layers page.
+    LayerSelect {
+        doc: DocKey,
+        row: usize,
+    },
+    /// A field in the selected layer's settings changed.
+    LayerSetting {
+        doc: DocKey,
+        key: String,
+        value: String,
+    },
+    /// A toolbar action on the map Layers page.
+    LayerAction {
+        doc: DocKey,
+        action: SchemaLayerAction,
+    },
+    /// The selected layer's field grid row changed.
+    LayerFieldSelect {
+        doc: DocKey,
+        row: usize,
+    },
+    /// One cell of an object layer's fields grid changed.
+    LayerFieldCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    /// The selected layer field's help text changed.
+    LayerFieldDetail {
+        doc: DocKey,
+        key: SchemaDetailKey,
+        text: String,
+    },
+    /// An option in a map Layers page dialog changed.
+    LayerDialogOption {
+        doc: DocKey,
+        key: String,
+        value: String,
+    },
+    /// A map Layers page dialog closed.
+    LayerDialogResult {
+        doc: DocKey,
+        result: ModalResult,
+    },
+    /// One cell of the Tile Types grid changed.
+    LayerTileCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+}
+
+/// Buttons and actions of the map Layers page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaLayerAction {
+    AddPicture,
+    AddObjects,
+    AddTileType,
+    Remove,
+    Up,
+    Down,
+    AddField,
+    RemoveField,
 }
 
 /// Which field in the Add Field dialog changed.
