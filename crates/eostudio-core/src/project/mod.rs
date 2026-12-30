@@ -26,6 +26,7 @@ pub mod graphics;
 pub mod manifest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_fs;
+pub mod output;
 pub mod reload;
 
 pub use reload::{RecoveryRestoreItem, ReloadChange, ReloadError, ReloadReport};
@@ -64,6 +65,9 @@ pub use manifest::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_fs::NativeFs;
+pub use output::{
+    OutputError, OutputFile, OutputPathError, validate_relative_path, write_output_files,
+};
 
 pub const MANIFEST_FILE: &str = "eostudio.toml";
 pub const LOCK_FILE: &str = "ids.lock.toml";

@@ -109,6 +109,55 @@ pub trait Fs: Send + Sync {
             Ok(false)
         }
     }
+
+    /// Checks that writing `relative` below `root` does not follow a link
+    /// leading outside `root`. The default (in-memory) filesystem has no links.
+    fn check_output_path(&self, root: &str, relative: &str) -> Result<(), FsError> {
+        let _ = (root, relative);
+        Ok(())
+    }
+
+    /// Creates an output folder below `root` without following a link outside
+    /// it. The default joins the paths and calls [`Self::create_dir_all`].
+    fn create_output_dir_all(&self, root: &str, relative: &str) -> Result<(), FsError> {
+        let path = join_output_path(root, relative);
+        self.create_dir_all(&path)
+    }
+
+    /// Reads an existing output file for comparison. The default joins the
+    /// paths and calls [`Self::read`].
+    fn read_output(&self, root: &str, relative: &str) -> Result<Vec<u8>, FsError> {
+        let path = join_output_path(root, relative);
+        self.read(&path)
+    }
+
+    /// Writes one build/export output file below `root` without following a
+    /// link outside it. The default joins the paths and calls
+    /// [`Self::write_bulk`].
+    fn write_output_bulk(&self, root: &str, relative: &str, bytes: &[u8]) -> Result<(), FsError> {
+        let path = join_output_path(root, relative);
+        self.write_bulk(&path, bytes)
+    }
+}
+
+/// Joins a checked relative output path to its output folder using forward
+/// slashes, matching the path style used by the project and formats.
+pub(crate) fn join_output_path(root: &str, relative: &str) -> String {
+    let root = root.trim();
+    if relative.is_empty() {
+        return if root.is_empty() {
+            ".".to_owned()
+        } else {
+            root.to_owned()
+        };
+    }
+    if root.is_empty() {
+        relative.to_owned()
+    } else if root.ends_with(['/', '\\']) {
+        format!("{root}{relative}")
+    } else {
+        format!("{root}/{relative}")
+    }
 }
 
 fn normalize(path: &str) -> String {

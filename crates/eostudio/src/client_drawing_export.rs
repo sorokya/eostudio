@@ -2,7 +2,6 @@
 //! changed-only choice, with settings remembered per project.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 
 use bevel::{
@@ -10,6 +9,7 @@ use bevel::{
     Label, ModalResult, TextColor, Ui,
 };
 use eostudio_core::client_tables::ClientCategory;
+use eostudio_core::project::{NativeFs, OutputFile, write_output_files};
 use eostudio_formats::client_drawing::{
     self, ClientDrawingExportOptions, ClientDrawingFormat, parse_category,
 };
@@ -356,9 +356,8 @@ impl App {
         };
         let folder = Path::new(&output);
         let path = folder.join(&rendered.file_name);
-        let result =
-            fs::create_dir_all(folder).and_then(|_| fs::write(&path, rendered.contents.as_bytes()));
-        if let Err(error) = result {
+        let output_file = OutputFile::new(&rendered.file_name, rendered.contents.as_bytes());
+        if let Err(error) = write_output_files(&NativeFs, &output, &[output_file]) {
             let message = format!("Could not write {}: {error}", path.display());
             if let Some(dialog) = self.client_drawing_export_dialog.as_mut() {
                 dialog.last_error = message.clone();

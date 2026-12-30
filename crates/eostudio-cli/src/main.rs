@@ -12,7 +12,9 @@ mod help;
 use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock, IdMapping};
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{Manifest, NativeFs, Project, ServerSchema, create_project_files};
+use eostudio_core::project::{
+    Manifest, NativeFs, OutputFile, Project, ServerSchema, create_project_files, write_output_files,
+};
 use eostudio_core::schema::presets;
 use eostudio_core::validate::{self, Problem, Severity};
 use eostudio_egf::bitmap::decode_dib;
@@ -1186,19 +1188,48 @@ fn import_client(
     Ok(())
 }
 
-fn write_client_file_tree(root: &Path, files: &[ClientFile]) -> Result<()> {
-    std::fs::create_dir_all(root)
-        .with_context(|| format!("creating directory {}", root.display()))?;
-    for file in files {
-        let path = root.join(&file.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating directory {}", parent.display()))?;
-        }
-        std::fs::write(&path, &file.bytes)
-            .with_context(|| format!("writing {}", path.display()))?;
-    }
+fn write_output_tree(
+    root: &Path,
+    items: &[(&str, &[u8])],
+    project: Option<(&Project, &str)>,
+) -> Result<()> {
+    let sources: Vec<Option<String>> = items
+        .iter()
+        .map(|(path, _)| {
+            project.and_then(|(project, scope)| {
+                let key = format!("{scope}/{path}");
+                project
+                    .passthrough
+                    .contains_key(&key)
+                    .then(|| format!("passthrough/{key}"))
+            })
+        })
+        .collect();
+    let outputs: Vec<OutputFile<'_>> = items
+        .iter()
+        .zip(&sources)
+        .map(|((path, bytes), source)| OutputFile {
+            path,
+            bytes,
+            source: source.as_deref(),
+        })
+        .collect();
+    let root_text = root.to_string_lossy();
+    write_output_files(&NativeFs, &root_text, &outputs)
+        .with_context(|| format!("writing output to {}", root.display()))?;
     Ok(())
+}
+
+fn write_client_file_tree(
+    root: &Path,
+    files: &[ClientFile],
+    project: Option<(&Project, &str)>,
+) -> Result<()> {
+    let items: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.bytes.as_slice()))
+        .collect();
+    write_output_tree(root, &items, project)
 }
 
 fn export_client(project_dir: &Path, out_dir: &Path) -> Result<()> {
@@ -1210,7 +1241,7 @@ fn export_client(project_dir: &Path, out_dir: &Path) -> Result<()> {
     let export_start = Instant::now();
     let files = client::export(&mut project, &NativeFs, &root)
         .with_context(|| format!("exporting client from {}", project_dir.display()))?;
-    write_client_file_tree(out_dir, &files)?;
+    write_client_file_tree(out_dir, &files, Some((&project, "client")))?;
     let export_time = export_start.elapsed();
     println!(
         "exported {} files from {} into {}",
@@ -1317,7 +1348,7 @@ fn roundtrip_client(src_dir: &Path) -> Result<()> {
     let start = Instant::now();
     let exported =
         client::export(&mut project, &NativeFs, &root).context("exporting temp client project")?;
-    write_client_file_tree(&out_dir, &exported)?;
+    write_client_file_tree(&out_dir, &exported, Some((&project, "client")))?;
     let export_time = start.elapsed();
 
     let exported_files = read_directory(&out_dir)?;
@@ -1403,19 +1434,16 @@ fn roundtrip_client(src_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_file_tree(root: &Path, files: &[VanillaFile]) -> Result<()> {
-    std::fs::create_dir_all(root)
-        .with_context(|| format!("creating directory {}", root.display()))?;
-    for file in files {
-        let path = root.join(&file.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating directory {}", parent.display()))?;
-        }
-        std::fs::write(&path, &file.bytes)
-            .with_context(|| format!("writing {}", path.display()))?;
-    }
-    Ok(())
+fn write_file_tree(
+    root: &Path,
+    files: &[VanillaFile],
+    project: Option<(&Project, &str)>,
+) -> Result<()> {
+    let items: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.bytes.as_slice()))
+        .collect();
+    write_output_tree(root, &items, project)
 }
 
 fn export_vanilla(project_dir: &Path, out_dir: &Path) -> Result<()> {
@@ -1427,7 +1455,7 @@ fn export_vanilla(project_dir: &Path, out_dir: &Path) -> Result<()> {
     let export_start = Instant::now();
     let files = vanilla::export(&mut project)
         .with_context(|| format!("exporting project {}", project_dir.display()))?;
-    write_file_tree(out_dir, &files)?;
+    write_file_tree(out_dir, &files, Some((&project, "server")))?;
     let export_time = export_start.elapsed();
     println!(
         "exported {} files from {} into {}",
@@ -1452,15 +1480,22 @@ fn export_client_drawing(
     let root = project_dir.to_string_lossy().into_owned();
     let project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
-    std::fs::create_dir_all(out_dir)
-        .with_context(|| format!("creating directory {}", out_dir.display()))?;
-    for format in formats {
-        let rendered =
+    let rendered: Vec<_> = formats
+        .iter()
+        .map(|format| {
             client_drawing::render_client_drawing(&project.client_tables, *format, options)
-                .with_context(|| format!("rendering client drawing as {format:?}"))?;
+                .with_context(|| format!("rendering client drawing as {format:?}"))
+        })
+        .collect::<Result<_>>()?;
+    let outputs: Vec<OutputFile<'_>> = rendered
+        .iter()
+        .map(|rendered| OutputFile::new(&rendered.file_name, rendered.contents.as_bytes()))
+        .collect();
+    let out_text = out_dir.to_string_lossy();
+    write_output_files(&NativeFs, &out_text, &outputs)
+        .with_context(|| format!("writing output to {}", out_dir.display()))?;
+    for rendered in &rendered {
         let path = out_dir.join(&rendered.file_name);
-        std::fs::write(&path, &rendered.contents)
-            .with_context(|| format!("writing {}", path.display()))?;
         println!(
             "exported {} ({} entries, {} fields) to {}",
             rendered.file_name,
@@ -1553,7 +1588,7 @@ fn roundtrip_vanilla(src_dir: &Path) -> Result<()> {
 
     let start = Instant::now();
     let exported = vanilla::export(&mut project).context("exporting temp project")?;
-    write_file_tree(&out_dir, &exported)?;
+    write_file_tree(&out_dir, &exported, Some((&project, "server")))?;
     let export_time = start.elapsed();
 
     let exported_files = read_directory(&out_dir)?;
@@ -1636,19 +1671,16 @@ fn print_loss_report(report: &LossReport) {
     print!("{}", report.to_text());
 }
 
-fn write_eoserv_tree(root: &Path, files: &[EoservFile]) -> Result<()> {
-    std::fs::create_dir_all(root)
-        .with_context(|| format!("creating directory {}", root.display()))?;
-    for file in files {
-        let path = root.join(&file.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating directory {}", parent.display()))?;
-        }
-        std::fs::write(&path, &file.bytes)
-            .with_context(|| format!("writing {}", path.display()))?;
-    }
-    Ok(())
+fn write_eoserv_tree(
+    root: &Path,
+    files: &[EoservFile],
+    project: Option<(&Project, &str)>,
+) -> Result<()> {
+    let items: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.bytes.as_slice()))
+        .collect();
+    write_output_tree(root, &items, project)
 }
 
 fn import_eoserv(
@@ -1730,7 +1762,7 @@ fn export_eoserv(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -
     let export_start = Instant::now();
     let export = eoserv::export(&mut project)
         .with_context(|| format!("exporting EOSERV from {}", project_dir.display()))?;
-    write_eoserv_tree(out_dir, &export.files)?;
+    write_eoserv_tree(out_dir, &export.files, Some((&project, "eoserv")))?;
     let export_time = export_start.elapsed();
     println!(
         "exported {} files from {} into {}",
@@ -1785,7 +1817,7 @@ fn roundtrip_eoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
 
     let start = Instant::now();
     let export = eoserv::export(&mut project).context("exporting temp EOSERV project")?;
-    write_eoserv_tree(&out_dir, &export.files)?;
+    write_eoserv_tree(&out_dir, &export.files, Some((&project, "eoserv")))?;
     let export_time = start.elapsed();
 
     let mut combined = report.losses.clone();
@@ -1866,19 +1898,16 @@ fn roundtrip_eoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn write_deep_tree(root: &Path, files: &[DeepFile]) -> Result<()> {
-    std::fs::create_dir_all(root)
-        .with_context(|| format!("creating directory {}", root.display()))?;
-    for file in files {
-        let path = root.join(&file.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating directory {}", parent.display()))?;
-        }
-        std::fs::write(&path, &file.bytes)
-            .with_context(|| format!("writing {}", path.display()))?;
-    }
-    Ok(())
+fn write_deep_tree(
+    root: &Path,
+    files: &[DeepFile],
+    project: Option<(&Project, &str)>,
+) -> Result<()> {
+    let items: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.bytes.as_slice()))
+        .collect();
+    write_output_tree(root, &items, project)
 }
 
 fn import_deep(
@@ -1952,7 +1981,7 @@ fn export_deep(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> 
     let export_start = Instant::now();
     let export = deep::export(&mut project)
         .with_context(|| format!("exporting Deep data from {}", project_dir.display()))?;
-    write_deep_tree(out_dir, &export.files)?;
+    write_deep_tree(out_dir, &export.files, Some((&project, "deep")))?;
     let export_time = export_start.elapsed();
     println!(
         "exported {} files from {} into {}",
@@ -2007,7 +2036,7 @@ fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
 
     let start = Instant::now();
     let export = deep::export(&mut project).context("exporting temp Deep project")?;
-    write_deep_tree(&out_dir, &export.files)?;
+    write_deep_tree(&out_dir, &export.files, Some((&project, "deep")))?;
     let export_time = start.elapsed();
 
     let mut combined = report.losses.clone();
