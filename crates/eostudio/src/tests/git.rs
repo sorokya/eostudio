@@ -227,6 +227,9 @@ fn wait_git_idle(h: &mut Harness<App>) {
 
 fn start_app(project_dir: &Path, config: &Path) -> (TestHooks, Harness<App>) {
     fs::create_dir_all(config).expect("create test config dir");
+    // Git tests drive Changed on Disk messages explicitly; a live watcher would race
+    // them (and fire late on slower machines).
+    crate::watch::set_watching_off_for_test(true);
     let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_project(&mut h, project_dir);
@@ -1649,6 +1652,7 @@ fn start_app_sized(
     height: u32,
 ) -> (TestHooks, Harness<App>) {
     fs::create_dir_all(config).expect("create test config dir");
+    crate::watch::set_watching_off_for_test(true);
     let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let main_form = h.app().form;
@@ -3077,7 +3081,6 @@ fn git_discard_row_prompt_keeps_target_off_disk_when_saving() {
     h.paint();
     assert!(click_button(&mut h, "Discard Changes"));
     h.paint();
-    crate::shell::build::set_test_build_delay_ms(0);
     assert!(click_button(&mut h, "Discard Changes"));
     wait_until(&mut h, "discard completes", |app| {
         app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.path != path)
@@ -3602,7 +3605,8 @@ fn git_reload_while_build_runs_closes_dialog_and_drops_old_build_result() {
     h.paint();
     assert!(h.app().changed_on_disk_dialog.is_some());
     // Start a build while the dialog is open (delayed so it is still running).
-    crate::shell::build::set_test_build_delay_ms(2000);
+    let repo_root = repo.to_string_lossy().into_owned();
+    crate::shell::build::set_test_build_delay_ms(&repo_root, 30_000);
     h.send(Msg::Menu(MenuMsg::BuildAll));
     h.paint();
     let had_build = h.app().build_state.active_token.is_some();

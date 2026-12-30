@@ -622,13 +622,36 @@ fn outcome_cancelled(result: &Result<BuildJobOk, BuildJobFail>) -> bool {
     matches!(result, Err(BuildJobFail::Cancelled))
 }
 
+/// Per-project-root test delays for background build jobs, so parallel tests
+/// cannot change one another's timing.
 #[cfg(test)]
-static TEST_BUILD_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn test_build_delays() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, u64>> {
+    static DELAYS: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    DELAYS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
 
-/// Test hook: delays background build jobs so tests can act while one runs.
+/// Test hook: delays background build jobs for `root` so tests can act while one runs.
 #[cfg(test)]
-pub(crate) fn set_test_build_delay_ms(ms: u64) {
-    TEST_BUILD_DELAY_MS.store(ms, Ordering::Relaxed);
+pub(crate) fn set_test_build_delay_ms(root: &str, ms: u64) {
+    let mut delays = test_build_delays()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if ms == 0 {
+        delays.remove(root);
+    } else {
+        delays.insert(root.to_owned(), ms);
+    }
+}
+
+#[cfg(test)]
+fn test_build_delay_ms(root: &str) -> u64 {
+    test_build_delays()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(root)
+        .copied()
+        .unwrap_or(0)
 }
 
 fn run_build_job(
@@ -642,7 +665,7 @@ fn run_build_job(
 ) -> Result<BuildJobOk, BuildJobFail> {
     #[cfg(test)]
     {
-        let delay = TEST_BUILD_DELAY_MS.load(Ordering::Relaxed);
+        let delay = test_build_delay_ms(&root);
         if delay > 0 {
             let until = Instant::now() + std::time::Duration::from_millis(delay);
             while Instant::now() < until {
