@@ -598,6 +598,7 @@ fn bulk_edited_record_without_tab_changed_on_disk_uses_dialog() {
 
 #[test]
 fn save_with_newer_disk_version_asks_keep_use_or_show_diff() {
+    crate::watch::set_watching_off_for_test(true);
     for choice in ["keep", "use", "diff"] {
         let label = format!("r2-files-save-conflict-{choice}");
         let Some((mut h, _temp, _hooks)) = open_watch_fixture(&label, &[("sword", "Sword")]) else {
@@ -1359,6 +1360,7 @@ fn save_continuation_closes_tab_project_and_switches_after_resolving_conflict() 
 
 #[test]
 fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it() {
+    crate::watch::set_watching_off_for_test(true);
     let Some(server) = eostudio_testdata::server() else {
         return;
     };
@@ -1436,6 +1438,7 @@ fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it()
 
 #[test]
 fn save_continuation_exit_is_dropped_on_cancel_and_exits_after_keep_mine() {
+    crate::watch::set_watching_off_for_test(true);
     let Some((mut h, _temp, _hooks)) =
         open_watch_fixture("r2-files-continue-exit", &[("sword", "Sword")])
     else {
