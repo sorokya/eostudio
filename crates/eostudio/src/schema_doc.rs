@@ -1577,9 +1577,6 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         SchemaMsg::LayoutSplit { doc, text } => {
             layout_settings_edit(app, ui, &doc, LayoutSetting::Split, &text);
         }
-        SchemaMsg::LayoutBuilds { doc, text } => {
-            layout_settings_edit(app, ui, &doc, LayoutSetting::Builds, &text);
-        }
         SchemaMsg::LayoutBuildToggle { doc, build, on } => {
             layout_builds_toggle(app, ui, &doc, build, on);
         }
@@ -2499,7 +2496,6 @@ fn layout_builds_toggle(
 enum LayoutSetting {
     File,
     Split,
-    Builds,
 }
 
 fn layout_settings_edit(
@@ -2570,17 +2566,6 @@ fn layout_settings_edit(
                 }
             }
         }
-        LayoutSetting::Builds => match parse_builds(text) {
-            Ok(builds) if !builds.is_empty() => settings.builds = Some(builds),
-            Ok(_) => {
-                status::set_message(ui, app.status, "Choose at least one build.");
-                return;
-            }
-            Err(error) => {
-                status::set_message(ui, app.status, error);
-                return;
-            }
-        },
     }
     let coalesce = if let Some(index) = document_index(app, doc_key) {
         let document = &mut app.documents[index];
@@ -2598,7 +2583,6 @@ fn layout_settings_edit(
     let label = match setting {
         LayoutSetting::File => "edit file name",
         LayoutSetting::Split => "edit split size",
-        LayoutSetting::Builds => "edit file builds",
     };
     match command {
         Ok(command) => {
@@ -2606,44 +2590,6 @@ fn layout_settings_edit(
         }
         Err(error) => status::set_message(ui, app.status, error),
     }
-}
-
-pub(crate) fn builds_text(builds: &[BuildKind]) -> String {
-    builds
-        .iter()
-        .map(|build| match build {
-            BuildKind::Server => "Server",
-            BuildKind::Client => "Client",
-            BuildKind::Eoserv => "EOSERV",
-            BuildKind::Deep => "Deep",
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn parse_builds(text: &str) -> Result<Vec<BuildKind>, String> {
-    let mut builds = Vec::new();
-    for part in text.split([',', ';']).flat_map(str::split_whitespace) {
-        let token = part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let build = match token.to_ascii_lowercase().as_str() {
-            "server" => BuildKind::Server,
-            "client" => BuildKind::Client,
-            "eoserv" => BuildKind::Eoserv,
-            "deep" => BuildKind::Deep,
-            _ => {
-                return Err(
-                    "Builds are Server, Client, EOSERV and Deep, separated by commas.".to_owned(),
-                );
-            }
-        };
-        if !builds.contains(&build) {
-            builds.push(build);
-        }
-    }
-    Ok(builds)
 }
 
 fn schema_table(doc_key: &DocKey) -> Option<String> {

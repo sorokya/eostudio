@@ -835,10 +835,6 @@ pub enum SchemaMsg {
         doc: DocKey,
         text: String,
     },
-    LayoutBuilds {
-        doc: DocKey,
-        text: String,
-    },
     /// One build check box toggled in the schema editor's layout settings.
     LayoutBuildToggle {
         doc: DocKey,

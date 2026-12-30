@@ -242,10 +242,7 @@ fn is_printable_name_char(ch: char) -> bool {
     }
     // Noncharacters at the end of each plane.
     let code = ch as u32;
-    if code & 0xFFFF == 0xFFFE || code & 0xFFFF == 0xFFFF {
-        return false;
-    }
-    true
+    (code & 0xFFFF) < 0xFFFE
 }
 
 /// Whether a path part is `.git` in a spelling Windows or macOS treat as the

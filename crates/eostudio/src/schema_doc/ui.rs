@@ -2796,7 +2796,7 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
     let build_widths = [54, 50, 64, 44];
     let builds_span =
         build_widths.iter().sum::<i32>() + build_gap * (build_widths.len() as i32 - 1);
-    let file_edit_w = ((full_w * 32) / 100).max(110).min(250).min(
+    let file_edit_w = ((full_w * 32) / 100).clamp(110, 250).min(
         (full_w
             - file_label_w
             - 4
