@@ -2,15 +2,15 @@
 
 use bevel::{
     Button, Canvas, CheckBox, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn,
-    Handle, Image, ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl,
-    Panel, Point, Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
+    Handle, Image, ImageList, Label, LinkLabel, ListBox, ListItem, ListView, ListViewStyle, Memo,
+    PageControl, Panel, Point, Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value, refs_to_ids};
-use eostudio_core::schema::{BuildKind, Role, Schema};
+use eostudio_core::schema::{BuildKind, Field, FieldType, Role, Schema};
 use eostudio_core::schema_edit::{SchemaFieldPath, encode_sample};
 
 use super::{
@@ -19,8 +19,8 @@ use super::{
     TAB_LAYOUTS, TAB_SAMPLE, field_group_options, field_ref_display, field_store_options,
     field_table_options, field_type_display, field_type_options, flatten_fields, flatten_layout,
     format_attr_value, format_condition, format_default, format_default_toml, format_field_bounds,
-    format_ref, format_roles, header_role_plain, locate_field, scalar_encoding_plain,
-    stored_layout_label,
+    format_ref, format_roles, header_role_plain, layers, layout_encoding_plain, locate_field,
+    scalar_encoding_plain, stored_layout_label,
 };
 use crate::app_colors::AppColors;
 use crate::msg::{Msg, SchemaMsg};
@@ -81,7 +81,11 @@ pub(super) fn build(
     table: &str,
     project: &Project,
     thumbs: Option<&ThumbService>,
+    bitmaps: Option<&crate::bitmap_source::AppBitmapSource>,
 ) -> SchemaDoc {
+    let is_map = project
+        .schema(table)
+        .is_some_and(|schema| schema.map.is_some());
     let pages = ui.add(
         root,
         PageControl::new()
@@ -100,8 +104,20 @@ pub(super) fn build(
     );
     let mut scrolls_vec = Vec::new();
     let mut sheets_vec = Vec::new();
-    for caption in TAB_CAPTIONS {
-        let sheet = ui.add(pages, TabSheet::new(caption));
+    let captions: Vec<&'static str> = if is_map {
+        vec![
+            "Fields",
+            "Layers",
+            "Groups",
+            "Enums",
+            "File Layouts",
+            "Sample Record",
+        ]
+    } else {
+        TAB_CAPTIONS.to_vec()
+    };
+    for caption in &captions {
+        let sheet = ui.add(pages, TabSheet::new(*caption));
         let scroll = ui.add(
             sheet,
             ScrollBox::new()
@@ -111,8 +127,15 @@ pub(super) fn build(
         sheets_vec.push(sheet);
         scrolls_vec.push(scroll);
     }
-    let sheets: [Handle<TabSheet>; 5] = sheets_vec.try_into().expect("five sheets");
-    let scrolls: [Handle<ScrollBox>; 5] = scrolls_vec.try_into().expect("five scrolls");
+    let tab_scroll = |semantic: usize| -> Handle<ScrollBox> {
+        let index = if is_map && semantic >= TAB_GROUPS {
+            semantic + 1
+        } else {
+            semantic
+        };
+        scrolls_vec[index]
+    };
+    let scrolls: Vec<Handle<ScrollBox>> = scrolls_vec.clone();
 
     // A hidden resize probe reports the document's client width so the tabs
     // can switch between side-by-side and stacked layouts.
@@ -144,7 +167,7 @@ pub(super) fn build(
             .on_click(Msg::Schema(message))
     };
     let add_field_btn = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         fields_btn(
             "Add Field...",
             SchemaMsg::AddField {
@@ -154,7 +177,7 @@ pub(super) fn build(
         ),
     );
     let remove_field_btn = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         fields_btn(
             "Remove",
             SchemaMsg::RemoveField {
@@ -163,11 +186,11 @@ pub(super) fn build(
         ),
     );
     let description_label = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         label("Description:", false).bounds(0, 0, 70, 14),
     );
     let description_edit = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         Edit::new("")
             .accessible_name("Description")
             .hint("Schema description (shown in empty record editors)")
@@ -183,11 +206,11 @@ pub(super) fn build(
             }),
     );
     let label_label = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         label("Record type:", false).bounds(0, 0, 72, 14),
     );
     let label_edit = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         Edit::new("")
             .accessible_name("Record type name")
             .hint("Name shown in the project tree, for example Pets")
@@ -203,11 +226,11 @@ pub(super) fn build(
             }),
     );
     let singular_label = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         label("One of them:", false).bounds(0, 0, 72, 14),
     );
     let singular_edit = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         Edit::new("")
             .accessible_name("One of them")
             .hint("Name of one record, for example Pet")
@@ -228,11 +251,11 @@ pub(super) fn build(
             .and_then(|schema| schema.icon.as_deref()),
     );
     let icon_label = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         label("Icon:", false).bounds(0, 0, 32, 14),
     );
     let icon_combo = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         ComboBox::new()
             .accessible_name("Table icon")
             .style(ComboStyle::DropDownList)
@@ -259,7 +282,7 @@ pub(super) fn build(
             }),
     );
     let fields_grid = ui.add(
-        scrolls[TAB_FIELDS],
+        tab_scroll(TAB_FIELDS),
         Grid::new()
             .accessible_name("Fields")
             .row_select(true)
@@ -288,7 +311,10 @@ pub(super) fn build(
             }),
     );
     ui[fields_grid].set_columns(fields_columns(project, project.schema(table)));
-    let detail_scroll = ui.add(scrolls[TAB_FIELDS], ScrollBox::new().bounds(0, 0, 300, 120));
+    let detail_scroll = ui.add(
+        tab_scroll(TAB_FIELDS),
+        ScrollBox::new().bounds(0, 0, 300, 120),
+    );
     let detail_title = ui.add(
         detail_scroll,
         label("Select a field", true).bounds(0, 0, 200, 16),
@@ -402,7 +428,7 @@ pub(super) fn build(
 
     // Groups tab.
     let new_group_edit = ui.add(
-        scrolls[TAB_GROUPS],
+        tab_scroll(TAB_GROUPS),
         Edit::new("")
             .accessible_name("New group")
             .hint("New group name")
@@ -418,7 +444,7 @@ pub(super) fn build(
             }),
     );
     let add_group_btn = ui.add(
-        scrolls[TAB_GROUPS],
+        tab_scroll(TAB_GROUPS),
         Button::new("Add Group")
             .bounds(0, 0, 80, 22)
             .on_click(Msg::Schema(SchemaMsg::AddGroup {
@@ -426,7 +452,7 @@ pub(super) fn build(
             })),
     );
     let remove_group_btn = ui.add(
-        scrolls[TAB_GROUPS],
+        tab_scroll(TAB_GROUPS),
         Button::new("Remove")
             .bounds(0, 0, 76, 22)
             .on_click(Msg::Schema(SchemaMsg::RemoveGroup {
@@ -434,7 +460,7 @@ pub(super) fn build(
             })),
     );
     let groups_grid = ui.add(
-        scrolls[TAB_GROUPS],
+        tab_scroll(TAB_GROUPS),
         Grid::new()
             .accessible_name("Groups")
             .row_select(true)
@@ -461,11 +487,11 @@ pub(super) fn build(
 
     // Enums tab.
     let enum_pick_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Choice list:", false).bounds(0, 0, 64, 14),
     );
     let enum_combo = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         ComboBox::new()
             .accessible_name("Choice list")
             .style(ComboStyle::DropDownList)
@@ -481,12 +507,21 @@ pub(super) fn build(
                 }
             }),
     );
+    let enum_layers_link = ui.add(
+        tab_scroll(TAB_ENUMS),
+        LinkLabel::new("Tile types are easier to edit on the Layers page")
+            .hint("Open the Layers page to edit tile types")
+            .bounds(0, 0, 360, 16)
+            .on_click(Msg::Schema(SchemaMsg::OpenLayers {
+                doc: doc_key.clone(),
+            })),
+    );
     let enum_name_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Name:", false).bounds(0, 0, 40, 14),
     );
     let enum_name_edit = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Edit::new("")
             .accessible_name("Choice list name")
             .hint("Name used by schema fields")
@@ -502,7 +537,7 @@ pub(super) fn build(
             }),
     );
     let rename_enum_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Rename")
             .bounds(0, 0, 60, 22)
             .on_click(Msg::Schema(SchemaMsg::RenameEnum {
@@ -510,7 +545,7 @@ pub(super) fn build(
             })),
     );
     let add_enum_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Add Choice List")
             .bounds(0, 0, 104, 22)
             .on_click(Msg::Schema(SchemaMsg::AddEnum {
@@ -518,7 +553,7 @@ pub(super) fn build(
             })),
     );
     let remove_enum_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Remove Choice List")
             .bounds(0, 0, 116, 22)
             .on_click(Msg::Schema(SchemaMsg::RemoveEnum {
@@ -526,15 +561,15 @@ pub(super) fn build(
             })),
     );
     let values_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Values", true).bounds(0, 0, 100, 14),
     );
     let new_value_label_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Value:", false).bounds(0, 0, 40, 14),
     );
     let new_value_label_edit = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Edit::new("")
             .accessible_name("New value name")
             .hint("New value name")
@@ -550,11 +585,11 @@ pub(super) fn build(
             }),
     );
     let new_value_id_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Number:", false).bounds(0, 0, 52, 14),
     );
     let new_value_id_edit = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Edit::new("")
             .accessible_name("New value number")
             .hint("Stored number")
@@ -570,7 +605,7 @@ pub(super) fn build(
             }),
     );
     let add_value_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Add Value")
             .bounds(0, 0, 76, 22)
             .on_click(Msg::Schema(SchemaMsg::AddEnumValue {
@@ -578,7 +613,7 @@ pub(super) fn build(
             })),
     );
     let remove_value_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Remove Value")
             .bounds(0, 0, 92, 22)
             .on_click(Msg::Schema(SchemaMsg::RemoveEnumValue {
@@ -586,7 +621,7 @@ pub(super) fn build(
             })),
     );
     let values_grid = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Grid::new()
             .accessible_name("Choice values")
             .row_select(true)
@@ -615,11 +650,11 @@ pub(super) fn build(
             }),
     );
     let flags_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Flags", true).bounds(0, 0, 160, 14),
     );
     let flags_list = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         ListBox::new()
             .accessible_name("Flags")
             .bounds(0, 0, 200, 48)
@@ -634,11 +669,11 @@ pub(super) fn build(
             }),
     );
     let flag_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("New flag:", false).bounds(0, 0, 58, 14),
     );
     let flag_edit = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Edit::new("")
             .accessible_name("New flag")
             .placeholder("New flag")
@@ -655,7 +690,7 @@ pub(super) fn build(
             }),
     );
     let add_flag_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Add Flag")
             .bounds(0, 0, 70, 22)
             .on_click(Msg::Schema(SchemaMsg::AddEnumFlag {
@@ -663,7 +698,7 @@ pub(super) fn build(
             })),
     );
     let remove_flag_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Remove Flag")
             .bounds(0, 0, 88, 22)
             .on_click(Msg::Schema(SchemaMsg::RemoveEnumFlag {
@@ -671,11 +706,11 @@ pub(super) fn build(
             })),
     );
     let attrs_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Attributes", true).bounds(0, 0, 200, 14),
     );
     let attrs_grid = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Grid::new()
             .accessible_name("Attributes")
             .row_select(true)
@@ -697,11 +732,11 @@ pub(super) fn build(
             }),
     );
     let attr_name_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Name:", false).bounds(0, 0, 40, 14),
     );
     let attr_edit = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Edit::new("")
             .accessible_name("Attribute name")
             .hint("Attribute name")
@@ -717,11 +752,11 @@ pub(super) fn build(
             }),
     );
     let attr_value_label = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         label("Value:", false).bounds(0, 0, 40, 14),
     );
     let attr_value_edit = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Edit::new("")
             .accessible_name("Attribute value")
             .hint("Attribute value")
@@ -737,7 +772,7 @@ pub(super) fn build(
             }),
     );
     let add_attr_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Add Attribute")
             .bounds(0, 0, 92, 22)
             .on_click(Msg::Schema(SchemaMsg::AddEnumAttr {
@@ -745,7 +780,7 @@ pub(super) fn build(
             })),
     );
     let remove_attr_btn = ui.add(
-        scrolls[TAB_ENUMS],
+        tab_scroll(TAB_ENUMS),
         Button::new("Remove Attribute")
             .bounds(0, 0, 110, 22)
             .on_click(Msg::Schema(SchemaMsg::RemoveEnumAttr {
@@ -755,7 +790,7 @@ pub(super) fn build(
 
     // Layouts tab.
     let layout_combo = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         ComboBox::new()
             .accessible_name("Layout")
             .style(ComboStyle::DropDownList)
@@ -772,13 +807,20 @@ pub(super) fn build(
             }),
     );
     let layout_summary = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         label("", false)
             .text_color(ColorRole::GrayText)
             .bounds(0, 0, 200, 16),
     );
+    let layout_encodings_summary = ui.add(
+        tab_scroll(TAB_LAYOUTS),
+        label("", false)
+            .word_wrap(true)
+            .text_color(ColorRole::GrayText)
+            .bounds(0, 0, 200, 16),
+    );
     let layout_up_btn = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Button::new("Up")
             .bounds(0, 0, 54, 22)
             .on_click(Msg::Schema(SchemaMsg::LayoutMove {
@@ -788,7 +830,7 @@ pub(super) fn build(
             })),
     );
     let layout_down_btn = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Button::new("Down")
             .bounds(0, 0, 58, 22)
             .on_click(Msg::Schema(SchemaMsg::LayoutMove {
@@ -798,7 +840,7 @@ pub(super) fn build(
             })),
     );
     let layout_insert_btn = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Button::new("Insert")
             .bounds(0, 0, 62, 22)
             .on_click(Msg::Schema(SchemaMsg::LayoutInsert {
@@ -806,7 +848,7 @@ pub(super) fn build(
             })),
     );
     let layout_remove_btn = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Button::new("Remove")
             .bounds(0, 0, 72, 22)
             .on_click(Msg::Schema(SchemaMsg::LayoutRemove {
@@ -814,7 +856,7 @@ pub(super) fn build(
             })),
     );
     let layout_grid = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Grid::new()
             .accessible_name("Layout items")
             .row_select(true)
@@ -849,11 +891,11 @@ pub(super) fn build(
     );
 
     let layout_file_label = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         label("File:", false).bounds(0, 0, 30, 14),
     );
     let layout_file_edit = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Edit::new("")
             .accessible_name("File name")
             .hint("Project-relative data file path, for example pub/pets001.epf")
@@ -869,11 +911,11 @@ pub(super) fn build(
             }),
     );
     let layout_split_label = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         label("New part after:", false).bounds(0, 0, 88, 14),
     );
     let layout_split_edit = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Edit::new("")
             .accessible_name("Split after records")
             .hint("Start a new numbered file after this many records; empty for one file")
@@ -889,7 +931,7 @@ pub(super) fn build(
             }),
     );
     let layout_builds_label = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         label("Builds:", false).bounds(0, 0, 44, 14),
     );
     let mut layout_builds_checks = Vec::new();
@@ -901,7 +943,7 @@ pub(super) fn build(
         ("REOSERV", BuildKind::Reoserv),
     ] {
         let check = ui.add(
-            scrolls[TAB_LAYOUTS],
+            tab_scroll(TAB_LAYOUTS),
             CheckBox::new(title)
                 .accessible_name(title)
                 .hint("Include this file in the build")
@@ -924,15 +966,15 @@ pub(super) fn build(
         .try_into()
         .expect("five build check boxes");
     let layout_header_label = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         label("File Header", true).bounds(0, 0, 100, 14),
     );
     let layout_magic_label = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         label("Magic:", false).bounds(0, 0, 44, 14),
     );
     let layout_header_magic_edit = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Edit::new("")
             .accessible_name("Header magic")
             .hint("Three-letter file signature, e.g. EIF")
@@ -948,7 +990,7 @@ pub(super) fn build(
             }),
     );
     let layout_header_add_btn = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Button::new("Add Header")
             .bounds(0, 0, 86, 22)
             .on_click(Msg::Schema(SchemaMsg::HeaderAdd {
@@ -956,7 +998,7 @@ pub(super) fn build(
             })),
     );
     let layout_header_remove_btn = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Button::new("Remove Header")
             .bounds(0, 0, 100, 22)
             .on_click(Msg::Schema(SchemaMsg::HeaderRemove {
@@ -964,7 +1006,7 @@ pub(super) fn build(
             })),
     );
     let layout_header_grid = ui.add(
-        scrolls[TAB_LAYOUTS],
+        tab_scroll(TAB_LAYOUTS),
         Grid::new()
             .accessible_name("File header")
             .row_select(true)
@@ -991,7 +1033,7 @@ pub(super) fn build(
     let mut sample_images = ImageList::new(16, 16);
     let _ = sample_images.add(&table_icon(table));
     let sample_records = ui.add(
-        scrolls[TAB_SAMPLE],
+        tab_scroll(TAB_SAMPLE),
         ListView::new()
             .accessible_name("Sample records")
             .style(ListViewStyle::Report)
@@ -1012,11 +1054,11 @@ pub(super) fn build(
             }),
     );
     let sample_layout_label = ui.add(
-        scrolls[TAB_SAMPLE],
+        tab_scroll(TAB_SAMPLE),
         label("Layout:", false).bounds(0, 0, 48, 14),
     );
     let sample_layout_combo = ui.add(
-        scrolls[TAB_SAMPLE],
+        tab_scroll(TAB_SAMPLE),
         ComboBox::new()
             .accessible_name("Sample layout")
             .style(ComboStyle::DropDownList)
@@ -1033,26 +1075,26 @@ pub(super) fn build(
             }),
     );
     let sample_info = ui.add(
-        scrolls[TAB_SAMPLE],
+        tab_scroll(TAB_SAMPLE),
         label("", false)
             .text_color(ColorRole::GrayText)
             .bounds(0, 0, 200, 16),
     );
     let sample_error = ui.add(
-        scrolls[TAB_SAMPLE],
+        tab_scroll(TAB_SAMPLE),
         label("", false)
             .text_color(ColorRole::ErrorText)
             .bounds(0, 0, 200, 16)
             .visible(false),
     );
     let sample_hex = ui.add(
-        scrolls[TAB_SAMPLE],
+        tab_scroll(TAB_SAMPLE),
         Canvas::new()
             .color(AppColors::from_scheme(ui.scheme()).surface)
             .bounds(0, 0, 300, 200),
     );
     let sample_fields_grid = ui.add(
-        scrolls[TAB_SAMPLE],
+        tab_scroll(TAB_SAMPLE),
         Grid::new()
             .accessible_name("Sample fields")
             .row_select(true)
@@ -1073,13 +1115,28 @@ pub(super) fn build(
             }),
     );
 
+    let layers_state = if is_map {
+        Some(layers::build(
+            ui,
+            scrolls[1],
+            doc_key,
+            project,
+            project.schema(table),
+            bitmaps,
+        ))
+    } else {
+        None
+    };
     let mut state = SchemaDoc {
         table: table.to_owned(),
         doc: doc_key.clone(),
         root,
         pages,
-        sheets,
+        is_map_schema: is_map,
+        tab_captions: captions,
+        sheets: sheets_vec,
         scrolls,
+        layers: layers_state,
         width: 900,
         height: 600,
         active_tab: 0,
@@ -1115,6 +1172,8 @@ pub(super) fn build(
         new_group: String::new(),
         add_group_btn,
         remove_group_btn,
+        enum_layers_link,
+        enum_tile_link_visible: false,
         enum_pick_label,
         enum_combo,
         enum_name_label,
@@ -1161,6 +1220,8 @@ pub(super) fn build(
         layout_names: Vec::new(),
         selected_layout: 0,
         layout_summary,
+        layout_encodings_summary,
+        layout_header_field_count: 0,
         layout_grid,
         layout_rows: Vec::new(),
         selected_layout_item: None,
@@ -1219,10 +1280,13 @@ fn init_sample_records(
     let Some(schema) = project.schema(&state.table) else {
         return;
     };
-    let records = sample_records(project, &state.table);
-    for (key, record) in records {
-        let name = record_display_name(schema, &key, &record);
-        let thumb = record_icon(project, &state.table, &record);
+    let entries = sample_entries(schema, project);
+    for (key, record, name) in entries {
+        let thumb = if schema.map.is_some() {
+            None
+        } else {
+            record_icon(project, &state.table, &record)
+        };
         let mut icon = 0;
         if let Some(thumb) = &thumb {
             if let Some(image) = thumbs.and_then(|service| service.request(thumb.clone())) {
@@ -1241,6 +1305,33 @@ fn init_sample_records(
         });
     }
     rebuild_sample_list(ui, state);
+}
+
+fn sample_entries(schema: &Schema, project: &Project) -> Vec<(Key, Record, String)> {
+    if schema.map.is_some() && schema.table == "maps" {
+        let mut keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+        keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        return keys
+            .into_iter()
+            .filter_map(|key| {
+                let map = project.map_documents.get(&key)?;
+                let name = eostudio_core::map_model::map_name(map, schema).to_owned();
+                let name = if name.trim().is_empty() {
+                    key.to_string()
+                } else {
+                    name
+                };
+                Some((key, map.to_record(schema), name))
+            })
+            .collect();
+    }
+    sample_records(project, &schema.table)
+        .into_iter()
+        .map(|(key, record)| {
+            let name = record_display_name(schema, &key, &record);
+            (key, record, name)
+        })
+        .collect()
 }
 
 fn rebuild_sample_list(ui: &mut Ui<Msg>, state: &mut SchemaDoc) {
@@ -1342,6 +1433,9 @@ pub(super) fn refresh_all(
     refresh_enums(ui, state, schema);
     refresh_layouts(ui, state, schema);
     refresh_sample(ui, state, schema, project);
+    if let Some(layers_state) = state.layers.as_mut() {
+        layers::refresh(ui, layers_state, schema, project);
+    }
 }
 
 /// Updates only the schema description box after a description edit.
@@ -1394,6 +1488,76 @@ pub(super) fn refresh_field(
     Some(row_changed)
 }
 
+fn add_stored_path(
+    storage: &mut std::collections::HashMap<String, Vec<String>>,
+    path: &str,
+    label: &str,
+) {
+    let labels = storage.entry(path.to_owned()).or_default();
+    if !labels.iter().any(|seen| seen == label) {
+        labels.push(label.to_owned());
+    }
+}
+
+fn collect_field_paths(field: &Field, prefix: &str, out: &mut Vec<String>) {
+    match &field.ty {
+        FieldType::Struct(fields) => {
+            for child in fields {
+                let path = format!("{prefix}.{}", child.name);
+                out.push(path.clone());
+                collect_field_paths(child, &path, out);
+            }
+        }
+        FieldType::List { item, .. } => {
+            if let FieldType::Struct(fields) = item.as_ref() {
+                for child in fields {
+                    let path = format!("{prefix}.{}", child.name);
+                    out.push(path.clone());
+                    collect_field_paths(child, &path, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn named_encoding_plain(encoding: &eostudio_core::schema::Encoding) -> String {
+    use eostudio_core::schema::{Encoding, TextLength};
+    match encoding {
+        Encoding::Text { length, transform } => {
+            let shape = match length {
+                TextLength::Fixed { length, pad } => {
+                    if *pad == 0 {
+                        format!("fixed text, {length} bytes")
+                    } else {
+                        format!("fixed text, {length} bytes, pad {pad}")
+                    }
+                }
+                TextLength::Prefix { prefix, offset } => {
+                    let prefix = match prefix {
+                        eostudio_core::schema::LengthPrefix::Char => "1-byte length",
+                        eostudio_core::schema::LengthPrefix::Short => "2-byte length",
+                    };
+                    if *offset == 0 {
+                        format!("text, {prefix}")
+                    } else if *offset > 0 {
+                        format!("text, {prefix} +{offset}")
+                    } else {
+                        format!("text, {prefix} {offset}")
+                    }
+                }
+            };
+            let transform = match transform {
+                eostudio_core::schema::TextTransform::EmfMapString => {
+                    ", map text transform".to_owned()
+                }
+            };
+            format!("{shape}{transform}")
+        }
+        other => layout_encoding_plain(other),
+    }
+}
+
 fn field_row_cells(
     schema: &Schema,
     project: &Project,
@@ -1441,15 +1605,32 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     // repeated this scan for every field row.
     let mut storage_by_path: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
+    let document_fields = schema.document_fields();
     for (format, layout) in &schema.layouts {
+        let fields_for_layout: &[Field] =
+            if layout.kind == eostudio_core::schema::LayoutKind::Single {
+                &document_fields
+            } else {
+                &schema.fields
+            };
         let mut layout_rows = Vec::new();
-        flatten_layout(&layout.items, &schema.fields, &[], 0, &mut layout_rows);
+        flatten_layout(&layout.items, fields_for_layout, &[], 0, &mut layout_rows);
         let label = stored_layout_label(format);
         for row in layout_rows {
             if let Some(path) = row.bound_field_path {
-                let labels = storage_by_path.entry(path).or_default();
-                if !labels.contains(&label) {
-                    labels.push(label.clone());
+                add_stored_path(&mut storage_by_path, &path, &label);
+            }
+        }
+        if layout.kind == eostudio_core::schema::LayoutKind::Single {
+            for item in &layout.header.fields {
+                if let Some(name) = &item.field {
+                    let mut prefixes = vec![name.clone()];
+                    if let Some(field) = schema.fields.iter().find(|field| &field.name == name) {
+                        collect_field_paths(field, name, &mut prefixes);
+                    }
+                    for path in prefixes {
+                        add_stored_path(&mut storage_by_path, &path, &label);
+                    }
                 }
             }
         }
@@ -1759,6 +1940,26 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     if state.selected_enum >= state.enum_names.len() {
         state.selected_enum = state.enum_names.len().saturating_sub(1);
     }
+    let tile_enum = state
+        .is_map_schema
+        .then(|| {
+            schema.map.as_ref().and_then(|map| {
+                map.grid_layers
+                    .iter()
+                    .find(|layer| layer.role.as_deref() == Some("spec"))
+                    .or_else(|| map.grid_layers.first())
+                    .map(|layer| layer.enum_name.clone())
+            })
+        })
+        .flatten();
+    let tile_link = tile_enum.as_deref().is_some_and(|tile_enum| {
+        state
+            .enum_names
+            .get(state.selected_enum)
+            .is_some_and(|name| name == tile_enum)
+    });
+    state.enum_tile_link_visible = tile_link;
+    ui[state.enum_layers_link].set_visible(tile_link);
     set_combo(ui, state.enum_combo, &state.enum_names, state.selected_enum);
     let enum_def = state.selected_enum_def(schema).cloned();
     if enum_def.is_some() {
@@ -1932,20 +2133,32 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     let format = state.selected_layout_name().map(str::to_owned);
     let Some(layout) = format.as_deref().and_then(|format| schema.layout(format)) else {
         state.layout_rows.clear();
+        state.layout_header_field_count = 0;
         ui[state.layout_grid].set_cells(Vec::<Vec<String>>::new());
         ui[state.layout_summary].set_caption("No layouts");
+        ui[state.layout_encodings_summary].set_caption("");
         if !ui[state.layout_header_magic_edit].text().is_empty()
             && !ui.has_focus(state.layout_header_magic_edit)
         {
             ui[state.layout_header_magic_edit].set_text("");
         }
+        let show_file_settings = !state.is_map_schema;
+        for handle in [
+            state.layout_file_label,
+            state.layout_split_label,
+            state.layout_builds_label,
+        ] {
+            ui[handle].set_visible(show_file_settings);
+        }
         for handle in [state.layout_file_edit, state.layout_split_edit] {
+            ui[handle].set_visible(show_file_settings);
             if !ui[handle].text().is_empty() && !ui.has_focus(handle) {
                 ui[handle].set_text("");
             }
             ui[handle].set_enabled(false);
         }
         for handle in state.layout_builds_checks {
+            ui[handle].set_visible(show_file_settings);
             ui[handle].set_checked(false);
             ui[handle].set_enabled(false);
         }
@@ -1960,6 +2173,26 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     {
         ui[state.layout_header_magic_edit].set_text(magic);
         ui[state.layout_header_magic_edit].select(0, 0);
+    }
+    let document_fields = schema.document_fields();
+    let bound_fields: &[Field] = if layout.kind == eostudio_core::schema::LayoutKind::Single {
+        &document_fields
+    } else {
+        &schema.fields
+    };
+    let show_file_settings = !state.is_map_schema;
+    for handle in [
+        state.layout_file_label,
+        state.layout_split_label,
+        state.layout_builds_label,
+    ] {
+        ui[handle].set_visible(show_file_settings);
+    }
+    for handle in [state.layout_file_edit, state.layout_split_edit] {
+        ui[handle].set_visible(show_file_settings);
+    }
+    for handle in state.layout_builds_checks {
+        ui[handle].set_visible(show_file_settings);
     }
     let entry = eostudio_core::schema::file_entry_for_layout(
         schema,
@@ -1991,27 +2224,43 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     };
     for (index, handle) in state.layout_builds_checks.into_iter().enumerate() {
         ui[handle].set_checked(builds.contains(&BuildKind::ALL[index]));
-        ui[handle].set_enabled(true);
+        ui[handle].set_enabled(show_file_settings);
     }
-    ui[state.layout_file_edit].set_enabled(true);
-    ui[state.layout_split_edit].set_enabled(true);
-    let header_cells: Vec<Vec<String>> = layout
+    ui[state.layout_file_edit].set_enabled(show_file_settings);
+    ui[state.layout_split_edit].set_enabled(show_file_settings);
+    let mut header_cells: Vec<Vec<String>> = layout
         .header
-        .items
+        .fields
         .iter()
         .map(|item| {
+            let field = item
+                .field
+                .as_deref()
+                .and_then(|name| bound_fields.iter().find(|field| field.name == name));
+            let name = field
+                .map(crate::display::field_label)
+                .or_else(|| item.field.clone())
+                .unwrap_or_default();
             vec![
-                header_role_plain(item.role).to_owned(),
-                scalar_encoding_plain(item.encoding),
-                item.name.clone().unwrap_or_default(),
+                "Header field".to_owned(),
+                layout_encoding_plain(&item.encoding),
+                name,
             ]
         })
         .collect();
+    state.layout_header_field_count = header_cells.len();
+    header_cells.extend(layout.header.items.iter().map(|item| {
+        vec![
+            header_role_plain(item.role).to_owned(),
+            scalar_encoding_plain(item.encoding),
+            item.name.clone().unwrap_or_default(),
+        ]
+    }));
     ui[state.layout_header_grid].set_cells(header_cells);
     ui[state.layout_header_add_btn].set_enabled(true);
     ui[state.layout_header_remove_btn].set_enabled(!layout.header.items.is_empty());
     let mut rows = Vec::new();
-    flatten_layout(&layout.items, &schema.fields, &[], 0, &mut rows);
+    flatten_layout(&layout.items, bound_fields, &[], 0, &mut rows);
     state.layout_rows = rows;
     if let Some(selected) = &state.selected_layout_item
         && !state.layout_rows.iter().any(|meta| &meta.path == selected)
@@ -2090,8 +2339,34 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         }
     }
     let entries = count_phrase(layout.items.len(), "layout entry", "layout entries");
-    let header_entries = count_phrase(layout.header.items.len(), "header entry", "header entries");
+    let header_rows = layout.header.fields.len() + layout.header.items.len();
+    let header_entries = count_phrase(header_rows, "header entry", "header entries");
     ui[state.layout_summary].set_caption(format!("{entries} · {header_entries}"));
+    if layout.encodings.is_empty() {
+        ui[state.layout_encodings_summary].set_caption("");
+    } else {
+        let parts: Vec<String> = layout
+            .encodings
+            .iter()
+            .map(|(name, named)| {
+                let plain = name.replace('_', " ");
+                let plain = plain
+                    .chars()
+                    .enumerate()
+                    .map(|(index, ch)| {
+                        if index == 0 {
+                            ch.to_uppercase().collect::<String>()
+                        } else {
+                            ch.to_string()
+                        }
+                    })
+                    .collect::<String>();
+                format!("{plain}: {}", named_encoding_plain(&named.encoding))
+            })
+            .collect();
+        ui[state.layout_encodings_summary]
+            .set_caption(format!("Named encodings — {}", parts.join("; ")));
+    }
     let has_selected = state.selected_layout_item.is_some();
     ui[state.layout_up_btn].set_enabled(has_selected);
     ui[state.layout_down_btn].set_enabled(has_selected);
@@ -2101,9 +2376,12 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
 
 fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, project: &Project) {
     if state.sample_record_rows.is_empty() {
-        for (key, record) in sample_records(project, &state.table) {
-            let name = record_display_name(schema, &key, &record);
-            let thumb = record_icon(project, &state.table, &record);
+        for (key, record, name) in sample_entries(schema, project) {
+            let thumb = if schema.map.is_some() {
+                None
+            } else {
+                record_icon(project, &state.table, &record)
+            };
             state.sample_record_rows.push(SampleRecordRow {
                 key,
                 name,
@@ -2134,6 +2412,18 @@ fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     }
     let layout = state.sample_layout_name().map(str::to_owned);
     let record = state.sample_record.as_ref().and_then(|key| {
+        if schema.map.is_some() && schema.table == "maps" {
+            let lookup = |table: &str, key: &Key| {
+                project
+                    .lock
+                    .table(table)
+                    .and_then(|lock| lock.id_of(key))
+                    .or(Some(1))
+            };
+            let map = project.map_documents.get(key)?;
+            let numeric = map.refs_to_ids(schema, &lookup).ok()?;
+            return Some((key.clone(), numeric.to_record(schema)));
+        }
         if let Some(records) = project.tables.get(&state.table) {
             records
                 .get(key)
@@ -2150,17 +2440,21 @@ fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     });
     let encoded = match (layout.as_deref(), &record) {
         (Some(layout), Some((_, record))) => {
-            let record_with_ids = refs_to_ids(record, schema, &|table, key| {
-                project
-                    .lock
-                    .table(table)
-                    .and_then(|lock| lock.id_of(key))
-                    .or(Some(1))
-            });
-            match record_with_ids {
-                Ok(record_with_ids) => encode_sample(schema, layout, &record_with_ids)
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
+            if schema.map.is_some() && schema.table == "maps" {
+                encode_sample(schema, layout, record).map_err(|error| error.to_string())
+            } else {
+                let record_with_ids = refs_to_ids(record, schema, &|table, key| {
+                    project
+                        .lock
+                        .table(table)
+                        .and_then(|lock| lock.id_of(key))
+                        .or(Some(1))
+                });
+                match record_with_ids {
+                    Ok(record_with_ids) => encode_sample(schema, layout, &record_with_ids)
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                }
             }
         }
         (None, _) => Err("No layout defined".to_owned()),
@@ -2289,7 +2583,7 @@ fn draw_hex(ui: &mut Ui<Msg>, state: &SchemaDoc) {
 
 pub(super) fn layout_schema_doc(ui: &mut Ui<Msg>, state: &mut SchemaDoc, width: i32, height: i32) {
     let tab_size = |ui: &Ui<Msg>, tab: usize| -> (i32, i32) {
-        if let Some(rect) = ui.widget_rect(state.scrolls[tab]) {
+        if let Some(rect) = ui.widget_rect(state.tab_scroll(tab)) {
             (rect.width - 4, rect.height - 4)
         } else {
             ((width - 12).max(240), (height - 34).max(180))
@@ -2307,6 +2601,14 @@ pub(super) fn layout_schema_doc(ui: &mut Ui<Msg>, state: &mut SchemaDoc, width: 
     layout_enums(ui, state, sizes[TAB_ENUMS].0, sizes[TAB_ENUMS].1);
     layout_layouts(ui, state, sizes[TAB_LAYOUTS].0, sizes[TAB_LAYOUTS].1);
     layout_sample(ui, state, sizes[TAB_SAMPLE].0, sizes[TAB_SAMPLE].1);
+    if let Some(layers_state) = state.layers.as_ref() {
+        let scroll = state.scrolls.get(1).copied();
+        let (w, h) = scroll
+            .and_then(|scroll| ui.widget_rect(scroll))
+            .map(|rect| (rect.width - 4, rect.height - 4))
+            .unwrap_or(((width - 12).max(240), (height - 34).max(180)));
+        layers::layout(ui, layers_state, w, h);
+    }
 }
 
 macro_rules! set_bounds {
@@ -2421,7 +2723,34 @@ fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
 /// not, columns shrink toward their header widths so all headers stay visible
 /// without horizontal scrolling. Only if even the headers cannot fit does the
 /// grid scroll.
-fn fit_schema_grid_columns(
+fn shrink_columns(minimum: &[i32], usable: i32) -> Vec<i32> {
+    let count = minimum.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let total: i64 = minimum.iter().map(|width| i64::from(*width)).sum();
+    if total <= 0 || usable <= 0 {
+        return vec![1; count];
+    }
+    let usable = usable.max(count as i32);
+    let mut widths = Vec::with_capacity(count);
+    let mut assigned = 0i32;
+    for (col, width) in minimum.iter().enumerate() {
+        if col + 1 == count {
+            widths.push((usable - assigned).max(1));
+        } else {
+            let scaled = (i64::from(*width) * i64::from(usable) / total).max(1) as i32;
+            let scaled = scaled
+                .min(usable - assigned - (count - col - 1) as i32)
+                .max(1);
+            widths.push(scaled);
+            assigned += scaled;
+        }
+    }
+    widths
+}
+
+pub(super) fn fit_schema_grid_columns(
     ui: &mut Ui<Msg>,
     grid: Handle<Grid<Msg>>,
     grid_w: i32,
@@ -2441,12 +2770,21 @@ fn fit_schema_grid_columns(
         let header_width = ui.text_size(&caption, false).width + 14;
         minimum[col] = header_width.max(36);
         let mut cell_width = header_width;
+        let mut image_width = 0;
         for row in 0..rows {
+            if let Some(image) = ui[grid].cell_image(row, col) {
+                image_width = image_width.max(image.width() as i32);
+            }
             let text = ui[grid].cell(row, col);
             if text.is_empty() {
                 continue;
             }
             cell_width = cell_width.max(ui.text_size(&text, false).width + 10);
+        }
+        if image_width > 0 {
+            let needed = image_width + 16;
+            cell_width = cell_width.max(needed);
+            minimum[col] = minimum[col].max(needed);
         }
         *natural_width = cell_width.clamp(minimum[col], 520);
     }
@@ -2488,10 +2826,10 @@ fn fit_schema_grid_columns(
             }
             widths[widest_slack] += target_slack - assigned;
         } else {
-            widths = minimum.clone();
+            widths = shrink_columns(&minimum, usable);
         }
     } else {
-        widths = minimum.clone();
+        widths = shrink_columns(&minimum, usable);
     }
     for (col, width) in widths.into_iter().enumerate() {
         if ui[grid].columns()[col].get_width() != width {
@@ -2552,7 +2890,13 @@ fn layout_groups(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
 fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32) {
     let margin = 8;
     let full_w = (content_w - margin * 2).max(240);
-    let top_y = 4;
+    let offset = if state.enum_tile_link_visible { 22 } else { 0 };
+    let top_y = 4 + offset;
+    if state.enum_tile_link_visible {
+        set_bounds!(ui, state.enum_layers_link, margin, 4, full_w, 16);
+    } else {
+        set_bounds!(ui, state.enum_layers_link, 0, 0, 1, 1);
+    }
     let combo_w = (full_w * 28 / 100).clamp(120, 220);
     let choice_label_w = 68;
     let name_label_w = 40;
@@ -2623,8 +2967,8 @@ fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32)
         22,
     );
 
-    set_bounds!(ui, state.values_label, margin, 32, full_w, 14);
-    let add_y = 50;
+    set_bounds!(ui, state.values_label, margin, 32 + offset, full_w, 14);
+    let add_y = 50 + offset;
     let value_label_w = 42;
     let number_label_w = 56;
     let number_edit_w = 60;
@@ -2684,7 +3028,7 @@ fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32)
         22,
     );
 
-    let grid_y = 76;
+    let grid_y = 76 + offset;
     let bottom_h = (h - grid_y - 8 - 218 - 4).clamp(72, 140);
     let grid_h = (h - 4 - bottom_h - 8 - grid_y).max(80);
     set_bounds!(ui, state.values_grid, margin, grid_y, full_w, grid_h);
@@ -2787,20 +3131,45 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
         (full_w - combo_w - 8).max(60),
         16,
     );
-    let by = 26;
+    let has_encodings = !ui[state.layout_encodings_summary].caption().is_empty();
+    let by = if has_encodings { 46 } else { 26 };
+    if has_encodings {
+        set_bounds!(ui, state.layout_encodings_summary, margin, 25, full_w, 18,);
+    } else {
+        set_bounds!(ui, state.layout_encodings_summary, 0, 0, 1, 1);
+    }
     set_bounds!(ui, state.layout_up_btn, margin, by, 54, 22);
     set_bounds!(ui, state.layout_down_btn, margin + 58, by, 58, 22);
     set_bounds!(ui, state.layout_insert_btn, margin + 120, by, 62, 22);
     set_bounds!(ui, state.layout_remove_btn, margin + 186, by, 72, 22);
 
-    let grid_y = 50;
-    let total_space = (h - 4 - grid_y - 29 - 26).max(140);
+    let show_file_settings = !state.is_map_schema;
+    for handle in [
+        state.layout_file_label,
+        state.layout_split_label,
+        state.layout_builds_label,
+    ] {
+        ui[handle].set_visible(show_file_settings);
+    }
+    for handle in [state.layout_file_edit, state.layout_split_edit] {
+        ui[handle].set_visible(show_file_settings);
+    }
+    for handle in state.layout_builds_checks {
+        ui[handle].set_visible(show_file_settings);
+    }
+    let grid_y = by + 24;
+    let file_row_space = if show_file_settings { 26 } else { 0 };
+    let total_space = (h - 4 - grid_y - 29 - file_row_space).max(140);
     let min_main_h = 200;
     let min_header_h = 100;
     let header_grid_h = (total_space - min_main_h).clamp(min_header_h, 160);
     let grid_h = (total_space - header_grid_h).max(90);
     let file_row_y = grid_y + grid_h + 4;
-    let header_row_y = file_row_y + 26;
+    let header_row_y = if show_file_settings {
+        file_row_y + 26
+    } else {
+        file_row_y
+    };
     let header_grid_y = header_row_y + 25;
     let actual_header_grid_h = (h - 4 - header_grid_y).max(60);
     set_bounds!(ui, state.layout_grid, margin, grid_y, full_w, grid_h);

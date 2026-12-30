@@ -171,6 +171,10 @@ struct RawEntityLayer {
     #[serde(default)]
     requires: Option<Spanned<RawEntityRequirement>>,
     #[serde(default)]
+    marker_color: Option<Spanned<String>>,
+    #[serde(default)]
+    marker_glyph: Option<Spanned<String>>,
+    #[serde(default)]
     fields: Vec<Spanned<RawField>>,
 }
 
@@ -1917,6 +1921,34 @@ impl<'a> Validator<'a> {
                     }
                 }
             });
+            if let Some(color) = &raw.marker_color
+                && !is_hex_color(color.get_ref())
+            {
+                self.error(
+                    color.span(),
+                    format!("{path}.marker_color"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!(
+                            "marker_color `{}` must look like #rrggbb",
+                            color.get_ref()
+                        ),
+                    },
+                );
+            }
+            if let Some(glyph) = &raw.marker_glyph
+                && !valid_map_glyph(glyph.get_ref())
+            {
+                self.error(
+                    glyph.span(),
+                    format!("{path}.marker_glyph"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!(
+                            "marker_glyph `{}` must be one character or a symbol name",
+                            glyph.get_ref()
+                        ),
+                    },
+                );
+            }
             map.entity_layers.push(EntityLayerDef {
                 key,
                 label: raw.label.get_ref().clone(),
@@ -1924,6 +1956,14 @@ impl<'a> Validator<'a> {
                 stack: raw.stack.as_ref().is_some_and(|value| *value.get_ref()),
                 row_grouped,
                 requires,
+                marker_color: raw
+                    .marker_color
+                    .as_ref()
+                    .map(|value| value.get_ref().clone()),
+                marker_glyph: raw
+                    .marker_glyph
+                    .as_ref()
+                    .map(|value| value.get_ref().clone()),
                 fields,
                 span: Some(raw.key.span()),
             });
@@ -4443,6 +4483,28 @@ impl<'a> Validator<'a> {
             }
         }
     }
+}
+
+fn is_hex_color(text: &str) -> bool {
+    let Some(hex) = text.strip_prefix('#') else {
+        return false;
+    };
+    hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn valid_map_glyph(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut chars = trimmed.chars();
+    if chars.next().is_some() && chars.next().is_none() {
+        return true;
+    }
+    trimmed.len() <= 32
+        && trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn valid_resource_name(name: &str) -> bool {

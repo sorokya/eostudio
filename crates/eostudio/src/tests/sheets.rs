@@ -2199,3 +2199,692 @@ fn r4_libraries_sheet_import_allows_optional_empty_slot_and_mixed_frame_sizes() 
         );
     }
 }
+
+type SyntheticFrameColors = BTreeMap<(String, u32, usize), [u8; 4]>;
+
+fn synthetic_frame_color(counter: u64) -> [u8; 4] {
+    let r = 32 + (counter % 200) as u8;
+    let g = 32 + ((counter / 200) % 200) as u8;
+    let b = 32 + ((counter / 40_000) % 200) as u8;
+    [r, g, b, 255]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn put_synthetic_frame(
+    project: &mut Project,
+    colors: &mut SyntheticFrameColors,
+    counter: &mut u64,
+    file: &str,
+    entry_id: u32,
+    resource: u32,
+    width: u32,
+    height: u32,
+) {
+    let layout = gfx_sheet::resource_layout(file, entry_id, resource, width, height);
+    let mut image = Rgba8Image {
+        width,
+        height,
+        pixels: vec![0u8; (width * height * 4) as usize],
+    };
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&[0, 0, 0, 255]);
+    }
+    for frame in &layout.frames {
+        let color = synthetic_frame_color(*counter);
+        *counter += 1;
+        colors.insert((file.to_owned(), resource, frame.slice), color);
+        let seed = u64::from(resource) * 131 + frame.slice as u64 + 7;
+        let max_x = frame.rect.width.saturating_sub(2).clamp(1, 12) as u64;
+        let max_y = frame.rect.height.saturating_sub(2).clamp(1, 12) as u64;
+        let local_x = (1 + seed % max_x).min(u64::from(frame.rect.width.saturating_sub(1))) as u32;
+        let local_y =
+            (1 + (seed / 7) % max_y).min(u64::from(frame.rect.height.saturating_sub(1))) as u32;
+        let x = frame.rect.x + local_x;
+        let y = frame.rect.y + local_y;
+        let at = ((y * width + x) * 4) as usize;
+        image.pixels[at..at + 4].copy_from_slice(&color);
+    }
+    project
+        .gfx_insert_image(
+            file,
+            resource,
+            &image,
+            eostudio_egf::bitmap::BitmapFormat::default_new(),
+        )
+        .expect("insert synthetic frame bitmap");
+}
+
+fn synth_project_with_frames(
+    label: &str,
+) -> Option<(Harness<App>, TempDir, TestHooks, SyntheticFrameColors)> {
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project_dir).expect("project dir");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::from_preset("0.3.x", "Synthetic Frames").expect("preset");
+    let mut colors = BTreeMap::new();
+    let mut counter = 1u64;
+    let mut add_stride = |file: &str, entry_id: u32, width: u32, height: u32| {
+        for resource in gfx_lib::entry_resources(file, entry_id) {
+            put_synthetic_frame(
+                &mut project,
+                &mut colors,
+                &mut counter,
+                file,
+                entry_id,
+                resource,
+                width,
+                height,
+            );
+        }
+    };
+    add_stride("gfx009", 1, 32, 36);
+    add_stride("gfx011", 1, 32, 36);
+    add_stride("gfx013", 1, 32, 36);
+    add_stride("gfx015", 1, 32, 36);
+    add_stride("gfx017", 1, 32, 36);
+    add_stride("gfx017", 42, 32, 36);
+    add_stride("gfx019", 2, 32, 36);
+    add_stride("gfx019", 10, 32, 36);
+    add_stride("gfx021", 7, 24, 24);
+    add_stride("gfx021", 22, 24, 24);
+    add_stride("gfx024", 1, 40, 10);
+    add_stride("gfx025", 1, 68, 32);
+    add_stride("gfx023", 1, 16, 16);
+    // Character body sheets (resources 101..109) for a normal skin (0) and a
+    // kind skin (8).
+    for (resource, width, height) in [
+        (101, 72, 696),
+        (102, 416, 732),
+        (103, 192, 696),
+        (104, 72, 744),
+        (105, 96, 624),
+        (106, 96, 516),
+        (107, 100, 696),
+        (108, 143, 336),
+        (109, 96, 129),
+    ] {
+        for entry_id in [0, 8] {
+            put_synthetic_frame(
+                &mut project,
+                &mut colors,
+                &mut counter,
+                "gfx008",
+                entry_id,
+                resource,
+                width,
+                height,
+            );
+        }
+    }
+    project
+        .save(&NativeFs, &root)
+        .expect("save synthetic project");
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1400, 900).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    Some((h, temp, hooks, colors))
+}
+
+fn scene_contains_color(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    color: [u8; 4],
+) -> bool {
+    for sprite in &scene.sprites {
+        let Some(image) = source.pixels(sprite.src) else {
+            continue;
+        };
+        let (x0, y0, x1, y1) = match sprite.src_rect {
+            Some(rect) => (
+                rect.x.max(0) as u32,
+                rect.y.max(0) as u32,
+                (rect.x + rect.width).max(0).min(image.width as i32) as u32,
+                (rect.y + rect.height).max(0).min(image.height as i32) as u32,
+            ),
+            None => (0, 0, image.width, image.height),
+        };
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let at = ((y * image.width + x) * 4) as usize;
+                if image.pixels.get(at..at + 4) == Some(&color[..]) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn paint_mouse(kind: bevel::MouseKind, point: bevel::Point) -> bevel::MouseEvent {
+    bevel::MouseEvent {
+        kind,
+        position: point,
+        buttons: bevel::MouseButtons::default(),
+        modifiers: bevel::Modifiers::NONE,
+        clicks: 1,
+    }
+}
+
+#[test]
+fn r12_frame_labels_and_previews_draw_the_selected_frame_on_both_pages() {
+    let Some((mut h, _temp, _hooks, colors)) = synth_project_with_frames("r12-frame-proof") else {
+        return;
+    };
+    let entries: [(&str, u32); 15] = [
+        ("gfx009", 1),
+        ("gfx011", 1),
+        ("gfx013", 1),
+        ("gfx015", 1),
+        ("gfx017", 1),
+        ("gfx017", 42),
+        ("gfx019", 2),
+        ("gfx019", 10),
+        ("gfx021", 7),
+        ("gfx021", 22),
+        ("gfx008", 0),
+        ("gfx008", 8),
+        ("gfx024", 1),
+        ("gfx025", 1),
+        ("gfx023", 1),
+    ];
+    for (file, entry_id) in entries {
+        let sheet_key = DocKey::GfxSheet {
+            file: file.to_owned(),
+            id: entry_id,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(sheet_key.clone())));
+        h.paint();
+        h.paint();
+        // Turn animation off first.
+        h.send(Msg::Gfx(GfxMsg::SheetAction {
+            doc: sheet_key.clone(),
+            action: crate::msg::GfxSheetAction::ToggleAnimate,
+        }));
+        h.paint();
+        let frames = sheet_doc(&h, &sheet_key).frames.clone();
+        assert!(!frames.is_empty(), "{file} #{entry_id} has frames");
+        let paint_key = DocKey::GfxPaint {
+            file: file.to_owned(),
+            id: entry_id,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(paint_key.clone())));
+        h.paint();
+        h.paint();
+        for (index, frame) in frames.iter().enumerate() {
+            let info = eostudio_core::gfx_frames::frame_info(frame.role, entry_id);
+            assert_eq!(
+                frame.caption, info.caption,
+                "{file} #{entry_id} frame {index}"
+            );
+            if !info.used {
+                assert_eq!(frame.caption, "Not used by the game");
+            }
+            let expected = *colors
+                .get(&(file.to_owned(), frame.resource, frame.slice))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "missing synthetic color for {file} {} {}",
+                        frame.resource, frame.slice
+                    )
+                });
+            // Graphics/sheet page, animation off.
+            let (x, y, w, height) = sheet_doc(&h, &sheet_key).cell_rects[index];
+            h.send(Msg::Gfx(GfxMsg::SheetClick {
+                doc: sheet_key.clone(),
+                point: bevel::Point::new(x + w / 2, y + height / 2),
+                toggle: false,
+                range: false,
+            }));
+            h.paint();
+            {
+                let idx = doc_index(&h, &sheet_key);
+                let preview = h.app().documents[idx]
+                    .sheet
+                    .as_ref()
+                    .expect("sheet doc")
+                    .preview;
+                let scene = h.ui()[preview].renderer().scene().clone();
+                let source = h.app().bitmaps.as_ref().expect("source");
+                assert!(
+                    scene_contains_color(&scene, source, expected),
+                    "{file} #{entry_id} frame {index} ({}) sheet preview shows resource {}",
+                    frame.caption,
+                    frame.resource
+                );
+            }
+            // Paint page (including its game view), animation off.
+            {
+                let idx = doc_index(&h, &paint_key);
+                let center = h.app().documents[idx]
+                    .paint
+                    .as_ref()
+                    .expect("paint doc")
+                    .frame_cell_center(index)
+                    .expect("paint frame cell");
+                h.send(Msg::Paint(crate::msg::PaintMsg::ClientAction {
+                    doc: paint_key.clone(),
+                    action: crate::msg::ClientViewAction::Play(false),
+                }));
+                h.send(Msg::Paint(crate::msg::PaintMsg::FrameMouse {
+                    doc: paint_key.clone(),
+                    event: paint_mouse(bevel::MouseKind::Down(bevel::MouseButton::Left), center),
+                }));
+                h.paint();
+                let idx = doc_index(&h, &paint_key);
+                let view = h.app().documents[idx]
+                    .paint
+                    .as_ref()
+                    .expect("paint doc")
+                    .client_view;
+                let scene = h.ui()[view].renderer().scene().clone();
+                let source = h.app().bitmaps.as_ref().expect("source");
+                assert!(
+                    scene_contains_color(&scene, source, expected),
+                    "{file} #{entry_id} frame {index} ({}) paint game view shows resource {}",
+                    frame.caption,
+                    frame.resource
+                );
+            }
+            // Animation on: the cycle must contain the selected frame (and its
+            // facing) for both pages.
+            if info.mode == eostudio_core::gfx_frames::FrameMode::Actor
+                || matches!(
+                    info.mode,
+                    eostudio_core::gfx_frames::FrameMode::Effect { .. }
+                )
+            {
+                h.send(Msg::Gfx(GfxMsg::SheetAction {
+                    doc: sheet_key.clone(),
+                    action: crate::msg::GfxSheetAction::ToggleAnimate,
+                }));
+                h.paint();
+                let mut found_sheet = false;
+                for pass in 0..5u64 {
+                    h.send(Msg::Gfx(GfxMsg::SheetFrame {
+                        doc: sheet_key.clone(),
+                        since: Duration::from_millis(pass * 120),
+                    }));
+                    let idx = doc_index(&h, &sheet_key);
+                    let preview = h.app().documents[idx]
+                        .sheet
+                        .as_ref()
+                        .expect("sheet doc")
+                        .preview;
+                    let scene = h.ui()[preview].renderer().scene().clone();
+                    let source = h.app().bitmaps.as_ref().expect("source");
+                    if scene_contains_color(&scene, source, expected) {
+                        found_sheet = true;
+                        break;
+                    }
+                }
+                assert!(
+                    found_sheet,
+                    "{file} #{entry_id} frame {index} ({}) appears in the sheet animation cycle",
+                    frame.caption
+                );
+                // Turn sheet animation back off for the next frame.
+                h.send(Msg::Gfx(GfxMsg::SheetAction {
+                    doc: sheet_key.clone(),
+                    action: crate::msg::GfxSheetAction::ToggleAnimate,
+                }));
+                h.paint();
+
+                h.send(Msg::Paint(crate::msg::PaintMsg::ClientAction {
+                    doc: paint_key.clone(),
+                    action: crate::msg::ClientViewAction::Play(true),
+                }));
+                let mut found_paint = false;
+                for pass in 0..5u64 {
+                    h.send(Msg::Paint(crate::msg::PaintMsg::ClientEvent {
+                        doc: paint_key.clone(),
+                        event: crate::client_view::ClientViewEvent::Frame {
+                            since: Duration::from_millis(pass * 120),
+                        },
+                    }));
+                    let idx = doc_index(&h, &paint_key);
+                    let view = h.app().documents[idx]
+                        .paint
+                        .as_ref()
+                        .expect("paint doc")
+                        .client_view;
+                    let scene = h.ui()[view].renderer().scene().clone();
+                    let source = h.app().bitmaps.as_ref().expect("source");
+                    if scene_contains_color(&scene, source, expected) {
+                        found_paint = true;
+                        break;
+                    }
+                }
+                assert!(
+                    found_paint,
+                    "{file} #{entry_id} frame {index} ({}) appears in the paint animation cycle",
+                    frame.caption
+                );
+            }
+        }
+    }
+}
+
+fn blend_pixel(dst: &mut [u8], x: u32, y: u32, width: u32, color: [u8; 4]) {
+    let at = ((y * width + x) * 4) as usize;
+    if at + 4 > dst.len() {
+        return;
+    }
+    let a = u16::from(color[3]);
+    let inv = 255 - a;
+    for channel in 0..3 {
+        let value = color[channel];
+        dst[at + channel] =
+            ((u16::from(value) * a + u16::from(dst[at + channel]) * inv) / 255) as u8;
+    }
+    dst[at + 3] = 255;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_rgba(
+    dst: &mut [u8],
+    dst_w: u32,
+    dst_h: u32,
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    x: i32,
+    y: i32,
+    scale: u32,
+) {
+    let scale = scale.max(1);
+    for sy in 0..src_h {
+        for sx in 0..src_w {
+            let at = ((sy * src_w + sx) * 4) as usize;
+            if at + 4 > src.len() || src[at + 3] == 0 {
+                continue;
+            }
+            let color = [src[at], src[at + 1], src[at + 2], src[at + 3]];
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    let px = x + (sx * scale + dx) as i32;
+                    let py = y + (sy * scale + dy) as i32;
+                    if px >= 0 && py >= 0 && (px as u32) < dst_w && (py as u32) < dst_h {
+                        blend_pixel(dst, px as u32, py as u32, dst_w, color);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_caption(
+    dst: &mut [u8],
+    dst_w: u32,
+    dst_h: u32,
+    font: &bevel::Font,
+    text: &str,
+    x: i32,
+    y: i32,
+) {
+    let line = font.render_line(text, 8, false, bevel::Color::new(240, 240, 240, 255));
+    let rgba = line.rgba();
+    for sy in 0..line.height() {
+        for sx in 0..line.width() {
+            let at = ((sy * line.width() + sx) * 4) as usize;
+            if at + 4 > rgba.len() || rgba[at + 3] == 0 {
+                continue;
+            }
+            let px = x + sx as i32;
+            let py = y + sy as i32;
+            if px >= 0 && py >= 0 && (px as u32) < dst_w && (py as u32) < dst_h {
+                blend_pixel(
+                    dst,
+                    px as u32,
+                    py as u32,
+                    dst_w,
+                    [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn r12_frames_contact_sheets_real_data() {
+    let Some((h, _temp, _hooks, project)) = g1_import_project("r12-frames-sheets") else {
+        eprintln!("skipping r12_frames_contact_sheets_real_data: test data is missing");
+        return;
+    };
+    let Some(source) = h.app().bitmaps.clone() else {
+        return;
+    };
+    let root = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project open")
+        .path
+        .to_string_lossy()
+        .into_owned();
+    let ground = crate::iso_stage::ground_tile(&project, &source);
+    let font = bevel::Font::from_bytes(crate::fonts::FALLBACK).expect("bundled font");
+    let pick =
+        |file: &str, pred: &dyn Fn(u32) -> bool| -> Option<(u32, Vec<gfx_sheet::SheetFrame>)> {
+            let ids = project.gfx_ids(file);
+            let gfx = u16::try_from(gfx_lib::library_number(file)?).ok()?;
+            gfx_lib::group_entries(file, &ids)
+                .into_iter()
+                .find_map(|entry| {
+                    if !pred(entry.id) {
+                        return None;
+                    }
+                    let frames = gfx_sheet::sheet_frames(file, entry.id, &ids, &|resource| {
+                        source.size(BitmapRef::new(gfx, resource))
+                    });
+                    (!frames.is_empty()).then_some((entry.id, frames))
+                })
+        };
+    let sheets: Vec<(&str, &str, u32, Vec<gfx_sheet::SheetFrame>)> = {
+        let mut out: Vec<(&'static str, &'static str, u32, Vec<gfx_sheet::SheetFrame>)> =
+            Vec::new();
+        let mut add = |name: &'static str,
+                       file: &'static str,
+                       found: Option<(u32, Vec<gfx_sheet::SheetFrame>)>| {
+            if let Some((id, frames)) = found {
+                out.push((name, file, id, frames));
+            } else {
+                eprintln!("skipping contact sheet {name}: no real entry found");
+            }
+        };
+        add("hair", "gfx009", pick("gfx009", &|_| true));
+        add("hat", "gfx015", pick("gfx015", &|_| true));
+        add("armor", "gfx013", pick("gfx013", &|_| true));
+        add("boots", "gfx011", pick("gfx011", &|_| true));
+        add(
+            "weapon-melee",
+            "gfx017",
+            pick("gfx017", &|id| {
+                !eostudio_core::gfx_frames::is_ranged_weapon_graphic(id)
+            }),
+        );
+        add(
+            "weapon-ranged",
+            "gfx017",
+            pick("gfx017", &|id| {
+                eostudio_core::gfx_frames::is_ranged_weapon_graphic(id)
+            }),
+        );
+        add(
+            "shield-hand",
+            "gfx019",
+            pick("gfx019", &|id| {
+                !eostudio_core::gfx_frames::is_back_shield_graphic(id)
+            }),
+        );
+        add(
+            "shield-back",
+            "gfx019",
+            pick("gfx019", &|id| {
+                eostudio_core::gfx_frames::is_back_shield_graphic(id)
+            }),
+        );
+        add("body", "gfx008", pick("gfx008", &|id| id == 0));
+        add(
+            "npc",
+            "gfx021",
+            pick("gfx021", &|id| id == 7).or(pick("gfx021", &|_| true)),
+        );
+        add(
+            "effect",
+            "gfx024",
+            pick("gfx024", &|id| id == 1).or(pick("gfx024", &|_| true)),
+        );
+        add("spell-icon", "gfx025", pick("gfx025", &|_| true));
+        add(
+            "map-item",
+            "gfx023",
+            pick("gfx023", &|id| id == 1).or(pick("gfx023", &|_| true)),
+        );
+        out
+    };
+    const FRAME_COL: i32 = 120;
+    const PREVIEW_W: i32 = 160;
+    const PREVIEW_H: i32 = 140;
+    const CAPTION_H: i32 = 20;
+    let width = (FRAME_COL + PREVIEW_W + 12) as u32;
+    let row_h = PREVIEW_H + CAPTION_H + 4;
+    for (name, file, entry_id, frames) in sheets {
+        let height = (row_h * frames.len() as i32 + 4).max(32) as u32;
+        let mut sheet_pixels = vec![0u8; (width * height * 4) as usize];
+        for pixel in sheet_pixels.as_chunks_mut::<4>().0 {
+            pixel.copy_from_slice(&[45, 47, 54, 255]);
+        }
+        for (row, frame) in frames.iter().enumerate() {
+            let y0 = 2 + row as i32 * row_h;
+            // Vertical divider between the frame and its in-game preview.
+            for y in y0..(y0 + PREVIEW_H) {
+                blend_pixel(
+                    &mut sheet_pixels,
+                    FRAME_COL as u32 - 3,
+                    y as u32,
+                    width,
+                    [80, 84, 94, 255],
+                );
+            }
+            let info = eostudio_core::gfx_frames::frame_info(frame.role, entry_id);
+            let image = project
+                .gfx_load_image(&NativeFs, &root, file, frame.resource)
+                .ok()
+                .and_then(|raw| {
+                    let rgba = eostudio_render::Rgba8 {
+                        width: raw.width,
+                        height: raw.height,
+                        pixels: raw.pixels,
+                    };
+                    let x = frame.rect.x as i32;
+                    let y = frame.rect.y as i32;
+                    let mut crop = eostudio_render::Rgba8 {
+                        width: frame.rect.width,
+                        height: frame.rect.height,
+                        pixels: Vec::new(),
+                    };
+                    for row in 0..frame.rect.height {
+                        let start = (((y as u32 + row) * rgba.width + x as u32) * 4) as usize;
+                        let end = start + (frame.rect.width * 4) as usize;
+                        crop.pixels.extend_from_slice(rgba.pixels.get(start..end)?);
+                    }
+                    let pixel_key = if matches!(file, "gfx015" | "gfx016")
+                        && crop.width > 1
+                        && crop.height > 32
+                    {
+                        crop.pixel(1, 32).map(|p| [p[0], p[1], p[2]])
+                    } else {
+                        None
+                    };
+                    crate::gfx_preview::apply_key_and_backdrop(
+                        &mut crop,
+                        true,
+                        pixel_key,
+                        eostudio_core::gfx_lib::GraphicBackdrop::SeeThrough,
+                    );
+                    Some(crop)
+                });
+            if let Some(image) = image {
+                let max_w = (FRAME_COL - 8).max(1) as u32;
+                let max_h = (PREVIEW_H - 8).max(1) as u32;
+                let scale = (max_w / image.width.max(1))
+                    .min(max_h / image.height.max(1))
+                    .clamp(1, 6);
+                let dw = image.width * scale;
+                let dh = image.height * scale;
+                blit_rgba(
+                    &mut sheet_pixels,
+                    width,
+                    height,
+                    &image.pixels,
+                    image.width,
+                    image.height,
+                    4 + ((FRAME_COL - 8) - dw as i32) / 2,
+                    y0 + 4 + ((PREVIEW_H - 8) - dh as i32) / 2,
+                    scale,
+                );
+            }
+            if let Some(scene) = crate::gfx_preview::frame_preview_scene(
+                &source,
+                file,
+                entry_id,
+                Some(frame),
+                &info,
+                false,
+                0,
+                0,
+                ground,
+            ) {
+                let rendered = eostudio_render::rasterise(
+                    &scene,
+                    &source,
+                    220,
+                    200,
+                    eostudio_render::Camera::identity(),
+                );
+                let mut scaled = vec![0u8; (PREVIEW_W * PREVIEW_H * 4) as usize];
+                for y in 0..PREVIEW_H {
+                    for x in 0..PREVIEW_W {
+                        let sx = x * 220 / PREVIEW_W;
+                        let sy = y * 200 / PREVIEW_H;
+                        let from = ((sy * 220 + sx) * 4) as usize;
+                        let to = ((y * PREVIEW_W + x) * 4) as usize;
+                        scaled[to..to + 4].copy_from_slice(&rendered.pixels[from..from + 4]);
+                    }
+                }
+                blit_rgba(
+                    &mut sheet_pixels,
+                    width,
+                    height,
+                    &scaled,
+                    PREVIEW_W as u32,
+                    PREVIEW_H as u32,
+                    FRAME_COL + 3,
+                    y0,
+                    1,
+                );
+            }
+            draw_caption(
+                &mut sheet_pixels,
+                width,
+                height,
+                &font,
+                &format!("{} (resource {})", frame.caption, frame.resource),
+                4,
+                y0 + PREVIEW_H + 3,
+            );
+        }
+        let image = Rgba8Image::new(width, height, sheet_pixels).expect("contact sheet image");
+        let png = encode_png(&image).expect("encode contact sheet");
+        let path = review_dir().join(format!("r12-bugs-frames-{name}.png"));
+        fs::write(&path, png).expect("write contact sheet");
+        eprintln!("contact sheet: {}", path.display());
+    }
+}

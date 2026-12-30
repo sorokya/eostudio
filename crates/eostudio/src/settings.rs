@@ -260,6 +260,10 @@ pub struct Settings {
     /// Remembered Export Interface choices per canonical project path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_gui_exports: BTreeMap<String, GuiExportSettings>,
+    /// Output folders outside the project that the user allowed builds into,
+    /// keyed by canonical project folder then canonical output folder.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub build_output_consents: BTreeMap<String, BTreeSet<String>>,
     /// Remembered recent documents per canonical project path, most recent
     /// first (encoded with `documents::encode_document_key`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -336,6 +340,7 @@ impl Default for Settings {
             default_projects_folder: String::new(),
             default_import_folder: String::new(),
             default_export_folder: String::new(),
+            build_output_consents: BTreeMap::new(),
             project_recent_documents: BTreeMap::new(),
             recent_documents_revision: 0,
             theme: default_theme_name(),
@@ -510,6 +515,22 @@ impl Settings {
             .unwrap_or_else(|_| path.to_path_buf())
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// Whether the user allowed builds into `output` for `project`.
+    pub fn build_output_allowed(&self, project: &str, output: &str) -> bool {
+        self.build_output_consents
+            .get(project)
+            .is_some_and(|outputs| outputs.contains(output))
+    }
+
+    /// Remembers that builds into `output` are allowed for `project`.
+    /// Returns whether anything changed.
+    pub fn allow_build_output(&mut self, project: &str, output: &str) -> bool {
+        self.build_output_consents
+            .entry(project.to_owned())
+            .or_default()
+            .insert(output.to_owned())
     }
 
     /// The sorted short item hashes the user declined for `project`.

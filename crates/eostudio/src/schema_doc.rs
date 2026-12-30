@@ -7,6 +7,7 @@
 //! edits confirm first, type/bounds changes list failing records with links and
 //! refuse, and schema validation errors land in Problems with file and line.
 
+pub(crate) mod layers;
 mod ui;
 
 use std::collections::HashMap;
@@ -198,6 +199,9 @@ pub(crate) struct AddFieldDialog {
     pub ref_options: Vec<(String, String)>,
     pub group_options: Vec<(String, String)>,
     pub store_options: Vec<(String, String)>,
+    /// When set, the dialog adds a field to this map object layer instead of
+    /// the schema's top-level header fields.
+    pub layer: Option<String>,
 }
 
 /// State and widgets of one `schema/<table>.toml` document.
@@ -206,10 +210,13 @@ pub struct SchemaDoc {
     pub doc: DocKey,
     pub root: Handle<Panel>,
     pub pages: Handle<PageControl<Msg>>,
+    pub is_map_schema: bool,
+    pub tab_captions: Vec<&'static str>,
     #[allow(dead_code)]
-    pub sheets: [Handle<TabSheet>; 5],
+    pub sheets: Vec<Handle<TabSheet>>,
     #[allow(dead_code)]
-    pub scrolls: [Handle<ScrollBox>; 5],
+    pub scrolls: Vec<Handle<ScrollBox>>,
+    pub layers: Option<layers::LayersState>,
     pub width: i32,
     pub height: i32,
     pub active_tab: usize,
@@ -253,6 +260,8 @@ pub struct SchemaDoc {
     pub remove_group_btn: Handle<Button<Msg>>,
 
     // Enums tab.
+    pub enum_layers_link: Handle<LinkLabel<Msg>>,
+    pub enum_tile_link_visible: bool,
     pub enum_pick_label: Handle<Label>,
     pub enum_combo: Handle<ComboBox<Msg>>,
     pub enum_name_label: Handle<Label>,
@@ -301,6 +310,11 @@ pub struct SchemaDoc {
     pub layout_names: Vec<String>,
     pub selected_layout: usize,
     pub layout_summary: Handle<Label>,
+    /// Plain summary of the selected layout's named text encodings.
+    pub layout_encodings_summary: Handle<Label>,
+    /// Number of read-only field-bound rows shown above File Footer/Magic
+    /// items in the layout header grid.
+    pub layout_header_field_count: usize,
     pub layout_grid: Handle<Grid<Msg>>,
     pub layout_rows: Vec<LayoutRowMeta>,
     pub selected_layout_item: Option<Vec<usize>>,
@@ -1281,6 +1295,7 @@ pub(crate) fn stored_layout_label(layout: &str) -> String {
     match layout {
         "vanilla" => "Vanilla".to_owned(),
         "deep" => "Deep".to_owned(),
+        "emf" => "Map (EMF)".to_owned(),
         other => crate::display::title_case_label(&other.replace('_', " ")),
     }
 }
@@ -1500,14 +1515,29 @@ pub(crate) fn build_schema_document(
     table: &str,
     project: &Project,
     thumbs: Option<&ThumbService>,
+    bitmaps: Option<&crate::bitmap_source::AppBitmapSource>,
 ) -> SchemaDoc {
-    let mut state = ui::build(ui, root, doc_key, table, project, thumbs);
+    let mut state = ui::build(ui, root, doc_key, table, project, thumbs, bitmaps);
     if let Some(schema) = project.schema(table) {
         ui::refresh_all(ui, &mut state, schema, project);
     }
     let (width, height) = (state.width, state.height);
     ui::layout_schema_doc(ui, &mut state, width, height);
     state
+}
+
+impl SchemaDoc {
+    /// Scroll box handle for a semantic non-map tab index (TAB_FIELDS,
+    /// TAB_GROUPS, TAB_ENUMS, TAB_LAYOUTS, TAB_SAMPLE); maps insert Layers
+    /// after Fields.
+    pub(crate) fn tab_scroll(&self, tab: usize) -> Handle<ScrollBox> {
+        let index = if self.is_map_schema && tab >= TAB_GROUPS {
+            tab + 1
+        } else {
+            tab
+        };
+        self.scrolls.get(index).copied().unwrap_or(self.scrolls[0])
+    }
 }
 
 pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg) {
@@ -1543,8 +1573,35 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
             let Some(state) = schema_doc_mut(app, &doc) else {
                 return;
             };
-            state.active_tab = index.min(TAB_CAPTIONS.len() - 1);
+            state.active_tab = index.min(state.tab_captions.len().saturating_sub(1));
             ui[state.pages].set_active_page(state.active_tab);
+            if state.tab_captions.get(state.active_tab) == Some(&"Layers")
+                && let Some(list) = state.layers.as_ref().map(|layers| layers.list)
+            {
+                ui.focus(list);
+            }
+        }
+        SchemaMsg::OpenLayers { doc } => {
+            let Some(state) = schema_doc_mut(app, &doc) else {
+                return;
+            };
+            let tab = state
+                .tab_captions
+                .iter()
+                .position(|caption| *caption == "Layers")
+                .unwrap_or(1)
+                .min(state.tab_captions.len().saturating_sub(1));
+            state.active_tab = tab;
+            ui[state.pages].set_active_page(tab);
+            if let Some(layers) = state.layers.as_mut()
+                && let Some(row) = layers
+                    .rows
+                    .iter()
+                    .position(|row| row.kind == layers::LayerKind::TileTypes)
+            {
+                layers.selected = Some(layers.rows[row].clone());
+            }
+            refresh_schema_doc(app, ui, &doc);
         }
         SchemaMsg::SelectField { doc, row } => {
             let Some(state) = schema_doc_mut(app, &doc) else {
@@ -1829,6 +1886,69 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
                 state.pending = None;
             }
             app.open_record_ref(ui, &table, &key);
+        }
+        SchemaMsg::LayerSelect { doc, row } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::Select(row));
+        }
+        SchemaMsg::LayerSetting { doc, key, value } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::Setting { key, value });
+        }
+        SchemaMsg::LayerAction { doc, action } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::Action(action));
+        }
+        SchemaMsg::LayerFieldSelect { doc, row } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::FieldSelect(row));
+        }
+        SchemaMsg::LayerFieldCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            layers::handle_message(
+                app,
+                ui,
+                &doc,
+                layers::LayerMsg::FieldCell { row, col, text },
+            );
+        }
+        SchemaMsg::LayerFieldDetail { doc, key, text } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::FieldDetail { key, text });
+        }
+        SchemaMsg::LayerDialogOption { doc, key, value } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::DialogOption { key, value });
+        }
+        SchemaMsg::LayerDialogResult { doc, result } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::DialogResult(result));
+        }
+        SchemaMsg::LayerTileCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::TileCell { row, col, text });
+        }
+        SchemaMsg::LayerTileSelect { doc, row, col } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::TileSelect { row, col });
+        }
+        SchemaMsg::LayerColorPick { doc, target } => {
+            layers::open_color_picker(app, ui, &doc, &target);
+        }
+        SchemaMsg::LayerIconPick { doc } => {
+            layers::open_icon_picker(app, ui, &doc);
+        }
+        SchemaMsg::LayerSymbolPick { doc, target } => {
+            layers::open_symbol_picker(app, ui, &doc, &target);
+        }
+        SchemaMsg::LayerSymbolSelect { doc, row } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::SymbolSelect { row });
+        }
+        SchemaMsg::LayerSymbolLetter { doc, text } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::SymbolLetter { text });
+        }
+        SchemaMsg::LayerSymbolResult { doc, result } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::SymbolResult(result));
         }
     }
 }
@@ -3195,7 +3315,17 @@ fn add_field_dialog_error(dialog: &AddFieldDialog, schema: &Schema) -> Option<St
         return Some("Choose where to add the field.".to_owned());
     }
     let parent = add_field_parent_path(dialog);
-    let scope_fields = if parent.is_empty() {
+    let layer_fields = dialog
+        .layer
+        .as_deref()
+        .and_then(|key| schema.entity_layer(key))
+        .map(|layer| layer.fields.as_slice());
+    let scope_fields = if let Some(layer_fields) = layer_fields {
+        if !parent.is_empty() {
+            return Some("Choose where to add the field.".to_owned());
+        }
+        Some(layer_fields)
+    } else if parent.is_empty() {
         Some(schema.fields.as_slice())
     } else {
         locate_field_list(&schema.fields, &parent).map(Vec::as_slice)
@@ -3265,6 +3395,24 @@ fn refresh_add_field_dialog(ui: &mut Ui<Msg>, dialog: &AddFieldDialog, schema: &
 }
 
 fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    open_add_field_dialog_for(app, ui, doc_key, None);
+}
+
+pub(crate) fn open_layer_add_field_dialog(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    layer_key: &str,
+) {
+    open_add_field_dialog_for(app, ui, doc_key, Some(layer_key.to_owned()));
+}
+
+fn open_add_field_dialog_for(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    layer: Option<String>,
+) {
     let Some(table) = schema_table(doc_key) else {
         return;
     };
@@ -3286,15 +3434,27 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
     let ref_options = field_table_options(&project);
     let group_options = field_group_options(&schema);
     let store_options = field_store_options(&project, &schema);
-    let parent_options = add_field_parent_options(&schema);
-    let default_parent = selected_add_field_parent(&schema, selected_path.as_ref());
+    let parent_options = if layer.is_some() {
+        vec![(String::new(), "Top level".to_owned())]
+    } else {
+        add_field_parent_options(&schema)
+    };
+    let default_parent = if layer.is_some() {
+        String::new()
+    } else {
+        selected_add_field_parent(&schema, selected_path.as_ref())
+    };
     let default_type = WHOLE_NUMBER_OPTIONS[0].0.to_owned();
     let default_ref = String::new();
     let default_group = group_options
         .first()
         .map(|(value, _)| value.clone())
         .unwrap_or_else(|| "General".to_owned());
-    let default_store = String::new();
+    let default_store = if layer.is_some() {
+        eostudio_core::schema_edit::map_layout_format(&schema).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let width = 560;
     let height = 340;
     let doc_for_result = doc_key.clone();
@@ -3479,6 +3639,7 @@ fn open_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         ref_options,
         group_options,
         store_options,
+        layer,
     };
     refresh_add_field_dialog(ui, &dialog, &schema);
     if let Some(state) = schema_doc_mut(app, doc_key) {
@@ -3623,6 +3784,50 @@ fn finish_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, re
         default: None,
         span: None,
     };
+    let layout = (!dialog.store_value.is_empty()).then(|| dialog.store_value.clone());
+    if let Some(layer_key) = &dialog.layer {
+        let position = schema
+            .entity_layer(layer_key)
+            .map(|layer| layer.fields.len())
+            .unwrap_or(0);
+        let command = with_project_command(app, &table, |project, _table| {
+            SchemaCommand::add_entity_field(
+                project,
+                layer_key,
+                position,
+                field.clone(),
+                None,
+                layout.clone(),
+            )
+        });
+        match command {
+            Ok(command) => {
+                let new_path = SchemaFieldPath::new(&name);
+                run_command(
+                    app,
+                    ui,
+                    doc_key,
+                    &table,
+                    command,
+                    "add field",
+                    move |state| {
+                        if let Some(layers) = state.layers.as_mut() {
+                            layers.selected_field = Some(new_path);
+                        }
+                        state.selected_layout_item = None;
+                    },
+                );
+                if let Some(layers) =
+                    schema_doc_mut(app, doc_key).and_then(|state| state.layers.as_mut())
+                {
+                    layers.last_added_field = Some(name);
+                }
+                refresh_schema_doc(app, ui, doc_key);
+            }
+            Err(error) => status::set_message(ui, app.status, error),
+        }
+        return;
+    }
     let parent = add_field_parent_path(&dialog);
     let position = if parent.is_empty() {
         schema.fields.len()
@@ -3631,7 +3836,6 @@ fn finish_add_field_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, re
             .map(Vec::len)
             .unwrap_or(0)
     };
-    let layout = (!dialog.store_value.is_empty()).then(|| dialog.store_value.clone());
     let command = with_project_command(app, &table, |project, table| {
         SchemaCommand::add_field_with_layout(
             project,
@@ -5029,8 +5233,14 @@ fn layout_header_add(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         return;
     };
     let index = schema_doc_mut(app, doc_key)
-        .and_then(|state| ui[state.layout_header_grid].caret())
-        .map(|(row, _)| (row + 1).min(len))
+        .map(|state| {
+            let fields = state.layout_header_field_count;
+            ui[state.layout_header_grid]
+                .caret()
+                .map(|(row, _)| row.saturating_sub(fields) + 1)
+                .unwrap_or(len)
+                .min(len)
+        })
         .unwrap_or(len);
     let item = HeaderItem {
         name: None,
@@ -5065,13 +5275,20 @@ fn layout_header_remove(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
     else {
         return;
     };
-    let Some(index) = schema_doc_mut(app, doc_key)
-        .and_then(|state| ui[state.layout_header_grid].caret())
-        .map(|(row, _)| row)
-    else {
+    let Some((row, fields)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        let fields = state.layout_header_field_count;
+        ui[state.layout_header_grid]
+            .caret()
+            .map(|(row, _)| (row, fields))
+    }) else {
         status::set_message(ui, app.status, "Select a header item to remove");
         return;
     };
+    if row < fields {
+        status::set_message(ui, app.status, "Header fields are edited on the Fields tab");
+        return;
+    }
+    let index = row - fields;
     let command = with_project_command(app, &table, |project, table| {
         SchemaCommand::remove_layout_header_item(project, table, &format, index)
     });
@@ -5107,6 +5324,15 @@ fn layout_header_cell_edit(
     else {
         return;
     };
+    let field_rows = schema_doc_mut(app, doc_key)
+        .map(|state| state.layout_header_field_count)
+        .unwrap_or(0);
+    if row < field_rows {
+        status::set_message(ui, app.status, "Header fields are edited on the Fields tab");
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let row = row - field_rows;
     let Some(mut item) = app
         .open
         .as_ref()

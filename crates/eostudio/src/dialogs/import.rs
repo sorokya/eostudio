@@ -11,7 +11,7 @@ use bevel::{
     FileFilter, FileView, FormId, Handle, Label, ListItem, ListView, ModalResult, Point,
     ProgressBar, RadioButton, Rect, Ui,
 };
-use eostudio_core::project::Project;
+use eostudio_core::project::{Fs, LinkStatus, NativeFs, Project};
 use eostudio_core::schema::presets;
 use eostudio_formats::import_flow::{
     DataSetId, DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
@@ -510,11 +510,23 @@ fn scan_folder(
         }
     };
     entries.sort();
+    let root_text = root.to_string_lossy().into_owned();
     for path in entries {
         if path
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with(".eostudio-tmp-"))
         {
+            continue;
+        }
+        let path_text = path.to_string_lossy();
+        if matches!(
+            NativeFs.link_status(&root_text, &path_text),
+            Ok(LinkStatus::Outside)
+        ) {
+            errors.push(format!(
+                "{} leads outside the chosen folder and was not read.",
+                path.display()
+            ));
             continue;
         }
         let metadata = match std::fs::metadata(&path) {

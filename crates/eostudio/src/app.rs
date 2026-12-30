@@ -2914,6 +2914,27 @@ impl App {
     /// their folder, and nothing ever runs through a command shell. Under
     /// tests this only logs so no window is spawned on the build host.
     pub(crate) fn open_external_path(&mut self, ui: &mut Ui<Msg>, path: &str, file: bool) {
+        if let Some(open) = self.open.as_ref() {
+            let root = open.path.to_string_lossy().into_owned();
+            let under_project = path == root
+                || path.starts_with(&format!("{root}/"))
+                || path.starts_with(&format!("{root}\\"))
+                || !Path::new(path).is_absolute();
+            if under_project {
+                let full = if Path::new(path).is_absolute() {
+                    path.to_owned()
+                } else {
+                    format!("{root}/{path}")
+                };
+                if eostudio_core::project::path_is_outside(&NativeFs, &root, &full) {
+                    let message =
+                        "Did not open it: it leads outside the project and was not read".to_owned();
+                    self.log_output(ui, message.clone());
+                    status::set_message(ui, self.status, message);
+                    return;
+                }
+            }
+        }
         let (actual, target) = if file {
             if crate::external_open::can_open_file(path) {
                 (path.to_owned(), crate::external_open::OpenTarget::File)
@@ -4876,6 +4897,7 @@ impl App {
                 &table,
                 &open.project,
                 self.ref_ui.service(),
+                self.bitmaps.as_ref(),
             );
             let mut document = Document::new(key.clone(), panel, None, None, None);
             document.preview = preview;
@@ -8345,6 +8367,7 @@ impl App {
                 let view = map_doc::view_state(state);
                 if let Some(schema) = open.project.map_schema() {
                     crate::map_edit::layers::ensure_state(state, schema, &view, Some(map));
+                    state.edit.ensure_defaults(&open.project, schema);
                     crate::map_edit::layers::refresh_rows(ui, state);
                 }
                 map_doc::refresh(ui, state, map, &open.project, source);
@@ -8455,6 +8478,7 @@ impl App {
                 let view = map_doc::view_state(state);
                 if let Some(schema) = open.project.map_schema() {
                     crate::map_edit::layers::ensure_state(state, schema, &view, Some(map));
+                    state.edit.ensure_defaults(&open.project, schema);
                 }
                 crate::map_edit::layers::refresh_rows(ui, state);
                 map_doc::refresh(ui, state, map, &open.project, source);
@@ -8640,6 +8664,18 @@ impl App {
                     }
                 )
             });
+        if effects
+            .iter()
+            .any(|effect| matches!(effect, ProjectEffect::SchemaChanged { .. }))
+            && let Some(schema) = self
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema())
+                .cloned()
+            && let Some(source) = self.bitmaps.as_ref()
+        {
+            source.set_map_schema(schema);
+        }
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;

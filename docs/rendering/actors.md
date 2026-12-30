@@ -687,6 +687,41 @@ Note row 21 is `(21,6)` and resource `S+1` in 0.3.29K; 0.0.28 used `(18,6)` and 
 
 `kind_skin` is true for exactly 8, 9 and 11 (`K/Sys_players.cpp:587-588`); `GetKindFrameRect(G, column, skin)` selects row 0 for 8, row 1 for 9, row 2 for 11, and columns 0..3, each 24x43 (`K/Gfx_global_sprites.cpp:260-274`). All kind layers use gfx008 resource 109 (`BodyBitmap_KindSheet`, `K/Gfxprotection.h:97`). Front layers are drawn early (before body); back layers are drawn late (after hat/armor) except the attack back layers are after the late hair block. Offsets and crops are in the action tables above and at: stand `K/Sys_players.cpp:602-605,657-660,670-673`; chair `696-698,748-751`; floor `752-755,810-813`; walk `835-841,952-958,982-988,1008-1014,1119-1125,1147-1156`; attack front `1176-1187`, back `1302-1310,1332-1340,1427-1435`; cast `1456-1459,1512-1515,1527-1530`.
 
+#### 2.3.7 Which sheet offsets the client actually draws
+
+The layer tables above reuse a few resources across actions. For captions,
+frame previews and tooltips these are the only offsets the 0.3.29K client ever
+draws for each graphic type:
+
+- **Hair** (`gfx009`/`gfx010`, stride 40 = 10 colours x 4 frames): offsets 0/2
+  are the front/back base layers `H`/`H+2`, and 1/3 the front/back top layers
+  `H+1`/`H+3`. All four are reused in every action (`K/Sys_players.cpp:589-1538`).
+- **Hats** (`gfx015`/`gfx016`, stride 10): only `T` (offset 0, front) and `T+2`
+  (offset 2, back) are drawn, in every action. Offsets 1 and 3-9 are never
+  used (`K/Sys_players.cpp:649-652`, and the matching hat calls in every block).
+- **Boots** (stride 40): offsets 0-15 (stand 0/1, walk 2-9, attack 2 10/11,
+  chair sit 12/13, floor sit 14/15); 16-39 are unused. Offsets 0/1 are also
+  reused in Attack 1 and Cast; 10/11 are also used by the ranged attack.
+- **Armor** (stride 50): offsets 0-21 (stand, walk, cast 10/11, attack 12-15,
+  chair 16/17, floor 18/19, ranged 20/21); 22-49 are unused.
+- **Weapons** (stride 100): a non-ranged weapon draws offsets 0-16 (stand/walk/
+  cast/melee attack 1/2 and the top layer 16); offsets 17/18 (ranged attack) and
+  19-99 are unused. A ranged weapon (`IsRangedWeapon`: graphics 42, 43, 49, 50,
+  58, 73) draws offsets 0-11 for stand/walk/cast plus 17/18 for the ranged
+  attack; offsets 12-16 and 19-99 are never shown because the ranged attack
+  branch never blits slots 5/6 (`K/Gfx_global_sprites.cpp:484-541`).
+- **Shields** (stride 50, normal): offsets 0-15 (stand, walk, cast, attack 1/2);
+  16-49 are unused. A back-worn shield (graphics 10, 11, 14, 15, 16, 18, 19)
+  reuses only offsets 0/1 for standing, walking, casting and sitting (front and
+  back sheets) and 2/3 for the front and rear view in every attack; its offsets
+  4-49 are unused (`K/Sys_players.cpp:582-586,606-669,695-809,835-988,1165-1536`).
+- **NPCs** (`gfx021`, stride 40): offsets 0-17 (stand 0/2, idle 1/3 only when
+  `has_idle_animation[g-1]` is set, walk 4-11, attack 12-15, alt attack 16/17);
+  offsets 18-39 are never loaded (`K/Gfx_mapnpcs.cpp:78-152`).
+- **Effects** (`gfx024`, stride 3): offsets 0/1/2 are the base, blend and solid
+  layers; a layer is loaded and drawn only when the magic mapper enables it
+  (`K/Gfx_effect.cpp:79-105`, `K/Sys_magicmap.cpp:119-169`).
+
 ### 2.4 Final player blit: destination rect, mirror, clipping, depth
 
 `SpriteGlobalGraphics::DrawPlayer` computes the full-screen anchor (`K/Gfx_global_sprites.cpp:464-477`; the same formula is in 0.0.28 at `V/Gfx_sprites.cpp:495-498`):

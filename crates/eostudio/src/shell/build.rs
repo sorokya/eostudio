@@ -10,8 +10,8 @@ use std::time::Instant;
 use bevel::{MessageButtons, MessageIcon, ModalResult, Ui};
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{
-    DirEntry, Fs, FsError, Manifest, NativeFs, Project, Target, TargetFormat, create_project_files,
-    ordered_target_names,
+    DirEntry, Fs, FsError, Manifest, NativeFs, OutsideOutput, Project, Target, TargetFormat,
+    check_project_output, create_project_files, ordered_target_names, output_folder_key,
 };
 use eostudio_core::schema::presets;
 use eostudio_core::validate;
@@ -92,12 +92,24 @@ pub struct TargetBuildStatus {
     pub outcome: String,
 }
 
+/// A build request waiting for the user to allow an output folder outside the
+/// project.
+#[derive(Debug, Clone)]
+pub struct PendingOutsideBuild {
+    pub request: JobRequest,
+    pub allow_errors: bool,
+    pub is_export: bool,
+    pub approvals: Vec<(String, String)>,
+}
+
 /// App-side state of the background build/import/export workflows.
 #[derive(Debug, Default)]
 pub struct BuildState {
     pub next_token: u64,
     pub active_request: Option<(JobRequest, bool)>,
     pub pending_override: Option<(JobRequest, bool)>,
+    pub pending_outside: Option<PendingOutsideBuild>,
+    pub outside_form: Option<bevel::FormId>,
     pub active_token: Option<u64>,
     /// Open-project generation a build/export job belongs to (None for imports).
     pub active_generation: Option<u64>,
@@ -142,6 +154,8 @@ impl BuildState {
             self.active_generation = None;
             self.active_cancel = None;
         }
+        self.pending_outside = None;
+        self.outside_form = None;
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
@@ -894,6 +908,86 @@ impl App {
                     |_| Msg::Work(WorkMsg::BuildOverrideResult(ModalResult::Cancel)),
                 );
             }
+            return None;
+        }
+        let mut outside: Vec<OutsideOutput> = Vec::new();
+        let mut approvals: Vec<(String, String)> = Vec::new();
+        let mut refused: Option<String> = None;
+        {
+            let project_root = open.path.to_string_lossy().into_owned();
+            let project_key = crate::settings::Settings::project_key(&open.path);
+            let mut seen = BTreeSet::new();
+            let targets: Vec<(String, &Target)> = match &request {
+                JobRequest::Targets(names) => names
+                    .iter()
+                    .filter_map(|name| {
+                        open.project
+                            .manifest
+                            .targets
+                            .get(name)
+                            .map(|target| (name.clone(), target))
+                    })
+                    .collect(),
+                JobRequest::Export { label, target } => vec![(label.clone(), target)],
+            };
+            for (_name, target) in targets {
+                match check_project_output(&open.project, &project_root, &target.output) {
+                    Err(error) => {
+                        refused = Some(error.message().to_owned());
+                        break;
+                    }
+                    Ok(None) => continue,
+                    Ok(Some(_)) if is_export => continue,
+                    Ok(Some(folder)) => {
+                        let output_key = output_folder_key(&folder.path);
+                        if self
+                            .settings
+                            .build_output_allowed(&project_key, &output_key)
+                        {
+                            continue;
+                        }
+                        approvals.push((project_key.clone(), output_key));
+                        if seen.insert(folder.display.clone()) {
+                            outside.push(folder);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(message) = refused {
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, "Output folder refused");
+            if is_export {
+                if let Some(dialog) = self.export_dialog.as_mut() {
+                    dialog.running = false;
+                    dialog.job_token = None;
+                    dialog.last_error = message.clone();
+                    ui[dialog.status_label].set_caption(message);
+                    ui[dialog.ok].set_enabled(true);
+                }
+            } else {
+                ui.message_box(
+                    self.form,
+                    &message,
+                    "Build",
+                    MessageIcon::Error,
+                    MessageButtons::Ok,
+                    |_| Msg::Work(WorkMsg::BuildOverrideResult(ModalResult::Cancel)),
+                );
+            }
+            return None;
+        }
+        if !outside.is_empty() {
+            let message = crate::dialogs::output_consent::output_consent_message(&outside);
+            let form =
+                crate::dialogs::output_consent::show_output_consent_dialog(ui, self.form, &message);
+            self.build_state.outside_form = Some(form);
+            self.build_state.pending_outside = Some(PendingOutsideBuild {
+                request,
+                allow_errors,
+                is_export,
+                approvals,
+            });
             return None;
         }
         let project = (*open.project).clone();

@@ -1100,6 +1100,12 @@ fn base_default_for_field(field: &Field, schema: &Schema) -> Value {
     default_for_type(&field.ty, schema)
 }
 
+/// The schema default value for one field (used for fields missing from older
+/// documents, such as a newly added map header field).
+pub(crate) fn field_default_value(field: &Field, schema: &Schema) -> Value {
+    base_default_for_field(field, schema)
+}
+
 /// Builds the blank/default record for a schema, including default reference
 /// values (`Value::Ref(RefValue::None)` for reference fields).
 pub fn default_record(schema: &Schema) -> Record {

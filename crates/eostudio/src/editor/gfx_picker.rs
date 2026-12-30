@@ -157,6 +157,7 @@ pub struct GfxPicker {
     used_for: Option<usize>,
     pub doc: DocKey,
     pub path: FieldPath,
+    schema_layer_icon: Option<String>,
     client_tables: Option<ClientTablesPicker>,
     value_offset: i64,
     entries: Vec<PickerEntry>,
@@ -482,6 +483,70 @@ pub fn open_picker(
         None,
         0,
     )
+}
+
+/// Opens the graphic picker for one map picture layer's palette icon.
+#[allow(clippy::too_many_arguments)]
+pub fn open_schema_layer_icon_picker(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    thumbs: Option<&ThumbService>,
+    map_usage: &mut MapUsageCache,
+    doc: DocKey,
+    layer_key: &str,
+) -> Option<GfxPicker> {
+    let schema = project.map_schema()?;
+    let layer = schema
+        .map
+        .as_ref()?
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == layer_key)?
+        .clone();
+    let file = layer.gfx.clone();
+    let ids = project.gfx_ids(&file);
+    let usage_map = gfx_doc::usage_map(project, &file, map_usage);
+    let entries: Vec<PickerEntry> = gfx_lib::group_entries(&file, &ids)
+        .into_iter()
+        .map(|entry| PickerEntry {
+            value: entry.id,
+            file: file.clone(),
+            resources: entry.resources,
+            preview: None,
+            pair: None,
+            usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let current_value = layer.icon.as_deref().and_then(|icon| {
+        let (icon_file, value) = icon.rsplit_once(':')?;
+        (icon_file == file)
+            .then(|| value.parse::<u32>().ok())
+            .flatten()
+    });
+    let title = format!("Choose {} Palette Icon", project.gfx_display_name(&file));
+    let mut picker = build_picker_dialog(
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        FieldPath::new("icon"),
+        entries,
+        vec![file],
+        current_value,
+        Some(title),
+        Some(layer),
+        None,
+        0,
+    )?;
+    picker.schema_layer_icon = Some(layer_key.to_owned());
+    Some(picker)
 }
 
 /// Opens the shared graphic picker for a Client Drawing table's graphic-number field.
@@ -886,6 +951,7 @@ fn build_picker_dialog(
         used_for: None,
         doc,
         path,
+        schema_layer_icon: None,
         client_tables,
         value_offset,
         entries,
@@ -1098,6 +1164,23 @@ impl App {
         let Some(value) = picker.selected_value() else {
             return;
         };
+        if let Some(layer_key) = picker.schema_layer_icon.clone() {
+            let file = picker
+                .entries
+                .iter()
+                .find(|entry| entry.value == value)
+                .map(|entry| entry.file.clone())
+                .unwrap_or_default();
+            let icon = format!("{file}:{value}");
+            crate::schema_doc::layers::apply_layer_icon(
+                self,
+                ui,
+                &picker.doc,
+                &layer_key,
+                Some(icon),
+            );
+            return;
+        }
         let raw = i64::from(value) + picker.value_offset;
         if let Some(client) = picker.client_tables.as_ref() {
             self.apply_client_tables_value(
@@ -1178,6 +1261,41 @@ impl App {
                     ui,
                     self.status,
                     "No graphics are available for this field's library",
+                );
+            }
+        }
+    }
+
+    pub(crate) fn open_schema_layer_icon_picker(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: DocKey,
+        layer: String,
+    ) {
+        if self.gfx_picker.is_some() {
+            status::set_message(ui, self.status, "A graphic picker is already open");
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let picker = open_schema_layer_icon_picker(
+            ui,
+            self.form,
+            &open.project,
+            self.bitmaps.as_ref(),
+            self.ref_ui.service(),
+            &mut self.gfx_usage_cache,
+            doc,
+            &layer,
+        );
+        match picker {
+            Some(picker) => self.gfx_picker = Some(picker),
+            None => {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "No graphics are available for this layer's palette icon",
                 );
             }
         }
@@ -1893,9 +2011,13 @@ impl App {
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if let Err(refusal) = eostudio_core::project::check_project_output(&project, &root, &path) {
+            self.show_gfx_error(ui, "Export failed", refusal.message());
+            return;
+        }
         let folder = Path::new(&path);
         let extension = pick.format.extension();
-        let mut count = 0usize;
+        let mut outputs = Vec::new();
         for resource in &pick.resources {
             let bytes =
                 match export_bitmap_bytes(&project, &root, &pick.file, *resource, pick.format) {
@@ -1905,16 +2027,24 @@ impl App {
                         return;
                     }
                 };
-            let target = folder.join(format!("{}-{resource}.{extension}", pick.file));
-            if let Err(error) = std::fs::write(&target, bytes) {
-                self.show_gfx_error(
-                    ui,
-                    "Export failed",
-                    &format!("Could not write {}: {error}", target.display()),
-                );
-                return;
-            }
-            count += 1;
+            outputs.push((format!("{}-{resource}.{extension}", pick.file), bytes));
+        }
+        let count = outputs.len();
+        let files: Vec<eostudio_core::project::OutputFile<'_>> = outputs
+            .iter()
+            .map(|(name, bytes)| eostudio_core::project::OutputFile::new(name, bytes.as_slice()))
+            .collect();
+        if let Err(error) = eostudio_core::project::write_output_files(
+            &eostudio_core::project::NativeFs,
+            &path,
+            &files,
+        ) {
+            self.show_gfx_error(
+                ui,
+                "Export failed",
+                &format!("Could not write to {}: {error}", folder.display()),
+            );
+            return;
         }
         let display = project.gfx_display_name(&pick.file);
         let bitmaps = if count == 1 { "bitmap" } else { "bitmaps" };
