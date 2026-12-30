@@ -2473,7 +2473,7 @@ fn r2_mb_entity_list_empty_filter_open_and_leads_here() {
     let _ = h.render();
     h.focus_widget(filter);
     let _ = h.render();
-    h.press_key(BevelKey::Char('a'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('a'), command_modifiers());
     let _ = h.render();
     h.type_text("x");
     let _ = h.render();

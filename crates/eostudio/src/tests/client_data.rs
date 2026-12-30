@@ -2981,7 +2981,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     }));
     let _ = h.render();
     h.ui().set_clipboard_text("key paste");
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     let _ = h.render();
     let after_key_paste = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     assert_eq!(
@@ -5005,7 +5005,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
     }));
     let _ = h.render();
     h.focus_widget(target_title_editor);
-    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("Gewoon");
     let _ = h.render();
     assert!(

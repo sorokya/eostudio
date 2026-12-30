@@ -3177,8 +3177,8 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
     // Paste preview reports its size and target and cancels with Esc.
     h.pointer_move(middle);
     h.focus_widget(viewport);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
+    h.press_key(InputKey::Char('v'), command_modifiers());
     let _ = h.render();
     let (target, _) =
         m47_v1_map_tile_point(&h, &doc, (center.0 + 2, center.1)).expect("target visible");
@@ -3341,8 +3341,8 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
 
     let viewport = m47_v1_map_doc(&h, &doc).expect("map doc").viewport;
     h.focus_widget(viewport);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
+    h.press_key(InputKey::Char('v'), command_modifiers());
     let _ = h.render();
     let (target, _) =
         m47_v1_map_tile_point(&h, &doc, (center.0 + 2, center.1)).expect("paste target visible");

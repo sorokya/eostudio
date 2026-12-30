@@ -158,7 +158,7 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         Some(doc.panel_id().as_str())
     );
     h.focus_widget(ref_field.link);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     assert_eq!(
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
         old_value
@@ -168,7 +168,7 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
         Value::Ref(RefValue::Key(class_key))
     );
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
     let caption = h.ui().form_caption(form).expect("caption").to_owned();
@@ -293,7 +293,7 @@ fn ref_field_broken_reference_quick_fixes_clear_and_undo_and_snapshot() {
     assert_eq!(h.ui()[ref_field.none].caption(), "(none)");
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(true));
     h.focus_widget(ref_field.focus);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     assert_eq!(
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
         Value::Ref(RefValue::Key(missing))
@@ -1246,7 +1246,7 @@ fn w6_inline_field_error_keeps_value_blocks_save_and_focuses_field() {
         .is_some_and(|editor| crate::editor::record::field_error(editor, &hp_path).is_none());
     assert!(error_cleared, "fixing the field clears its inline error");
     h.focus_widget(hp_spin);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     let _ = h.render();
     assert!(
         !h.app().open.as_ref().unwrap().project.is_dirty(),

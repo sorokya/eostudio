@@ -155,7 +155,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
 
     // Keyboard undo/redo while the grid has focus acts on the active document.
     h.focus_widget(drops_grid);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -235,7 +235,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
 
     // Ctrl+S saves only the changed NPC file.
     h.focus_widget(drops_grid);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     {
         let open = h.app().open.as_ref().unwrap();
         assert!(!open.project.is_dirty(), "save clears project dirtiness");
@@ -575,7 +575,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
 
     // Ctrl+Z in the focused Edit reaches document undo (accelerators_first), and Ctrl+Y
     // reaches redo; check the grid after each.
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -593,7 +593,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         );
     }
     assert_eq!(h.ui()[drops_grid].cell(0, 0), picker_target.name);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
     assert_eq!(h.ui()[dock].is_panel_dirty(&npc_panel_id), Some(false));
     let caption = h.ui().form_caption(form).expect("caption").to_owned();

@@ -831,7 +831,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
         eprintln!("skipping fb5_sheets_palette_fitted_list: test data is missing");
         return;
     };
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     let pick = h.app().search_state.pick;
     assert!(h.ui()[pick].is_open());
@@ -872,7 +872,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
     // No matches shows the empty row and stays compact.
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     h.type_text("zzzzzz");
     let _ = h.render();
@@ -914,7 +914,7 @@ fn fb5_sheets_palette_screenshots() {
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
         let _ = h.render();
-        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('p'), command_modifiers());
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("fb5-sheets-palette-{label}.png"));
         h.type_text("save");
@@ -922,7 +922,7 @@ fn fb5_sheets_palette_screenshots() {
         save_app_screenshot(&mut h, &format!("fb5-sheets-palette-save-{label}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
         let _ = h.render();
-        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('p'), command_modifiers());
         let _ = h.render();
         h.type_text("zzzzzz");
         let _ = h.render();

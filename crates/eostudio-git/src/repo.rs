@@ -1634,14 +1634,18 @@ fn repo_has_attribute_rules(
     {
         return true;
     }
+    // Git for Windows takes HOME from USERPROFILE when the environment has no
+    // HOME, so its default user-global attributes live there.
+    #[cfg(windows)]
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
     let xdg_config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(|home| std::path::PathBuf::from(home).join(".config"))
-        });
+        .or_else(|| home.map(|home| std::path::PathBuf::from(home).join(".config")));
     if xdg_config.is_some_and(|dir| dir.join("git").join("attributes").is_file()) {
         return true;
     }

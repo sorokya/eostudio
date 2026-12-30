@@ -1508,9 +1508,12 @@ fn configure_fake_filter(root: &Path, script_name: &str, smudge_op: &str) {
     let script_path = root.join(script_name);
     let script = write_fake_filter_script(&script_path);
     std::fs::write(&script_path, script).expect("write filter script");
-    let shell = gix::path::env::shell().to_string_lossy().into_owned();
+    let shell = gix::path::env::shell().to_string_lossy().replace('\\', "/");
     let shell_q = shell.replace('\'', "'\\''");
-    let script_str = script_path.to_string_lossy().replace('\'', "'\\''");
+    let script_str = script_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', "'\\''");
     let command = |op: &str| format!("'{shell_q}' '{script_str}' {op} '.fake-lfs-store' %f");
     git_ok(
         Some(root),

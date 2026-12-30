@@ -134,7 +134,7 @@ fn r2_edit_ctrl_s_commits_focused_spin_edit() {
     };
     h.focus_widget(hp);
     h.type_text(&new_number.to_string());
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
 
     assert_eq!(
@@ -173,7 +173,7 @@ fn r2_edit_ctrl_s_commits_grid_cell_text() {
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text(&new_number.to_string());
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
 
     assert_eq!(
@@ -214,7 +214,7 @@ fn r2_edit_ctrl_s_commits_text_field_memo_and_ref_field() {
     let new_name = format!("{old_name} Jr");
     h.focus_widget(name_edit);
     h.type_text(&new_name);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         value(&h, &target, "name"),
@@ -236,7 +236,7 @@ fn r2_edit_ctrl_s_commits_text_field_memo_and_ref_field() {
     settle(&mut h);
     let edited = h.ui()[memo].text().to_owned();
     assert_ne!(edited, original);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     let saved = h
         .app()
@@ -260,7 +260,7 @@ fn r2_edit_ctrl_s_commits_text_field_memo_and_ref_field() {
     select_doc_tab(&mut h, &shop_doc, "General");
     let field = ref_field_binding(h.app(), &shop_doc, &FieldPath::new("behavior_id"));
     h.focus_widget(field.focus);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(status_message(&mut h), "Project saved");
     assert!(
@@ -396,7 +396,7 @@ fn r2_edit_invalid_spin_and_grid_block_save() {
     };
     h.focus_widget(hp);
     h.type_text("abc");
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[hp].text(), "abc");
     assert_eq!(value(&h, &target, "hp"), old_hp);
@@ -423,7 +423,7 @@ fn r2_edit_invalid_spin_and_grid_block_save() {
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("abc");
     let before = tree_contents(&temp.path.join("project"));
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         value(&h, &target, "drops[0].drops[0].min_amount"),
@@ -1094,7 +1094,7 @@ fn r2_edit_paint_layers_and_palette_pass_shortcuts_and_tool_keys() {
     };
 
     h.focus_widget(layers);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         status_message(&mut h),
@@ -1124,7 +1124,7 @@ fn r2_edit_paint_layers_and_palette_pass_shortcuts_and_tool_keys() {
         "clear layer is undoable"
     );
     h.focus_widget(layers);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert!(
         h.app().documents[doc_index(&h, &paint_doc)].undo.can_redo(),
@@ -1158,7 +1158,7 @@ fn r2_edit_paint_layers_and_palette_pass_shortcuts_and_tool_keys() {
     let can_undo = h.app().documents[doc_index(&h, &paint_doc)].undo.can_undo();
     if can_undo {
         h.focus_widget(palette);
-        h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('z'), command_modifiers());
         settle(&mut h);
         assert!(
             h.app().documents[doc_index(&h, &paint_doc)].undo.can_redo(),
@@ -1166,7 +1166,7 @@ fn r2_edit_paint_layers_and_palette_pass_shortcuts_and_tool_keys() {
         );
     }
     h.focus_widget(palette);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         status_message(&mut h),
@@ -1176,7 +1176,7 @@ fn r2_edit_paint_layers_and_palette_pass_shortcuts_and_tool_keys() {
 
     // Ctrl+W closes the paint tab from both the layers list and palette.
     h.focus_widget(layers);
-    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('w'), command_modifiers());
     settle(&mut h);
     assert!(
         !h.app().documents.iter().any(|doc| doc.key == paint_doc),
@@ -1190,7 +1190,7 @@ fn r2_edit_paint_layers_and_palette_pass_shortcuts_and_tool_keys() {
         .unwrap()
         .palette_canvas;
     h.focus_widget(palette);
-    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('w'), command_modifiers());
     settle(&mut h);
     assert!(
         !h.app().documents.iter().any(|doc| doc.key == paint_doc),
@@ -1216,7 +1216,7 @@ fn r2_edit_sheet_frame_grid_passes_shortcuts() {
         .unwrap()
         .canvas;
     h.focus_widget(canvas);
-    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('w'), command_modifiers());
     settle(&mut h);
     assert!(
         !h.app().documents.iter().any(|doc| doc.key == sheet_doc),
@@ -1247,13 +1247,13 @@ fn r2_edit_sheet_frame_grid_passes_shortcuts() {
         "clearing a frame is undoable"
     );
     h.focus_widget(canvas);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert!(
         h.app().documents[doc_index(&h, &sheet_doc)].undo.can_redo(),
         "Ctrl+Z from the frame grid undoes the frame edit"
     );
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(status_message(&mut h), "Project saved");
 }
@@ -1310,7 +1310,7 @@ fn open_npc(
 fn make_hp_invalid(h: &mut Harness<App>, _doc: &DocKey, hp: Handle<bevel::SpinEdit<Msg>>) {
     h.focus_widget(hp);
     h.type_text("abc");
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(h);
     assert_eq!(h.ui()[hp].text(), "abc", "typed invalid text is kept");
 }

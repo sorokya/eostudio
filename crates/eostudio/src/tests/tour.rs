@@ -2981,8 +2981,8 @@ fn m11_final_tour() {
             if let Some(viewport) = viewport {
                 h.focus_widget(viewport);
                 let _ = h.render();
-                h.press_key(InputKey::Char('c'), Modifiers::CTRL);
-                h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+                h.press_key(InputKey::Char('c'), command_modifiers());
+                h.press_key(InputKey::Char('v'), command_modifiers());
                 let _ = h.render();
                 m11_center_on(&mut h, &doc, (center.0 + 2, center.1 + 1));
                 if let Some((target, _)) =
@@ -3105,7 +3105,7 @@ fn m11_final_tour() {
     // ------------------------------------------------------------------
     // Find results
     // ------------------------------------------------------------------
-    h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('f'), command_modifiers());
     let _ = h.render();
     h.run_timers();
     let query = h.app().find.widgets.query;
@@ -3893,7 +3893,7 @@ fn ux_audit_tour() {
             "expanded each table section in the Project tree",
         );
 
-        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('p'), command_modifiers());
         ux_tour_settle(&mut h);
         h.type_text("item");
         ux_tour_settle(&mut h);
@@ -3934,7 +3934,7 @@ fn ux_audit_tour() {
             tour.skip("Go to anything", "Ctrl+, did not open the picker");
         }
 
-        h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('f'), command_modifiers());
         ux_tour_settle(&mut h);
         h.run_timers();
         let query = h.app().find.widgets.query;
@@ -5021,8 +5021,8 @@ fn ux_audit_tour() {
                 if let Some(viewport) = m47_v1_map_doc(&h, &select_doc).map(|map| map.viewport) {
                     h.focus_widget(viewport);
                 }
-                h.press_key(InputKey::Char('c'), Modifiers::CTRL);
-                h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+                h.press_key(InputKey::Char('c'), command_modifiers());
+                h.press_key(InputKey::Char('v'), command_modifiers());
                 ux_tour_settle(&mut h);
                 if let Some((target, _)) =
                     m47_v1_map_tile_point(&h, &select_doc, (center.0 + 2, center.1))

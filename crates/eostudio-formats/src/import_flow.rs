@@ -1445,9 +1445,9 @@ mod tests {
 
     fn input(relative: &str, bytes: Vec<u8>) -> InputFile {
         InputFile {
-            path: format!("/tmp/test/{relative}"),
+            path: format!("test/{relative}"),
             relative: relative.to_owned(),
-            origin: "/tmp/test".to_owned(),
+            origin: "test".to_owned(),
             bytes,
             modified: Some(1),
         }

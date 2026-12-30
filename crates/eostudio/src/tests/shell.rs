@@ -2688,7 +2688,7 @@ fn r5_ctrl_z_while_save_is_held_stays_dirty_and_save_reloads_old_state() {
     h.send(Msg::Menu(MenuMsg::Save));
     let _ = h.render();
     // Undo while the save of the edited state is still held.
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     let _ = h.render();
     {
         let open = h.app().open.as_ref().expect("project open");
@@ -2903,18 +2903,6 @@ fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
 #[test]
 fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_replacement() {
     use crate::dialogs::messages::WorkMsg;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-    #[cfg(unix)]
-    struct RestoreModes(Vec<(PathBuf, u32)>);
-    #[cfg(unix)]
-    impl Drop for RestoreModes {
-        fn drop(&mut self) {
-            for (path, mode) in &self.0 {
-                let _ = fs::set_permissions(path, fs::Permissions::from_mode(*mode));
-            }
-        }
-    }
     let temp = TempDir::new("r5-old-save-failure-exit");
     let config = temp.path.join("config");
     let project_a = temp.path.join("project-a");
@@ -2973,26 +2961,9 @@ fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_repl
         let _ = h.render();
     }
     let main_form = h.app().form;
-    #[cfg(unix)]
     let old_item = project_a.join("items/item_a.toml");
-    #[cfg(unix)]
-    let mut restore = Vec::new();
-    #[cfg(unix)]
-    for path in [project_a.clone(), project_a.join("items"), old_item.clone()] {
-        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
-        restore.push((path, mode));
-    }
-    #[cfg(unix)]
-    let _restore = RestoreModes(restore);
-    #[cfg(unix)]
-    {
-        fs::set_permissions(&old_item, fs::Permissions::from_mode(0o444))
-            .expect("make old item read-only");
-        fs::set_permissions(project_a.join("items"), fs::Permissions::from_mode(0o555))
-            .expect("make old items folder read-only");
-        fs::set_permissions(&project_a, fs::Permissions::from_mode(0o555))
-            .expect("make old project folder read-only");
-    }
+    let old_items = project_a.join("items");
+    let _save_block = block_saves(&[&old_item, &old_items, &project_a]);
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
@@ -3017,32 +2988,17 @@ fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_repl
         !output.contains("Finished saving the previous project"),
         "a failed old save is not reported as a clean finish: {output}"
     );
-    #[cfg(unix)]
     assert_eq!(
         h.form_state(main_form),
         None,
         "the waiting Exit continues on the current project after the old save finishes"
     );
-    #[cfg(not(unix))]
-    let _ = main_form;
     r5_assert_no_waiting_actions(&h);
 }
 
 #[test]
 fn r5_old_save_failure_after_switch_shows_message_box() {
     use crate::dialogs::messages::WorkMsg;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-    #[cfg(unix)]
-    struct RestoreModes(Vec<(PathBuf, u32)>);
-    #[cfg(unix)]
-    impl Drop for RestoreModes {
-        fn drop(&mut self) {
-            for (path, mode) in &self.0 {
-                let _ = fs::set_permissions(path, fs::Permissions::from_mode(*mode));
-            }
-        }
-    }
     let temp = TempDir::new("r5-old-save-failure-box");
     let config = temp.path.join("config");
     let project_a = temp.path.join("project-a");
@@ -3096,26 +3052,9 @@ fn r5_old_save_failure_after_switch_shows_message_box() {
         let _ = h.wait_for_message(Duration::from_millis(50));
         let _ = h.render();
     }
-    #[cfg(unix)]
     let old_item = project_a.join("items/item_a.toml");
-    #[cfg(unix)]
-    let mut restore = Vec::new();
-    #[cfg(unix)]
-    for path in [project_a.clone(), project_a.join("items"), old_item.clone()] {
-        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
-        restore.push((path, mode));
-    }
-    #[cfg(unix)]
-    let _restore = RestoreModes(restore);
-    #[cfg(unix)]
-    {
-        fs::set_permissions(&old_item, fs::Permissions::from_mode(0o444))
-            .expect("make old item read-only");
-        fs::set_permissions(project_a.join("items"), fs::Permissions::from_mode(0o555))
-            .expect("make old items folder read-only");
-        fs::set_permissions(&project_a, fs::Permissions::from_mode(0o555))
-            .expect("make old project folder read-only");
-    }
+    let old_items = project_a.join("items");
+    let _save_block = block_saves(&[&old_item, &old_items, &project_a]);
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
@@ -3822,7 +3761,7 @@ fn ux_shell_review_layouts_and_screenshots() {
             // Find results use plain text in the Match column and restore the
             // Problems height when the bottom dock returns to Problems.
             let bottom_before = h.ui().dock_layout(dock).expect("layout").sizes.bottom;
-            h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+            h.press_key(InputKey::Char('f'), command_modifiers());
             let _ = h.render();
             h.run_timers();
             h.type_text("wraith");
@@ -4437,7 +4376,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     let _ = h.render();
     assert!(h.app().open.is_some(), "Cancel keeps the project open");
     assert!(h.app().documents.iter().any(|open| open.key == doc));
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     let _ = h.render();
     let caption = h.ui().form_caption(form).expect("caption").to_owned();
     assert!(
@@ -4478,7 +4417,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     );
 
     // Ctrl+W closes the active document and brings the placeholder back.
-    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('w'), command_modifiers());
     let _ = h.render();
     assert!(
         h.app().documents.is_empty(),
@@ -4509,7 +4448,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     m47_v1_close_menus(&mut h);
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
-    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('w'), command_modifiers());
     let _ = h.render();
     assert!(h.app().documents.is_empty());
 
@@ -4517,13 +4456,13 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     h.send(Msg::Menu(MenuMsg::CloseProject));
     let _ = h.render();
     assert!(h.app().open.is_none());
-    h.press_key(InputKey::Char('o'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('o'), command_modifiers());
     let _ = h.render();
     assert!(h.app().open_dialog, "Ctrl+O opens Open Project");
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
     assert!(!h.app().open_dialog);
-    h.press_key(InputKey::Char('n'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('n'), command_modifiers());
     let _ = h.render();
     assert!(
         h.app().new_project_dialog.is_some(),
@@ -4888,7 +4827,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
 
     // Ctrl+P opens the unified picker in palette mode: commands first plus
     // records, maps, files, schemas and settings.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     assert!(h.app().search_state.open, "Ctrl+P opens the picker");
     let picker = h.app().search_state.pick;
@@ -4977,7 +4916,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
     assert!(h.app().documents.is_empty());
 
     // Filtering "add shop" ranks Add Shop first; Enter runs it and creates a shop.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     h.type_text("add shop");
     let _ = h.render();
@@ -5030,7 +4969,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
     );
 
     // Reopening with an empty query puts the recently used command first.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     let first = h.ui()[picker].selected().expect("a recent row is selected");
     let recent_entry = h
@@ -5076,7 +5015,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     assert!(h.has_focus(filter));
 
     // Ctrl+P opens palette mode: commands first plus every other searchable kind.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     let _ = h.render();
     assert!(h.app().search_state.open, "Ctrl+P opens the unified picker");
@@ -5173,7 +5112,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     );
 
     // A leading > keeps only commands.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     h.type_text(">add");
     let _ = h.render();
@@ -5274,7 +5213,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     );
     // With a record editor active and its first text field focused (selected),
     // Cut is available rather than a map-only stub.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     h.type_text("cut");
     let _ = h.render();
@@ -5517,7 +5456,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
                 h.app().documents.iter().any(|document| document.key == doc),
                 "the new record opens"
             );
-            h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+            h.press_key(InputKey::Char('p'), command_modifiers());
             let _ = h.render();
             let created_name = crate::display::record_name(
                 &h.app().open.as_ref().expect("project open").project,
@@ -5575,7 +5514,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
             .any(|document| document.key == deleted_doc),
         "the deleted record's tab closes"
     );
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     let deleted_name = crate::display::record_name(&project, "shops", &shop_key);
     h.type_text(&deleted_name);
@@ -5799,7 +5738,7 @@ fn w4_search_and_problems_screenshots_both_sizes() {
         let _ = h.render();
         let _ = h.render();
 
-        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('p'), command_modifiers());
         let _ = h.render();
         let _ = h.render();
         save_app_screenshot(&mut h, &format!("w4-search-palette-empty-{width}.png"));
@@ -5834,7 +5773,7 @@ fn w4_palette_hides_unavailable_commands_without_a_project() {
     let _ = h.render();
     let _ = h.render();
     let previous_focus = h.ui().focused();
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     assert!(
         h.app().search_state.open,
@@ -5898,7 +5837,7 @@ fn w4_palette_hides_unavailable_commands_without_a_project() {
     assert_eq!(h.ui().focused(), previous_focus, "Esc restores focus");
 
     // Clicking away closes the popup and also restores the prior control.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     assert!(h.app().search_state.open);
     h.click(Point::new(900, 700));
@@ -6151,7 +6090,7 @@ fn r2_find_search_best_matches_words_exact_name_and_loose_commands_last() {
     let _ = h.render();
 
     let query = |h: &mut Harness<App>, text: &str| -> Vec<String> {
-        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('p'), command_modifiers());
         let _ = h.render();
         h.type_text(text);
         let _ = h.render();
@@ -6644,7 +6583,7 @@ fn r2_find_review_screenshots_both_sizes() {
         save_app_screenshot(&mut h, &format!("r2-fix-tree-duplicate-{width}.png"));
         h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
         let _ = h.render();
-        h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('p'), command_modifiers());
         let _ = h.render();
         h.type_text("leather");
         let _ = h.render();

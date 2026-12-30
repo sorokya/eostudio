@@ -246,7 +246,7 @@ fn r2_records_picker_create_assigns_and_undoes_in_one_step() {
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(true));
 
     // One Ctrl+Z removes both the assignment and the created shop.
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -372,7 +372,7 @@ fn r2_review_int_id_create_reserves_numbers_for_both_fields() {
         )
         .focus,
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -580,7 +580,7 @@ fn r2_records_grid_picker_create_returns_to_the_same_cell_in_one_undo_step() {
     );
     assert_eq!(h.ui()[drops_grid].cell(0, 0), "R2 Test Item");
 
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -713,7 +713,7 @@ fn r2_records_attached_tabs_always_show_and_first_edit_creates_record() {
         );
     }
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(true));
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -744,7 +744,7 @@ fn r2_records_attached_tabs_always_show_and_first_edit_creates_record() {
     }
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(true));
     h.focus_widget(w2_editor(&h, &doc).grids.get(&drops_path).unwrap().grid);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -840,7 +840,7 @@ fn r2_records_attach_to_npc_sets_type_and_link_and_asks_before_replacing() {
     }
     // Undo/redo in the shop tab undo both fields together.
     h.focus_widget(button);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -931,7 +931,7 @@ fn r2_records_attach_to_npc_sets_type_and_link_and_asks_before_replacing() {
         );
     }
     h.focus_widget(button);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -1059,7 +1059,7 @@ fn r2_review_attach_to_shop_creates_new_npc_and_keeps_shop_open() {
 
     // Undo removes the created NPC in one step, redo restores it unchanged.
     h.focus_widget(button);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert!(
         !h.app()
@@ -2252,7 +2252,7 @@ fn r2_records_renaming_a_key_keeps_undo_references_valid() {
         Some(FieldBinding::Ref { field }) => field.focus,
         other => panic!("class ref binding: {other:?}"),
     });
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     let value = edit::value_at(
         &h.app().open.as_ref().unwrap().project,

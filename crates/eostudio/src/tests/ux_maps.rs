@@ -305,8 +305,8 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     let _ = h.render();
     let viewport = ux_map_doc(h, &town_doc).viewport;
     h.focus_widget(viewport);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
+    h.press_key(InputKey::Char('v'), command_modifiers());
     let _ = h.render();
     if let Some((target, _)) = m47_v1_map_tile_point(h, &town_doc, (center.0 + 2, center.1)) {
         h.pointer_move(target);

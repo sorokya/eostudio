@@ -490,7 +490,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
     }
 
     // Ctrl+F opens and activates the Find results panel and focuses the query.
-    h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('f'), command_modifiers());
     let _ = h.render();
     h.run_timers();
     let dock_handle = h.app().dock;
@@ -685,7 +685,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
     let _ = prev_row;
 
     // A help page result opens a read-only text document selected at the matched line.
-    h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('f'), command_modifiers());
     let _ = h.render();
     h.run_timers();
     h.type_text("admins");
@@ -741,7 +741,7 @@ fn find_quest_result_opens_quest_at_the_matched_line() {
         );
     }
 
-    h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('f'), command_modifiers());
     let _ = h.render();
     h.run_timers();
     h.type_text("Pjedro");
@@ -820,7 +820,7 @@ fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes()
         h.ui().set_form_size(form, width as i32, height as i32);
         let _ = h.render();
         let _ = h.render();
-        h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('f'), command_modifiers());
         let _ = h.render();
         h.run_timers();
         h.type_text("wraith");
@@ -928,7 +928,7 @@ fn r2_find_f3_keeps_place_after_an_edit_and_reruns_do_not_log() {
     }
     let _ = h.render();
 
-    h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('f'), command_modifiers());
     let _ = h.render();
     h.run_timers();
     h.type_text("Wraith");

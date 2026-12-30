@@ -994,7 +994,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
             .clone()
             .expect("Open folder records the folder");
         assert!(
-            opened.ends_with("/migrations"),
+            Path::new(&opened).ends_with("migrations"),
             "opened migrations folder: {opened}"
         );
     }

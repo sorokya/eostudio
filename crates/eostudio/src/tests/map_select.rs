@@ -321,7 +321,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     assert_eq!(map_doc_at(&h, &doc_a).edit.selection.unwrap().width(), 2);
 
     focus_view(&mut h, &doc_a);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
     h.render();
     let copied = h
         .app()
@@ -361,7 +361,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     h.pointer_move(target);
     let before_preview = h.render();
     focus_view(&mut h, &doc_a);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     h.render();
     assert!(map_doc_at(&h, &doc_a).edit.paste_preview.is_some());
     h.pointer_move(target);
@@ -414,8 +414,8 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
     assert!(map_doc_at(&h, &doc_a).edit.selection.is_some());
     focus_view(&mut h, &doc_a);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     h.render();
     let (target, _) = tile_point(&h, &doc_a, (4, 4));
     h.pointer_move(target);
@@ -489,7 +489,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     assert!(map_doc_at(&h, &doc_a).edit.selection.is_some());
     focus_view(&mut h, &doc_a);
     let undo_len_before_cut = h.app().documents[undo_before_paste].undo.len();
-    h.press_key(BevelKey::Char('x'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('x'), command_modifiers());
     h.render();
     let after_cut = project_map(&h, &key_a);
     assert_eq!(map_model::graphic_cell(&after_cut, &ground_key, 1, 1), None);
@@ -516,7 +516,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     let doc_b = DocKey::Map(key_b.clone());
     center_on(&mut h, &doc_b, (3, 3));
     focus_view(&mut h, &doc_b);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     h.render();
     let (target_b, _) = tile_point(&h, &doc_b, (2, 2));
     h.pointer_move(target_b);
@@ -547,7 +547,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     let _ = copied;
     // The UI paste reports the clipped count in the status bar.
     focus_view(&mut h, &doc_b);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     h.render();
     let (edge_point, _) = tile_point(&h, &doc_b, (6, 6));
     h.pointer_move(edge_point);
@@ -589,7 +589,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
     send_edit(&mut h, &doc_a, MapEditMsg::ClearSelection);
     drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
     focus_view(&mut h, &doc_a);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
     h.render();
     let all_layers = h.app().clipboard.clone().expect("clipboard");
     assert!(
@@ -608,7 +608,7 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
         },
     );
     focus_view(&mut h, &doc_a);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
     h.render();
     let visible_only = h.app().clipboard.clone().expect("clipboard");
     assert!(
@@ -759,8 +759,8 @@ fn m7_d_screenshots() {
 
     // 2. Floating paste preview at the hovered tile.
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     h.render();
     center_on(&mut h, &doc, center);
     let (target, _) = tile_point(&h, &doc, (center.0 + 2, center.1 + 1));
@@ -1168,7 +1168,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
 
     // Ctrl+A selects the whole map (every tile 0..=width, 0..=height).
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('a'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('a'), command_modifiers());
     let _ = h.render();
     assert_eq!(
         map_doc_at(&h, &doc).edit.selection,
@@ -1294,11 +1294,11 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
         })
     );
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
     let _ = h.render();
 
     // Paste skips the empty middle cell by default, keeps the explicit 0.
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     let _ = h.render();
     let (target, _) = tile_point(&h, &doc, (1, 3));
     h.pointer_move(target);
@@ -1343,7 +1343,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
         MapEditMsg::SetPasteExactReplace { exact: true },
     );
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     let _ = h.render();
     h.pointer_move(target);
     h.click(target);
@@ -1357,7 +1357,7 @@ fn r2_mb_paste_skips_empty_exact_replace_shift_click_and_right_click_cancel() {
 
     // Shift+click keeps the paste active for another placement.
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     let _ = h.render();
     let (other, _) = tile_point(&h, &doc, (1, 5));
     h.hold(Modifiers::SHIFT);
@@ -1655,9 +1655,9 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
 
     // Mirror the floating paste preview: same transformations, no map change.
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
     let _ = h.render();
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     let _ = h.render();
     assert!(map_doc_at(&h, &doc).edit.paste_preview.is_some());
     send_edit(&mut h, &doc, MapEditMsg::MirrorLeftRight);
@@ -2316,11 +2316,11 @@ fn r2_mb_paste_with_brush_active_does_not_limit_next_stroke() {
     );
     drag_tiles(&mut h, &doc, (1, 1), (1, 1));
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('c'), command_modifiers());
     let _ = h.render();
     send_tool(&mut h, &doc, Tool::Brush);
     focus_view(&mut h, &doc);
-    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), command_modifiers());
     let _ = h.render();
     let (target, _) = tile_point(&h, &doc, (4, 4));
     h.pointer_move(target);

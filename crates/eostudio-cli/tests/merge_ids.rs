@@ -45,6 +45,11 @@ fn git_available() -> bool {
 }
 
 fn shell_quote(value: &str) -> String {
+    let value = if cfg!(windows) {
+        value.replace('\\', "/")
+    } else {
+        value.to_owned()
+    };
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
