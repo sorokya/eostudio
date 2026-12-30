@@ -321,21 +321,23 @@ server, with these differences:
 ## EOSERV files
 
 These are text files with one `key = value` on each line. Lines that start with `#` are comments.
-When you build, EO Studio keeps your comments and the order of the lines.
+When you build, EO Studio keeps your comments and the order of the lines. The links lead to the
+files that come with etheos, with the full rules in their comments.
 
 `Version = 2` at the top of `shops.ini`, `skills.ini` and `home.ini` means that the number of a shop,
 skill master or inn is the NPC's behavior id. With version 1, it is the NPC's own number.
 
 | File | Lines |
 |---|---|
-| `shops.ini` | `1.name = Potion Shop`<br>`1.trade = item, buy price, sell price, …`<br>`1.craft = item, ingredient, amount, …` with four ingredients per item |
-| `skills.ini` | `1.name = Wise Man`<br>`1.learn = spell, price, level, class, spell 1–4, STR, INT, WIS, AGI, CON, CHA, …` |
-| `drops.ini` | `1 = item, lowest amount, highest amount, percent, …`, where `1` is the NPC |
-| `home.ini` | `aeven.name`, `aeven.location = map, x, y`, `aeven.sleep = map, x, y`, `aeven.innkeeper`, and `question1` to `question3` with `answer1` to `answer3` |
-| `speech.ini` | `1.chance = 10%`, `1.frequency = 60s`, `1.speech.1 = Hello!`, where `1` is the NPC |
-| `formulas.ini` | `hp`, `tp`, `sp`, `weight`, `hit_rate`, `damage` and the class formulas |
+| [`shops.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/shops.ini) | `1.name = Potion Shop`<br>`1.trade = item, buy price, sell price, …`<br>`1.craft = item, ingredient, amount, …` with four ingredients per item |
+| [`skills.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/skills.ini) | `1.name = Wise Man`<br>`1.learn = spell, price, level, class, spell 1–4, STR, INT, WIS, AGI, CON, CHA, …` |
+| [`drops.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/drops.ini) | `1 = item, lowest amount, highest amount, percent, …`, where `1` is the NPC |
+| [`home.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/home.ini) | `aeven.name`, `aeven.location = map, x, y`, `aeven.sleep = map, x, y`, `aeven.innkeeper`, and `question1` to `question3` with `answer1` to `answer3` |
+| [`speech.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/speech.ini) | `1.chance = 10%`, `1.frequency = 60s`, `1.speech.1 = Hello!`, where `1` is the NPC |
+| [`formulas.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/formulas.ini) | `hp`, `tp`, `sp`, `weight`, `hit_rate`, `damage` and the class formulas |
 
-Other EOSERV files, such as `arenas.ini` and everything in `config`, are not imported as data.
+Other EOSERV files, such as [`arenas.ini`](https://github.com/ethanmoffat/etheos/blob/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data/arenas.ini) and everything in
+[`config`](https://github.com/ethanmoffat/etheos/tree/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/config), are not imported as data.
 
 ## Maps
 
@@ -448,7 +450,11 @@ build. The Import dialog leaves them out.
 
 ## For developers
 
-- [Encodings](encodings.md): every encoding down to the last byte, with sources
+- [eo-protocol](https://github.com/Cirras/eo-protocol): the pub files and the network protocol as XML, with an
+  explanation of [how numbers and texts are encoded](https://github.com/Cirras/eo-protocol/blob/7fe75e651e11ef04ff5b6aca37c34c8d5517e9eb/docs/encoding.md)
+- [REOSERV documentation](https://reoserv.net/docs/pubs): which pub, [map](https://reoserv.net/docs/maps) and
+  [quest](https://reoserv.net/docs/quests) files REOSERV reads
+- [EOSERV_IMPORT.md](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/docs/server/EOSERV_IMPORT.md) in eo-verity: how EOSERV's files compare with the original ones
 - [Record schemas](schema.md): how layouts are described, and how to change them
 - [The project format](project.md): how a project is stored on disk
 - [GUI export format](gui/format.md): the client's windows as JSON or XML

@@ -1,13 +1,13 @@
-# GUI format (draft 1, 29 December 2026)
+# GUI format
 
 The GUI Editor describes every screen of the 0.3.29K client as data: what is drawn, where a click counts, what it
-means. The original client has all of this in code; any other client can read the export. This file is the design the
-survey, the built-in data, the editor and the export share. Change it here first when something does not fit.
+means. The original client has all of this in code; any other client can read the export. The built-in data, the editor
+and the export all follow this description.
 
 Principles
 
 - **Complete:** everything the client draws or reacts to outside the map scene has an entry. Nothing is dropped
-  because it is odd: record it, and note it in the survey.
+  because it is odd.
 - **Meaning, not code:** an element names a *value* ("shop.items") or an *action* ("shop.buy"), never a function.
 - **Language agnostic:** plain numbers, strings and lists. No expressions to parse except the text template.
 - **The picture and the click area are separate**, because the client's often differ.
@@ -315,7 +315,7 @@ line = 4
 
 Texts the client addresses by number only (keyboard layouts, loading tips) get a readable key here as well.
 
-Text drawing uses the strikes in `../bevel/assets/fonts`: `wine-ms-sans-serif.bvf` is the exact MS Sans Serif (7, 8, 10 and 12 pt); `bevel-arial-metric.bvf` (bevel Metric Sans, Liberation Sans) is metric-compatible with Windows Arial at its 6 to 20 pt sizes and has the same advances on every recorded text line. The Arial line top is shifted to the Windows cell's ascent. Wrapping measures with the caller's `TextMetrics` (the renderer's strikes), not a table of its own.
+Text drawing uses the strikes in [bevel's `assets/fonts`](https://github.com/sorokya/bevel/tree/17f69178ab0104cb372bab0fe0920197b1b9a4b0/assets/fonts): `wine-ms-sans-serif.bvf` is the exact MS Sans Serif (7, 8, 10 and 12 pt); `bevel-arial-metric.bvf` (bevel Metric Sans, Liberation Sans) is metric-compatible with Windows Arial at its 6 to 20 pt sizes and has the same advances on every recorded text line. The Arial line top is shifted to the Windows cell's ascent. Wrapping measures with the caller's `TextMetrics` (the renderer's strikes), not a table of its own.
 
 The editor shows the real words, never the name: pick a string from a list, edit it in place, or open it in its table;
 the string tables show where a string is used. The export carries the names, the numbers and the words themselves.

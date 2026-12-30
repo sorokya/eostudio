@@ -6,11 +6,11 @@ EOSERV's `formulas.ini` expresses the same calculations.
 
 Sources and citation keys:
 
-- `V/` = `../eo-verity/server/src/game/` (the eo-verity server; read-only for this task)
-- `VC/` = `../eo-verity/compat/core/src/` and `VCI/` = `../eo-verity/compat/core/include/compat/` (eo-verity's Borland C++Builder 5 compatibility layer)
-- `VS/` = `../eo-verity/server/sql/` (eo-verity's original schema)
-- `T/` = `../etheos/src/` (EOSERV/etheos source)
-- `TD/` = `../etheos/data/` (etheos defaults, including `formulas.ini`)
+- `V/` = [`eo-verity/server/src/game/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/server/src/game) (the eo-verity server)
+- `VC/` = [`eo-verity/compat/core/src/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/compat/core/src) and `VCI/` = [`eo-verity/compat/core/include/compat/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/compat/core/include/compat) (eo-verity's Borland C++Builder 5 compatibility layer)
+- `VS/` = [`eo-verity/server/sql/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/server/sql) (eo-verity's original schema)
+- `T/` = [`etheos/src/`](https://github.com/ethanmoffat/etheos/tree/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/src) (EOSERV/etheos source)
+- `TD/` = [`etheos/data/`](https://github.com/ethanmoffat/etheos/tree/d6b6395d5ae28e1b20cd72f33fbf23ba921e7919/data) (etheos defaults, including `formulas.ini`)
 - `P/` = `crates/eostudio-core/presets/0.3.x/` (the EO Studio 0.3.x preset field definitions)
 
 **Verified** means the rule is read directly from the cited code. **Inferred** marks a
@@ -370,7 +370,7 @@ weight changes in `V/Packets.cpp:3110-3130, 3188-3208`).
   login rebuild; live equip/unequip/stat recalculations do not rebuild from zero, so the
   extra copy persists for that session (unequip subtracts once, leaving one extra; a
   relogin rebuild applies the double again).
-  **EO Studio decision (M4.7 Q1):** this is a server bug and is not inherited. The default
+  **In EO Studio:** this is a server bug and is not inherited. The default
   `formulas.toml` `equip_min_damage` counts the bracer1 slot once, like every other
   equipment slot, and the character evaluation uses that sum.
 - Item fields `return_damage` and the six explicit resistance fields
@@ -442,7 +442,7 @@ Progression mechanics:
   eo-verity's `Player_TryLevelUp` path (contrast EOSERV's `MaxExp` default 2,000,000,000,
   `T/eoserv_config.cpp:145`). (**Verified** absence of clamp in the cited original path.)
 
-**Level cap (EO Studio decision, M4.7 Q1).** `formulas.toml` carries `max_level = 253`
+**Level cap in EO Studio.** `formulas.toml` carries `max_level = 253`
 (see `Formulas::max_level`). The
 experience table generated from `exp_to_level` covers levels `0..=max_level` and stops at
 253; there are no rows above the cap. This matches the original overflow ceiling
@@ -828,7 +828,7 @@ wall-clock jitter is **inferred** and irrelevant to discrete evaluation.
   the global `act_counter` only reaches 24, so `act_counter % 48` is never zero and the
   NPC never acts (**verified** code consequence; "never triggers" is **inferred** from
   the range; spawn type 7 is used for "still" NPCs in tests, e.g.
-  `../eo-verity/tests/server/world/levelup_kill_test.cpp:65`).
+  [`eo-verity/tests/server/world/levelup_kill_test.cpp:65`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/tests/server/world/levelup_kill_test.cpp#L65)).
 - `Npc` constructor initializes `npc->act_counter = 4` (`V/Npc.cpp:43`); because the
   action gate increments and tests `>= 2`, the first matching tick acts immediately and
   resets `npc->act_counter` to 0, after which the steady-state period in the table applies
@@ -938,7 +938,7 @@ The original server does not consult `target_restrict` at all (grep in `V/*.cpp`
 the loading assignment `V/Skillvalues.cpp:132-133`), and skill type 2 (`Bard`) / 3
 (`Discover`) fall through the damage/heal branches and do nothing (`V/Packets.cpp:9604,
 9632, 9739, 9993`). Skill type 3 Discover doing no damage is an original rule; see also
-`../eo-verity/docs/server/ADAPTATIONS.md:119-121`.
+[`eo-verity/docs/server/ADAPTATIONS.md:119-121`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/docs/server/ADAPTATIONS.md#L119-L121).
 
 ### 3.2 Cast request, cast time and TP
 
@@ -1919,108 +1919,37 @@ bonus using the mapping table; here `element=0` gives multiplier 1.0 (`V/Packets
 9345`). Experience on killing the Rat is its `experience = 10` (solo, no party:
 §4.1; `V/Packets.cpp:9364-9392`).
 
-## 9. Open questions
+## 9. Quirks of the original
 
-1. **Real class-1 record vs preset schema.** `classes.toml` defines fields only; the test
-   data ECF is not in the repo, so the worked example assumes class 1 has `stat_group=0`.
-   Which `stat_group` do the shipped 0.3.x classes use, and should the editor expose
-   the class name/group mapping read from the project data? (`P/classes.toml:18-105`;
-   `V/Classvalues.cpp:98-112`.)
-2. **Level cap and overflow — resolved (M4.7 Q1).** The decision is `max_level = 253` in
-   `formulas.toml` and its defaults. The exp table stops at 253, character evaluation clamps
-   levels to `1..=max_level`, validation errors above `min(max_level, field encoding
-   capacity)` (`level-above-cap`), and level spin boxes stop at their schema encoding
-   capacity (253 for short fields, 252 for char fields). Original code has no explicit `MaxLevel`
-   clamp in `Players.cpp:1444-1454`; `Exp_RequiredForLevel` overflows `int` at level 253
-   (`V/Gamecontrol.cpp:18-24`). EOSERV defaults `MaxLevel=250`, `MaxExp=2,000,000,000`
-   (`T/eoserv_config.cpp:144-145`) and its exp table array has entries 0..=253.
-3. **Element mapping oddities.** The original mapping sends `Earth` to defender index 6,
-   `Wind` to 3, `Water` to 4, `Fire` to 5, and grants `Dark` a special
-   `atk_power + element.y/10 + 8` branch that ignores `target_value`
-   (`V/Packets.cpp:9322-9345, 9781-9804`; `V/Gamecontrol.cpp:92-116`). Are these
-   intentional original formulas to preserve as defaults, or should EO Studio offer a
-   "sensible" element table as an alternate? Also, should `NPC.element`/`element_damage`
-   (currently unused) have a formula slot in the editor?
-4. **Spell and NPC unused fields.** `spells.toml:sp_cost`, `nature`, `target_restrict`,
-   `target_time`, `max_skill_level`, `accuracy/evade/armor/return_damage`, `tp_heal`,
-   `sp_heal` and stat bonuses; `npcs.toml:tp,return_damage,element,element_damage,level`;
-   `items.toml:return_damage` and the six `*_resistance` fields are not read by combat
-   (`V/Skillvalues.cpp:160-249`, `V/Mapcontrol.cpp:932-943`, `V/Itemvalues.cpp:122-153`).
-   Confirm they should be shown as unused in the formula editor and omitted from formula
-   variables (as opposed to future formula slots).
-5. **Bracer1 double `min_damage` bug — resolved (M4.7 Q1).** It is a server bug and is
-   not inherited: the default `equip_min_damage` formula counts the bracer1 slot's
-   `min_damage` once, matching live equip (`V/Packets.cpp:3115`), and the character
-   evaluation uses that single count. `V/Packets.cpp:8826-8827` still documents the original login-rebuild
-   double addition for reference.
-6. **Encumbrance threshold and weight tracking.** Attack/spell refuses when
-   `weight_max + 2 < weight_current`, i.e. allows up to 252 if `weight_max=250`
-   (`V/Packets.cpp:9090-9091, 9511-9512`). Should the weight check use this
-   `max+2` quirk or strict `weight_current > weight_max`? Also `item.weight` for equipped
-   items is added at login rebuild but live equip/unequip does not adjust total weight
-   (`V/Packets.cpp:8487, 3110-3130` — **inferred** total stays same); if character state
-   tracks weight from inventory + equipment directly, it should sum both.
-7. **Sitting/on-chair and hit formulas.** Original player melee does not auto-hit sitting
-   targets, spells do not check target sitting, NPC attacks force 100% on sitting/on-chair
-   players (`V/Npccontrol.cpp:409-412`, `V/Packets.cpp:9160-9209`). EOSERV's default
-   `hit_rate` uses `target_sitting ? 1.0` for every path (`TD/formulas.ini:24`). Which
-   behaviour should the editable `hit_rate` default expose: original path-specific
-   condition or a single formula with `target_sitting`? Also `on_chair` vs `sitting` are
-   separate flags (`V/Player.h:258-259`, `V/Player.cpp` references) but EOSERV only has one
-   `sitting` var (`T/character.cpp:1934`).
-8. **Original `Combat_CalcArmorPen` reused as spell/NPC hit chance.** Is the use of
-   `Combat_CalcArmorPen` instead of `Combat_CalcHitRate` for spell/NPC hit checks
-   (`V/Packets.cpp:9643, 9759`; `V/Npccontrol.cpp:407`) intended original behaviour that
-   the project formula set should encode, or a quirk to be made configurable? It changes
-   the range from 20..80 to 10..90 and the ramp.
-9. **EOSERV reversed RPN operand order.** EOSERV's evaluator treats `a b op` as `b op a`
-   and `A B C ?` as `C ? B : A` (`T/util/rpn.cpp:70-180`), while `formulas.ini` comments
-   call the format RPN (`TD/formulas.ini:1-2`). When EO Studio converts `formulas.toml`
-   infix to/from EOSERV RPN, should it emit tokens in EOSERV's reversed operand order (to
-   match EOSERV's evaluator) or conventional postfix? This must be pinned before round-trip
-   tests; otherwise EOSERV would evaluate a converted formula with swapped operands for
-   subtraction/division/ternary.
-10. **Drops and RNG coupling.** Original pre-rolls drops at NPC spawn using the shared
-    RNG (`V/Npccontrol.cpp:104-106`), whereas EOSERV rolls at kill with configurable share
-    and drop-rate modes (`T/npc.cpp:560-668`). If drops are modelled, should the
-    spawn-time pre-roll timing be modelled (otherwise NPC spawn consumes RNG differently
-    from combat), and should drop ownership be always killer (eo-verity) or damage share?
-11. **Party roster edge.** `CountPartyMembers()` counts `party_ids[0..8]` (9 slots,
-    `V/Player.cpp:109-119`) while `PARTY_MAX_MEMBERS=10` and party share loops
-    `party_ids[0..9]` (`V/Player.h:36`, `V/Packets.cpp:8896, 8941`). Is the 10th slot
-    intentionally unused (off-by-one in original code) and should the count use 9 or
-    10? Also party share modifies local `exp` to 0 for later members if maxkills triggers
-    on one member (`V/Packets.cpp:8918-8923`); preserve or fix?
-12. **Maxkills/Captcha/cheater hooks.** `CaptchaKill` (`V/Packets.cpp:9367, 9821`),
-    `maxkills` exp zeroing (`V/Packets.cpp:9387-9391, 9842-9846`), and cheater exp removal
-    (`V/Packets.cpp:9414-9418, 9873-9876`) are eo-verity/original server conditions
-    external to the base combat math. Should the default project formulas include hooks
-    for them or leave them as optional formula inputs (default off)?
-13. **Regeneration timing.** Player regen triggers at `recover_ticks > 60` on one-second
-    game ticks (`V/Packets.cpp:168-184`) and NPC regen at `regen_counter > 450` on 200 ms
-    NPC ticks (`V/Npccontrol.cpp:118-124, 315-316`); both are nominal timer periods (10 ms
-    VCL timer nominal, `V/MainForm.cpp:140-142, 215-229`). Should combat evaluation expose
-    nominal 200 ms/1 s intervals as constants or ignore regen? And `Player_RegenHpTp` heals
-    `sitting` but not `on_chair` (`V/Players.cpp:1384-1406`); on-chair is not treated as
-    sitting for regen although NPC attack treats both as always hit
-    (`V/Npccontrol.cpp:410`).
-14. **`Combat_CalcElementMult` short parameter narrowing and `element_power` sign/range.**
-    The function signature takes `short atk_power` and `short target_value`
-    (`V/Gamecontrol.cpp:93`, `V/Gamecontrol.h:31`) and `SkillValue::element_power` is
-    `short` (`V/Skillvalue.h:36`). Preset fields allow up to 64008, beyond signed 16-bit;
-    should EO Studio clamp/mask these as the server's narrowing conversion does, or reject
-    out-of-range values in validation? (C++ narrowing is **inferred** implementation
-    specific.)
-15. **EOSERV class group 4 and default fallback.** EOSERV's `UseClassFormulas=false`
-    default (`T/eoserv_config.cpp:240`) uses `str/2` for all classes, which differs from
-    original's stat-group formulas and group-4 zero (`T/character.cpp:1625-1642`,
-    `V/Packets.cpp:8430-8467`). When exporting original defaults to `formulas.ini`, should
-    it also set `UseClassFormulas=true`? Need decide how project export maps the
-    `UseClassFormulas` flag. Also EOSERV's `class.4` keys exist but `formulas.ini` has no
-    `class` fallback for a missing index; original groups beyond 4 silently give zero
-    (`V/Packets.cpp:8430-8462`) whereas EOSERV looks up `class.<ecf.type>.*` and would
-    throw/underflow if missing? (`T/character.cpp:1627-1633`; EOSERV config validator does
-    not show validation of required formula keys — `T/eoserv_config.cpp:79` only sets
-    filename; **inferred** failure if key absent). Should EO Studio define `class.*` for
-    every `stat_group` present in project data.
-
+- **Level cap.** The experience needed for the next level no longer fits into an `int` at level 253
+  (`V/Gamecontrol.cpp:18-24`), and `Players.cpp:1444-1454` has no limit of its own. EO Studio's default
+  `max_level` is 253. EOSERV's defaults are `MaxLevel=250` and `MaxExp=2,000,000,000`
+  (`T/eoserv_config.cpp:144-145`).
+- **Elements.** Earth uses defender index 6, Wind 3, Water 4 and Fire 5. Dark has a branch of its own,
+  `atk_power + element.y/10 + 8`, which ignores `target_value` (`V/Packets.cpp:9322-9345, 9781-9804`;
+  `V/Gamecontrol.cpp:92-116`).
+- **Fields that combat never reads.** Spells: `sp_cost`, `nature`, `target_restrict`, `target_time`,
+  `max_skill_level`, accuracy, evade, armor, return damage, `tp_heal`, `sp_heal` and the stat bonuses. NPCs:
+  `tp`, `return_damage`, `element`, `element_damage` and `level`. Items: `return_damage` and the six
+  resistances (`V/Skillvalues.cpp:160-249`, `V/Mapcontrol.cpp:932-943`, `V/Itemvalues.cpp:122-153`).
+- **First bracer.** Its `min_damage` counts twice after a login (`V/Packets.cpp:8826-8827`), but once when
+  it is put on (`V/Packets.cpp:3115`). EO Studio counts it once.
+- **Weight.** Attacks and spells are refused only when `weight_max + 2 < weight_current`
+  (`V/Packets.cpp:9090-9091, 9511-9512`).
+- **Sitting.** NPC attacks always hit players who sit or are on a chair (`V/Npccontrol.cpp:409-412`).
+  Player attacks and spells don't check it (`V/Packets.cpp:9160-9209`). EOSERV's `hit_rate` always hits a
+  sitting target (`TD/formulas.ini:24`), and it has one `sitting` value for both (`T/character.cpp:1934`).
+- **Hit chance of spells and NPCs.** They use `Combat_CalcArmorPen` instead of `Combat_CalcHitRate`
+  (`V/Packets.cpp:9643, 9759`; `V/Npccontrol.cpp:407`), so the range is 10 to 90 instead of 20 to 80.
+- **Regeneration.** Players recover when `recover_ticks > 60` on one-second ticks
+  (`V/Packets.cpp:168-184`), and NPCs when `regen_counter > 450` on 200 ms ticks
+  (`V/Npccontrol.cpp:118-124, 315-316`). Sitting helps, a chair doesn't (`V/Players.cpp:1384-1406`).
+- **Drops** are rolled when the NPC spawns (`V/Npccontrol.cpp:104-106`). EOSERV rolls them at the kill
+  (`T/npc.cpp:560-668`).
+- **Party size.** `CountPartyMembers()` counts 9 places (`V/Player.cpp:109-119`), but a party can have 10
+  members (`V/Player.h:36`, `V/Packets.cpp:8896, 8941`).
+- **Element power** is a `short` on the server (`V/Skillvalue.h:36`, `V/Gamecontrol.cpp:93`), so values above
+  32,767 don't work there, although the file can hold up to 64,008.
+- **EOSERV formulas.** Its evaluator reads `a b op` as `b op a` and `A B C ?` as `C ? B : A`
+  (`T/util/rpn.cpp:70-180`). `UseClassFormulas` is off by default (`T/eoserv_config.cpp:240`), and then all classes
+  use `str/2` (`T/character.cpp:1625-1642`).

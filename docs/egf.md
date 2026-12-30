@@ -3,7 +3,7 @@
 An Endless Online `.egf` file is a 32-bit (i386) Windows PE DLL whose only
 meaningful content is `RT_BITMAP` (resource type 2) resources holding packed
 DIBs. EO Studio treats EGFs as **untrusted input and clean output**
-(DESIGN.md §4.7): it reads them with a bounds-checked parser that only returns
+([DESIGN.md](../DESIGN.md) §4.7): it reads them with a bounds-checked parser that only returns
 the bitmaps, and it rebuilds them as minimal resource-only PE files that never
 copy source headers, code or other resources.
 
@@ -13,7 +13,7 @@ The code is in `crates/eostudio-egf/src/pe.rs` and re-exported from
 ## Why source EGFs must not be copied
 
 The 0.0.28 client opens each graphics library with plain `LoadLibraryA`
-(`../eo-verity/client/game/Gfx_maptiles.cpp:18`, `Gfx_mapblends.cpp:18`,
+([`eo-verity/client/game/Gfx_maptiles.cpp:18`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/game/Gfx_maptiles.cpp#L18), `Gfx_mapblends.cpp:18`,
 `Gfx_mapeffects.cpp:18`, `Gfx_mapicons.cpp:18`, `Gfx_mapitems.cpp:22`, and the
 other `Gfx_*.cpp` files). On Windows, `LoadLibraryA` maps a PE image and runs
 its `DllMain` entry point and TLS callbacks. The 0.0.28 EGFs are full PE images
@@ -24,7 +24,7 @@ circulated.
 
 The 0.3.29K client instead uses
 `LoadLibraryExA(path, 0, 35)`
-(`../eo-verity/client/game-0.3.29k/Gfxvault.cpp:54`). 35 is
+([`eo-verity/client/game-0.3.29k/Gfxvault.cpp:54`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/game-0.3.29k/Gfxvault.cpp#L54)). 35 is
 `DONT_RESOLVE_DLL_REFERENCES (1) | LOAD_LIBRARY_AS_DATAFILE (2) |
 LOAD_LIBRARY_AS_IMAGE_RESOURCE (0x20)`, which treats the image as data rather
 than running it. The writer still produces a valid DLL with no entry point, no
@@ -109,8 +109,7 @@ The reader never maps or executes anything: it reads the file's bytes only.
 
 ## Normalised on import
 
-EGFs are rebuilt, never copied (DESIGN.md §4.7), and the same principle as the
-M2.1 junk-byte decision applies to header fields no client uses. The reader
+EGFs are rebuilt, never copied (DESIGN.md §4.7), and header fields that no client uses are not kept either. The reader
 accepts them, but `BitmapFormat` stores only bit depth, compression and
 `BI_BITFIELDS` masks; encode writes canonical values:
 
@@ -124,7 +123,7 @@ accepts them, but `BitmapFormat` stores only bit depth, compression and
 | Extended header tail (`header_extra`) | none | V4/V5 fields (colour space, endpoints, gamma, intent) are unused; only the masks are kept. |
 | Header size | 40 bytes (`BITMAPINFOHEADER`), or 56 bytes (V3) when `BI_BITFIELDS` carries an explicit alpha mask | A 40-byte header can hold only the three colour masks; the 56-byte V3 layout is the minimal header that can store the fourth (alpha) mask. V2/V4/V5 inputs otherwise normalise to 40. |
 | Row order | bottom-up (`biHeight > 0`) | Top-down input is decoded correctly and rewritten bottom-up; the decoded pixels are identical and the client accepts the canonical bottom-up layout. |
-| Row padding, unused 16-bpp high bits, trailing bytes | zero / zero / none | M2.1 decision (junk side data dropped). |
+| Row padding, unused 16-bpp high bits, trailing bytes | zero / zero / none | No client reads it, so it is dropped. |
 
 `BitmapFormat` therefore contains only `bit_depth`, `compression` and
 `masks`, so `_meta.toml` overrides appear only where those fields genuinely
@@ -143,7 +142,7 @@ point, no imports, no exports, no TLS directory, no relocations, no debug
 directory and no overlay. The `.rsrc` tree is type `2` → ids in ascending order
 → one language id (`options.language_id`, default `0`). Directory tables, data
 entries and data blobs are laid out as Windows' resource compiler does
-(`../eo-verity/client/tools/assets/Egf.cpp` `BuildResourceSection`): root
+([`eo-verity/client/tools/assets/Egf.cpp`](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/client/tools/assets/Egf.cpp) `BuildResourceSection`): root
 directory, type directory, language directories, (empty name table), data
 entries aligned to 4, then each data blob aligned to 8, with the section
 padded to 8. Data-entry offsets are section-relative; data entries store
@@ -215,7 +214,7 @@ section header at `0x178`, headers padded to `0x200`.
   35 (0.3.29K) only needs the resource directory.
 - **Wine loader**: Wine's PE loader maps sections and does not verify the PE
   checksum for ordinary user-mode images. An actual `LoadLibraryA` /
-  `LoadLibraryExA` run under Wine or Windows is the owner's manual M2.5 check;
+  `LoadLibraryExA` run under Wine or Windows is checked by hand;
   the automated suite verifies our reader, eo-verity's parser, and
   `winedump -j resource`.
 

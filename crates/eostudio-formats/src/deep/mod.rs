@@ -1,5 +1,4 @@
-//! Deep (EoPub `serv_*.epf`) server data import and export (DESIGN.md §5,
-//! §11 M9; `docs/milestones/M9.md` task B).
+//! Deep (EoPub `serv_*.epf`) server data import and export (DESIGN.md §5).
 //!
 //! Sources (read-only, cited in the mapping code):
 //! - `../reoserv/src/utils/load_shop_file.rs:81-152` (`serv_shops.epf`, magic

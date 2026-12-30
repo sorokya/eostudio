@@ -7,7 +7,7 @@
 //! path, and everything else under `passthrough/client/`. `config/setup.ini`
 //! is per-user client configuration and is skipped.
 //!
-//! Format references: `edf.rs`, `ehf.rs`, `docs/milestones/M2.md` (M2.1/M2.4).
+//! Format references: `edf.rs`, `ehf.rs`, `docs/file-formats.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

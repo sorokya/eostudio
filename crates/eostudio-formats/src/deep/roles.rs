@@ -1,5 +1,5 @@
 //! Role-based checks and schema-bound clamping for the Deep mappings
-//! (DESIGN.md §4.8 D37; `docs/milestones/M9.md` task B).
+//! (DESIGN.md §4.8, D37).
 //!
 //! Deep layouts bind the same canonical field names as the schema, so the
 //! generic codec does the byte-level mapping. The Deep record semantics still

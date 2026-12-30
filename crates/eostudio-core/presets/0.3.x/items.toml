@@ -679,8 +679,8 @@ help = "Destination Y tile on the target map."
 
 # eo-verity server/src/game/Packets.cpp:3094-3095, 2726-2732;
 # client/game-0.3.29k/Ctrl_inventory.cpp:337-342, Ctrl_tooltip.cpp:376-382.
-# The game level cap is 253 (M4.7 Q1; the exp table overflows past it:
-# eo-verity server/src/game/Gamecontrol.cpp:18-24, docs/milestones/M4.7.md:7-8).
+# The game level cap is 253 (the exp table overflows past it:
+# eo-verity server/src/game/Gamecontrol.cpp:18-24).
 # The short encoding can carry more, so the game cap 253 is the bound.
 [[fields]]
 name = "level_requirement"

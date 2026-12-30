@@ -1,4 +1,4 @@
-//! Cross-format loss reports (DESIGN.md §4.6, §11 M9; `docs/milestones/M9.md`).
+//! Cross-format loss reports (DESIGN.md §4.6).
 //!
 //! The JSON model is shaped after eo-verity
 //! `docs/server/import-report.schema.json`: a report has an envelope

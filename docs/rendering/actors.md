@@ -4,13 +4,13 @@ This is the rendering reference for **actors**: map NPCs, player characters (map
 
 ## Source conventions and status marks
 
-Citations use these short roots (all paths are relative to the workspace siblings):
+Citations use these short roots (all paths point to the sources below):
 
 | Prefix | Actual source path |
 |---|---|
-| `K/` | `../eo-verity/client/game-0.3.29k/` |
-| `V/` | `../eo-verity/client/game/` (0.0.28) |
-| `S/` | `../eo-verity/server/src/game/` |
+| `K/` | [`eo-verity/client/game-0.3.29k/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/client/game-0.3.29k) |
+| `V/` | [`eo-verity/client/game/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/client/game) (0.0.28) |
+| `S/` | [`eo-verity/server/src/game/`](https://github.com/ExileStudios/eo-verity/tree/f781020f731387fd25d5b98a39f152e208ff060a/server/src/game) |
 | `P/` | `crates/eostudio-core/presets/0.3.x/` |
 
 `K/Gfx_npc.cpp:70` means file `Gfx_npc.cpp`, line 70, under `client/game-0.3.29k/`. Every constant and formula below is **verified in code** unless it is explicitly labelled **inferred**. "Inferred" appears only for timing in wall-clock milliseconds (from the multimedia timer period) and for the effective result of the out-of-bounds attack-table index discussed in Open Questions.
@@ -909,7 +909,7 @@ screen anchor (tile origin plus `CharacterAnchor`). Player labels and balloons
 above are already relative to the ground tile origin because their source
 formula uses the `+306/+308/+302` constants against the same ground origin.
 
-Character screen positions (`ClientTables::screen`, the D4 rows) are offsets
+Character screen positions (`ClientTables::screen`) are offsets
 from the straight-blitted player `screen_x/screen_y` anchor, so they do not
 change with `CharacterAnchor`; `character_sprites` adds both. Both presets use
 the same values (`K/Gfx_global_sprites.cpp:464-1175`; `V/Gfx_sprites.cpp:495-1335`):

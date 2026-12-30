@@ -1,6 +1,5 @@
 //! Role-based field lookup and small record helpers shared by the EOSERV
-//! table converters (DESIGN.md §4.8 D37; docs/milestones/M9.md "Shared
-//! decisions").
+//! table converters (DESIGN.md §4.8, D37).
 //!
 //! Mapping code never mentions vanilla field names: it asks the schema for
 //! the field carrying a semantic [`Role`], or for a reference field targeting
