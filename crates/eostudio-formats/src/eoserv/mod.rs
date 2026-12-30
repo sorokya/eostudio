@@ -292,7 +292,7 @@ pub(crate) fn import_with_policy_mode(
         }
     };
 
-    for mut file in normalized {
+    for file in normalized {
         let original = file.path.clone();
         let lower = crate::paths::lower_path(&original);
         if let Some(table) = pubs::import_table_for_path(&original) {
@@ -300,17 +300,15 @@ pub(crate) fn import_with_policy_mode(
                 .map(str::to_owned)
                 .unwrap_or_else(|| lower.clone());
             claim_data(&mut seen_data, &canonical, &original)?;
-            file.path = canonical;
             pub_files.push(file);
         } else if let Some(id) = maps::classify_etheos_path(&original) {
             claim(&mut seen_paths, &original)?;
-            map_files.push((format!("maps/{id:05}.emf"), id, file.bytes));
+            map_files.push((original, id, file.bytes));
         } else if let Some(id) = quests::classify_eoserv_path(&original) {
             claim(&mut seen_paths, &original)?;
-            quest_files.push((format!("quests/{id:05}.eqf"), id, file.bytes));
+            quest_files.push((original, id, file.bytes));
         } else if let Some(name) = EOSERV_INI_FILES.iter().copied().find(|name| lower == *name) {
             claim(&mut seen_paths, &original)?;
-            file.path = name.to_owned();
             ini_files.insert(name, file);
         } else {
             passthrough.push(file);
@@ -340,7 +338,7 @@ pub(crate) fn import_with_policy_mode(
         {
             project.insert_passthrough(template, file.bytes.clone());
         }
-        let doc = ini::IniDocument::parse_bytes(name, &file.bytes)?;
+        let doc = ini::IniDocument::parse_bytes(&file.path, &file.bytes)?;
         match *name {
             "shops.ini" => shops::import(&doc, project, &mut report, policy)?,
             "skills.ini" => skills::import(&doc, project, &mut report, policy)?,

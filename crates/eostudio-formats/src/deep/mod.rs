@@ -339,25 +339,22 @@ pub(crate) fn import_with_policy_mode(
                     format!("duplicate Deep file for table `{table}`"),
                 ));
             }
-            server_files.push(DeepFile {
-                path: lower,
-                bytes: file.bytes.clone(),
-            });
+            server_files.push(file.clone());
         } else if let Some(table) = eoserv_pubs::import_table_for_path(&original) {
             let canonical = eoserv_pubs::pub_path(table)
                 .map(str::to_owned)
                 .unwrap_or_else(|| lower.clone());
             claim_data(&mut seen_data, &canonical, &original)?;
             pub_files.push(EoservFile {
-                path: canonical,
+                path: original,
                 bytes: file.bytes.clone(),
             });
         } else if let Some(id) = maps::classify_path(&original) {
             claim(&mut seen_paths, &original)?;
-            map_files.push((format!("maps/{id:05}.emf"), id, file.bytes.clone()));
+            map_files.push((original, id, file.bytes.clone()));
         } else if let Some(id) = quests::classify_path(&original) {
             claim(&mut seen_paths, &original)?;
-            quest_files.push((format!("quests/{id:05}.eqf"), id, file.bytes.clone()));
+            quest_files.push((original, id, file.bytes.clone()));
         } else {
             passthrough.push(file.clone());
         }
@@ -425,7 +422,7 @@ fn import_server_file(
     report: &mut DeepImportReport,
     policy: ConflictPolicy,
 ) -> Result<(), DeepError> {
-    let table = table_for_path(&file.path)
+    let table = import_table_for_path(&file.path)
         .ok_or_else(|| DeepError::invalid(&file.path, "not a Deep server file"))?;
     let schema = project
         .schema(table)
@@ -444,9 +441,12 @@ fn import_server_file(
     })?;
     roles::report_missing_roles(table, &schema, &file.path, &mut report.losses);
 
+    // Store the standard lower-case path in the manifest so export writes the
+    // standard file name, while messages keep the user's source path.
+    let manifest_path = crate::paths::lower_path(&file.path);
     let write_manifest = report
         .conflicts
-        .decide(project.manifest.files.contains_key(&file.path), policy);
+        .decide(project.manifest.files.contains_key(&manifest_path), policy);
     if write_manifest {
         // A new source path replaces any previous manifest entry for the same
         // table so export writes the file back where it came from.
@@ -474,7 +474,7 @@ fn import_server_file(
 
     if write_manifest {
         project.manifest.files.insert(
-            file.path.clone(),
+            manifest_path,
             BinaryFileMeta {
                 checksums: header.checksums,
                 version: header.version,

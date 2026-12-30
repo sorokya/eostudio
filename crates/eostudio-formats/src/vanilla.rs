@@ -433,13 +433,13 @@ pub(crate) fn import_with_policy_mode(
             let (header, records) =
                 codec::decode(schema, VANILLA_LAYOUT, &bytes).map_err(|source| {
                     VanillaError::Codec {
-                        path: path.clone(),
+                        path: source_path.clone(),
                         source,
                     }
                 })?;
             let content_hash =
                 bodies_hash(schema, &records).map_err(|source| VanillaError::Codec {
-                    path: path.clone(),
+                    path: source_path.clone(),
                     source,
                 })?;
             // Validate the part size of split tables for diagnostics.
@@ -454,22 +454,20 @@ pub(crate) fn import_with_policy_mode(
                 },
             ));
         } else if let Some((id, _stem)) = classify_map(&source_path) {
-            let path = format!("maps/{id:05}.emf");
             let schema = project
                 .schema("maps")
                 .ok_or_else(|| VanillaError::MissingSchema {
                     table: "maps".to_owned(),
                 })?;
-            let map = decode_map(schema, EMF_LAYOUT, &path, &bytes).map_err(|source| {
+            let map = decode_map(schema, EMF_LAYOUT, &source_path, &bytes).map_err(|source| {
                 VanillaError::Emf {
-                    path: path.clone(),
+                    path: source_path.clone(),
                     source,
                 }
             })?;
-            raw_maps.push((id, path, map));
+            raw_maps.push((id, source_path, map));
         } else if let Some((id, _stem)) = classify_quest(&source_path) {
-            let path = format!("quests/{id:05}.txt");
-            raw_quests.push((id, path, bytes));
+            raw_quests.push((id, source_path, bytes));
         } else {
             passthrough.push((source_path, bytes));
         }

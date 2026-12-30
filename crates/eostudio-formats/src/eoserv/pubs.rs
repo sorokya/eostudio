@@ -151,7 +151,10 @@ pub(crate) fn import(
         }
         let content_hash =
             bodies_hash(&schema, &combined).map_err(|source| EoservError::Codec {
-                path: output_path.clone(),
+                path: group
+                    .first()
+                    .map(|file| file.path.clone())
+                    .unwrap_or_else(|| output_path.clone()),
                 source,
             })?;
 

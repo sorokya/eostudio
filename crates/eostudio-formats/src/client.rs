@@ -425,14 +425,12 @@ fn parse_client_files(
                 .pubs
                 .entry(table.to_owned())
                 .or_default()
-                .push((lower, bytes.to_vec()));
+                .push((path, bytes.to_vec()));
         } else if let Some(rest) = lower.strip_prefix("gfx/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
             if let Some(stem) = name.strip_suffix(".egf") {
                 claim(&mut seen_paths, &path)?;
-                parsed
-                    .gfx
-                    .push((stem.to_owned(), lower.clone(), bytes.to_vec()));
+                parsed.gfx.push((stem.to_owned(), path, bytes.to_vec()));
             } else {
                 parsed.passthrough.push((path, bytes.to_vec()));
             }
@@ -443,9 +441,7 @@ fn parse_client_files(
                 && string_schema.table(stem).is_some()
             {
                 claim(&mut seen_paths, &path)?;
-                parsed
-                    .edfs
-                    .push((stem.to_owned(), lower.clone(), bytes.to_vec()));
+                parsed.edfs.push((stem.to_owned(), path, bytes.to_vec()));
             } else {
                 parsed.passthrough.push((path, bytes.to_vec()));
             }
@@ -455,15 +451,14 @@ fn parse_client_files(
                 claim(&mut seen_paths, &path)?;
                 let original_name = path.rsplit('/').next().unwrap_or(&path);
                 let stem = original_name[..original_name.len() - 4].to_owned();
-                let canonical = format!("help/{stem}.ehf");
-                parsed.ehfs.push((stem, canonical, bytes.to_vec()));
+                parsed.ehfs.push((stem, path, bytes.to_vec()));
             } else {
                 parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if lower == "config/setup.ini" {
             claim(&mut seen_paths, &path)?;
             parsed.skipped.push(ClientSkippedFile {
-                path: "config/setup.ini".to_owned(),
+                path,
                 reason: SETUP_INI_SKIP_REASON.to_owned(),
             });
         } else {
@@ -768,7 +763,7 @@ pub(crate) fn import_with_policy_mode(
         })?;
         let encoded_lines: Vec<String> = page.lines.iter().map(EhfLine::encode).collect();
         let text = text_from_lines(&encoded_lines, page.trailing_newline);
-        let source_name = path.rsplit('/').next().unwrap_or(path).to_owned();
+        let source_name = format!("{stem}.ehf");
         let odd_lines: Vec<u32> = page
             .lines
             .iter()

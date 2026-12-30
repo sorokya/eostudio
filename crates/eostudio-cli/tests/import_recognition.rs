@@ -826,6 +826,146 @@ fn damaged_import_does_not_create_or_change_a_project() {
 }
 
 #[test]
+fn duplicate_map_and_quest_ids_name_both_real_files() {
+    let temp = TempDir::new("duplicate-ids");
+    let map = map_bytes();
+    for format in ["eoserv", "deep"] {
+        let source = temp.path.join(format!("{format}-maps"));
+        write_file(&source, "maps/00005.emf", &map);
+        write_file(&source, "maps/5.emf", &map);
+        let project = temp.path.join(format!("{format}-maps-project"));
+        let output = run(&[
+            "import",
+            format,
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{format} maps should fail:\n{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        let message = stderr(&output);
+        assert!(
+            message.contains("duplicate map id 5"),
+            "{format}: {message}"
+        );
+        assert!(message.contains("`maps/00005.emf`"), "{format}: {message}");
+        assert!(message.contains("`maps/5.emf`"), "{format}: {message}");
+        assert!(!project.exists());
+
+        let source = temp.path.join(format!("{format}-quests"));
+        write_file(&source, "quests/00007.eqf", EOPLUS_QUEST);
+        write_file(&source, "quests/7.eqf", EOPLUS_QUEST);
+        let project = temp.path.join(format!("{format}-quests-project"));
+        let output = run(&[
+            "import",
+            format,
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{format} quests should fail:\n{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        let message = stderr(&output);
+        assert!(
+            message.contains("duplicate quest id 7"),
+            "{format}: {message}"
+        );
+        assert!(
+            message.contains("`quests/00007.eqf`"),
+            "{format}: {message}"
+        );
+        assert!(message.contains("`quests/7.eqf`"), "{format}: {message}");
+        assert!(!project.exists());
+    }
+}
+
+#[test]
+fn import_errors_show_the_users_own_paths() {
+    let temp = TempDir::new("error-paths");
+    let items = items_pub_bytes();
+    let cut_items = &items[..items.len() / 2];
+    let map = map_bytes();
+    let cut_map = &map[..map.len() / 2];
+    let deep_shop = deep_shop_bytes();
+    let cut_deep_shop = &deep_shop[..deep_shop.len() / 2];
+    let egf = egf_bytes();
+    let cut_egf = &egf[..egf.len() / 2];
+
+    let cases: &[(&str, &str, &str, &[u8])] = &[
+        ("vanilla-map", "vanilla", "MAPS/00005.EMF", cut_map),
+        ("vanilla-pub", "vanilla", "PUB/DAT001.EIF", cut_items),
+        ("client-gfx", "client", "GFX/gfx001.EGF", cut_egf),
+        ("client-pub", "client", "PUB/DAT001.EIF", cut_items),
+        ("eoserv-map", "eoserv", "MAPS/00005.EMF", cut_map),
+        ("eoserv-pub", "eoserv", "PUB/DAT001.EIF", cut_items),
+        ("eoserv-ini", "eoserv", "Shops.ini", b"not an ini line\n"),
+        ("deep-map", "deep", "MAPS/00005.EMF", cut_map),
+        ("deep-pub", "deep", "PUB/DAT001.EIF", cut_items),
+        ("deep-server", "deep", "PUB/SERV_SHOPS.EPF", cut_deep_shop),
+    ];
+    for (label, format, relative, bytes) in cases {
+        let source = temp.path.join(label);
+        write_file(&source, relative, bytes);
+        let project = temp.path.join(format!("{label}-project"));
+        let output = run(&[
+            "import",
+            format,
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{label} should fail:\n{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        let message = stderr(&output);
+        assert!(
+            message.contains(relative),
+            "{label}: message does not show `{relative}`:\n{message}"
+        );
+        let canonical = relative.to_ascii_lowercase();
+        if canonical != *relative {
+            assert!(
+                !message.contains(&canonical),
+                "{label}: message shows canonical `{canonical}` instead of `{relative}`:\n{message}"
+            );
+        }
+        assert!(!project.exists(), "{label}: project was created");
+    }
+
+    let source = temp.path.join("client-skip");
+    let project = temp.path.join("client-skip-project");
+    write_file(&source, "PUB/DAT001.EIF", &items);
+    write_file(&source, "CONFIG/SETUP.INI", b"[setup]\n");
+    let output = run(&[
+        "import",
+        "client",
+        &source.to_string_lossy(),
+        &project.to_string_lossy(),
+    ]);
+    let out = stdout(&output);
+    assert!(
+        output.status.success(),
+        "client skip import failed:\n{out}\n{}",
+        stderr(&output)
+    );
+    assert!(
+        out.contains("skipped CONFIG/SETUP.INI"),
+        "skipped file should show the user's path:\n{out}"
+    );
+}
+
+#[test]
 fn real_testdata_import_results_stay_the_same() {
     let server = eostudio_testdata::server();
     let client = eostudio_testdata::client();
