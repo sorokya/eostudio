@@ -46,7 +46,7 @@ fn dialog_text(h: &mut Harness<App>) -> String {
     for label in h.widgets::<Label>() {
         let caption = h.ui()[label].caption();
         if !caption.is_empty() {
-            text.push_str(&caption);
+            text.push_str(caption);
             text.push('\n');
         }
     }
@@ -419,7 +419,7 @@ fn music_file_link_outside_project_is_not_read() {
         eprintln!("skipping music link test: symbolic links are not permitted here");
         return;
     }
-    let (mut h, hooks) = open_app(&temp, "music", &project);
+    let (h, hooks) = open_app(&temp, "music", &project);
     assert_eq!(h.app().music_names.label(1), "Track 1");
     assert!(
         h.app()

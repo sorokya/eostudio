@@ -50,9 +50,7 @@ fn is_absolute_path(path: &str) -> bool {
 /// Joins a project root and a target output setting.
 pub fn resolve_output_folder(project_root: &str, output: &str) -> PathBuf {
     let output = trim_trailing_separators(output.trim());
-    if is_absolute_path(output) {
-        PathBuf::from(output)
-    } else if project_root.is_empty() {
+    if is_absolute_path(output) || project_root.is_empty() {
         PathBuf::from(output)
     } else {
         Path::new(trim_trailing_separators(project_root)).join(output)
