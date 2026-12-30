@@ -81,6 +81,9 @@ h2 {
 }
 h2 img { width: 32px; height: 32px; image-rendering: pixelated; }
 
+h3 { margin: 18px 0 6px; font: bold 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
+code { font: 12px/1 "Courier New", "Liberation Mono", monospace; }
+
 .facts { flex: 1; border-collapse: collapse; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
 .facts caption { text-align: left; font-weight: bold; padding: 2px 0 4px; }
 .facts th { text-align: left; font-weight: normal; color: #444; white-space: nowrap; width: 84px; }
@@ -112,6 +115,7 @@ button[aria-pressed="true"] { background: #ebe9e4; }
 .grid { border-collapse: collapse; margin: 0 0 16px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
 .grid th { background: var(--face); text-align: left; font-weight: normal; }
 .grid th, .grid td { border: 1px solid var(--rule); padding: 4px 14px 4px 8px; }
+.grid a { white-space: nowrap; }
 pre {
   margin: 0 0 14px; padding: 8px 10px; background: #f4f3ef; border: 1px solid var(--rule); overflow-x: auto;
   font: 12px/1.5 "Courier New", "Liberation Mono", monospace;

@@ -26,7 +26,9 @@ eostudio-cli` uses the same optimisations. For profiling with symbols,
 ## Making a release
 
 1. Bump `version` in `[workspace.package]` in the root `Cargo.toml` (every crate inherits
-   it), update `README.md` if needed, and run the checks.
+   it), add a section for the version to `CHANGELOG.md` (dist copies it onto the release
+   page), change the version in `site/index.html`, update `README.md` if needed, and run the
+   checks. The website's download links always lead to the newest release.
 2. Commit the version bump.
 3. Tag the commit with the version, for example `0.1.0`:
 

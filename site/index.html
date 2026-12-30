@@ -28,7 +28,7 @@
       </div>
     </div>
   </div>
-  <div class="bar"><span>Version 0.1.0 for Windows, macOS and Linux</span> <a href="#get">Get EO Studio</a> <a href="https://github.com/sorokya/eostudio">Source code</a></div>
+  <div class="bar"><span>Version 0.1.0 for Windows, macOS and Linux</span> <a href="#get">Download</a> <a href="https://github.com/sorokya/eostudio">Source code</a></div>
 </header>
 
 <div id="columns">
@@ -44,7 +44,7 @@
     <li><a href="#git"><img src="media/icons/git-commit.png" width="16" height="16" alt="">Git</a></li>
     <li><a href="#formats"><img src="media/icons/build.png" width="16" height="16" alt="">Import and Build</a></li>
     <li><a href="#looks"><img src="media/icons/options.png" width="16" height="16" alt="">Themes</a></li>
-    <li><a href="#get"><img src="media/icons/open.png" width="16" height="16" alt="">Get EO Studio</a></li>
+    <li><a href="#get"><img src="media/icons/open.png" width="16" height="16" alt="">Download</a></li>
   </ul>
 </nav>
 
@@ -60,7 +60,7 @@
     <tr><th>Runs on</th><td>Windows, macOS and Linux</td></tr>
     <tr><th>Works with</th><td>Original server and client, EOSERV, Deep</td></tr>
     <tr><th>Price</th><td>Free, MIT license</td></tr>
-    <tr><th>Status</th><td>Version 0.1.0, in development</td></tr>
+    <tr><th>Status</th><td>Version 0.1.0, the first release</td></tr>
   </table>
 </section>
 
@@ -251,14 +251,30 @@ eostudio-cli build ./my-world --all</pre>
 </section>
 
 <section id="get">
-  <h2><img src="media/icons/open.png" width="16" height="16" alt="">Get EO Studio</h2>
+  <h2><img src="media/icons/open.png" width="16" height="16" alt="">Download</h2>
+  <table class="grid">
+    <thead><tr><th>System</th><th>Processor</th><th>Program</th><th>Command line version</th></tr></thead>
+    <tbody>
+      <tr><td>Windows</td><td>64-bit</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-x86_64-pc-windows-msvc.zip">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-x86_64-pc-windows-msvc.zip">eostudio-cli</a></td></tr>
+      <tr><td>macOS</td><td>Apple silicon</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-aarch64-apple-darwin.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-aarch64-apple-darwin.tar.xz">eostudio-cli</a></td></tr>
+      <tr><td>macOS</td><td>Intel</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-x86_64-apple-darwin.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-x86_64-apple-darwin.tar.xz">eostudio-cli</a></td></tr>
+      <tr><td>Linux</td><td>Intel or AMD, 64-bit</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-x86_64-unknown-linux-gnu.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-x86_64-unknown-linux-gnu.tar.xz">eostudio-cli</a></td></tr>
+      <tr><td>Linux</td><td>ARM, 64-bit</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-aarch64-unknown-linux-gnu.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-aarch64-unknown-linux-gnu.tar.xz">eostudio-cli</a></td></tr>
+    </tbody>
+  </table>
   <div class="text">
-    <p>There is no finished release yet. You can build it from source with Rust 1.89 or newer. It needs <a href="https://github.com/sorokya/bevel">bevel</a>, the window toolkit it is made with, in the folder next to it.</p>
+    <p>There is no installer. Unpack the file into a folder of its own and start <code>eostudio</code> from there. On Linux you need a system from 2022 or newer (glibc 2.34). What is new is in the <a href="https://github.com/sorokya/eostudio/releases/latest">release notes</a>.</p>
+    <p>EO Studio comes without game files. Bring your own server or client folder and import it from the Project menu.</p>
+    <h3>If your system won't start it</h3>
+    <p>The programs are not signed, so Windows and macOS may warn you the first time. On Windows, choose More info and then Run anyway. On macOS, open a Terminal in the folder and allow the program once:</p>
+    <pre>xattr -d com.apple.quarantine ./eostudio
+./eostudio</pre>
+    <h3>Build it yourself</h3>
+    <p>You need Rust 1.89 or newer, and <a href="https://github.com/sorokya/bevel">bevel</a>, the window toolkit EO Studio is made with, in the folder next to it.</p>
     <pre>git clone https://github.com/sorokya/bevel
 git clone https://github.com/sorokya/eostudio
 cd eostudio
 cargo run --release -p eostudio</pre>
-    <p>EO Studio comes without game files. Bring your own server or client folder and import it from the Project menu.</p>
   </div>
 </section>
 
