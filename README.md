@@ -5,6 +5,7 @@ A source-controlled data studio for Endless Online, written in Rust and built on
 
 - [Importing data files](docs/importing.md): bring in an existing server or client
 - [File formats](docs/file-formats.md): the files EO Studio reads and writes, and what is in them
+- [Your own fields](docs/custom-fields.md): add fields, item types and map layers for your server
 
 See [DESIGN.md](DESIGN.md) for the architecture, project format and roadmap, and
 [docs/milestones](docs/milestones) for the milestone plans.

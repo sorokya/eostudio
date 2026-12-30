@@ -1,5 +1,8 @@
 # Record schemas
 
+This is the complete reference. To add a field or an item type step by step, see
+[Your own fields](custom-fields.md).
+
 Each project carries `schema/<table>.toml` for every record-based data file
 (DESIGN.md §4.8, D23). A schema has two parts:
 
