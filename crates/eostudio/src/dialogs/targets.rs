@@ -631,10 +631,32 @@ impl App {
         if let Some(build) = reopen_build.as_ref() {
             ui.close(build.form);
         }
+        let project_consent = self.open.as_ref().map(|open| {
+            (
+                crate::settings::Settings::project_key(&open.path),
+                open.path.to_string_lossy().into_owned(),
+            )
+        });
         self.edit_project(|project, _| {
-            project.manifest.targets = pending;
+            project.manifest.targets = pending.clone();
             project.mark_manifest_dirty();
         });
+        if let Some((project_key, project_root)) = project_consent {
+            let mut changed = false;
+            for target in pending.values() {
+                if let Some(folder) =
+                    eostudio_core::project::classify_output(&project_root, &target.output)
+                {
+                    changed |= self.settings.allow_build_output(
+                        &project_key,
+                        &eostudio_core::project::output_folder_key(&folder.path),
+                    );
+                }
+            }
+            if changed {
+                self.save_settings(ui);
+            }
+        }
         self.log_output(
             ui,
             format!("Updated build targets ({})", self.targets_summary()),

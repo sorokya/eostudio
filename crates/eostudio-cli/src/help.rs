@@ -207,6 +207,10 @@ const COMMANDS: &[CommandHelp] = &[
                 flag: "--allow-errors",
                 description: "write output even when validation finds errors (default: off)",
             },
+            OptionHelp {
+                flag: "--allow-outside",
+                description: "write output into a folder outside the project (default: off)",
+            },
         ],
         examples: &[
             "eostudio-cli build ./my-world vanilla",

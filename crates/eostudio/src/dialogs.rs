@@ -13,6 +13,7 @@ pub mod link_records;
 pub mod messages;
 pub mod new_project;
 pub mod open_error;
+pub mod output_consent;
 pub mod schema_update;
 pub mod settings;
 pub mod targets;

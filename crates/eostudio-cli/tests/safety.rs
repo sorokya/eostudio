@@ -117,6 +117,45 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
+fn build_refuses_output_outside_project_without_allow_outside() {
+    let temp = TempDir::new("outside");
+    let project = temp.path.join("project");
+    create_project(&project, "../outside", &[("server/owned.txt", b"owned")]);
+    let target = temp.path.join("outside").join("owned.txt");
+
+    let (success, _stdout, stderr) =
+        run(&["build", project.to_str().expect("utf8 path"), "vanilla"]);
+    assert!(!success, "build into an outside folder must stop");
+    assert_eq!(
+        fs::read(&target).ok(),
+        None,
+        "nothing may be written outside the project without consent"
+    );
+    let outside = temp.path.join("outside");
+    let shown = outside.to_string_lossy();
+    assert!(
+        stderr.contains(&*shown),
+        "error names the outside folder:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("--allow-outside"),
+        "error names the option:\n{stderr}"
+    );
+
+    let (success, stdout, stderr) = run(&[
+        "build",
+        project.to_str().expect("utf8 path"),
+        "vanilla",
+        "--allow-outside",
+    ]);
+    assert!(
+        success,
+        "build --allow-outside succeeds:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert_eq!(fs::read(&target).expect("written"), b"owned");
+}
+
+#[test]
 fn build_refuses_git_folder_parts_and_writes_nothing() {
     let temp = TempDir::new("git-part");
     let project = temp.path.join("project");

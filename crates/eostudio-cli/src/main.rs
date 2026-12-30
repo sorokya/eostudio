@@ -13,7 +13,8 @@ use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock, IdMapping};
 use eostudio_core::index::RefIndex;
 use eostudio_core::project::{
-    Manifest, NativeFs, OutputFile, Project, ServerSchema, create_project_files, write_output_files,
+    Manifest, NativeFs, OutputFile, Project, ServerSchema, Target, classify_output,
+    create_project_files, write_output_files,
 };
 use eostudio_core::schema::presets;
 use eostudio_core::validate::{self, Problem, Severity};
@@ -492,10 +493,12 @@ fn run() -> Result<()> {
             let mut target: Option<String> = None;
             let mut all = false;
             let mut allow_errors = false;
+            let mut allow_outside = false;
             for arg in args.by_ref() {
                 match arg.as_str() {
                     "--all" => all = true,
                     "--allow-errors" => allow_errors = true,
+                    "--allow-outside" => allow_outside = true,
                     other if other.starts_with('-') => return unknown_option("build", other),
                     other => {
                         if target.is_some() {
@@ -511,7 +514,13 @@ fn run() -> Result<()> {
             if !all && target.is_none() {
                 return usage_error("build", "build needs <target> or --all");
             }
-            build_project(Path::new(&project), target.as_deref(), all, allow_errors)
+            build_project(
+                Path::new(&project),
+                target.as_deref(),
+                all,
+                allow_errors,
+                allow_outside,
+            )
         }
         Some("migrate-db") => {
             let db = next_positional(&mut args, "migrate-db", "migrate-db needs <db>")?;
@@ -2122,6 +2131,7 @@ fn build_project(
     target_name: Option<&str>,
     all: bool,
     allow_errors: bool,
+    allow_outside: bool,
 ) -> Result<()> {
     let root = project_dir.to_string_lossy().into_owned();
     let mut project = Project::load(&NativeFs, &root)
@@ -2153,13 +2163,30 @@ fn build_project(
     if names.is_empty() {
         bail!("project has no [targets.<name>] build targets");
     }
-    for name in names {
-        let target = project
-            .manifest
-            .targets
-            .get(&name)
-            .cloned()
-            .expect("target checked");
+    let targets: Vec<(String, Target)> = names
+        .iter()
+        .map(|name| {
+            let target = project
+                .manifest
+                .targets
+                .get(name)
+                .cloned()
+                .expect("target checked");
+            (name.clone(), target)
+        })
+        .collect();
+    if !allow_outside {
+        for (name, target) in &targets {
+            if let Some(outside) = classify_output(&root, &target.output) {
+                bail!(
+                    "target `{name}` builds into {}, which is outside the project folder; \
+                     pass --allow-outside to build there",
+                    outside.display
+                );
+            }
+        }
+    }
+    for (name, target) in targets {
         let options = BuildOptions {
             fs: &NativeFs,
             project_root: &root,

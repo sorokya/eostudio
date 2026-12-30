@@ -199,7 +199,7 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 
 /// Resolves an output folder path. The output folder itself may be a link the
 /// user chose, so existing ancestors (including the folder) are followed.
-fn canonicalize_or_normalize(path: &Path) -> PathBuf {
+pub(crate) fn canonicalize_or_normalize(path: &Path) -> PathBuf {
     if let Ok(resolved) = std::fs::canonicalize(path) {
         return resolved;
     }

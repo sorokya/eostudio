@@ -23,10 +23,13 @@
 pub mod build_merge;
 pub mod fs;
 pub mod graphics;
+pub mod links;
 pub mod manifest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_fs;
 pub mod output;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod output_scope;
 pub mod reload;
 
 pub use reload::{RecoveryRestoreItem, ReloadChange, ReloadError, ReloadReport};
@@ -67,6 +70,10 @@ pub use manifest::{
 pub use native_fs::NativeFs;
 pub use output::{
     OutputError, OutputFile, OutputPathError, validate_relative_path, write_output_files,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use output_scope::{
+    OutsideOutput, OutsideOutputKind, classify_output, output_folder_key, resolve_output_folder,
 };
 
 pub const MANIFEST_FILE: &str = "eostudio.toml";
