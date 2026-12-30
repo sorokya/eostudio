@@ -826,6 +826,57 @@ fn damaged_import_does_not_create_or_change_a_project() {
 }
 
 #[test]
+fn vanilla_duplicate_map_and_quest_ids_are_errors_naming_both_files() {
+    let temp = TempDir::new("vanilla-duplicate-ids");
+    let map = map_bytes();
+    let source = temp.path.join("maps");
+    write_file(&source, "maps/00005.emf", &map);
+    write_file(&source, "maps/5.emf", &map);
+    let project = temp.path.join("maps-project");
+    let output = run(&[
+        "import",
+        "vanilla",
+        &source.to_string_lossy(),
+        &project.to_string_lossy(),
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "vanilla duplicate maps should fail:\n{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let message = stderr(&output);
+    assert!(message.contains("duplicate map id 5"), "{message}");
+    assert!(message.contains("`maps/00005.emf`"), "{message}");
+    assert!(message.contains("`maps/5.emf`"), "{message}");
+    assert!(!project.exists());
+
+    let source = temp.path.join("quests");
+    write_file(&source, "quests/00007.txt", ORIGINAL_QUEST);
+    write_file(&source, "quests/7.txt", ORIGINAL_QUEST);
+    let project = temp.path.join("quests-project");
+    let output = run(&[
+        "import",
+        "vanilla",
+        &source.to_string_lossy(),
+        &project.to_string_lossy(),
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "vanilla duplicate quests should fail:\n{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let message = stderr(&output);
+    assert!(message.contains("duplicate quest id 7"), "{message}");
+    assert!(message.contains("`quests/00007.txt`"), "{message}");
+    assert!(message.contains("`quests/7.txt`"), "{message}");
+    assert!(!project.exists());
+}
+
+#[test]
 fn duplicate_map_and_quest_ids_name_both_real_files() {
     let temp = TempDir::new("duplicate-ids");
     let map = map_bytes();

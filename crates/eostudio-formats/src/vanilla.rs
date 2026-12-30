@@ -397,6 +397,8 @@ pub(crate) fn import_with_policy_mode(
     let mut pub_parts: BTreeMap<String, Vec<(u32, RawPart)>> = BTreeMap::new();
     let mut raw_maps: Vec<(u32, String, MapDocument)> = Vec::new();
     let mut raw_quests: Vec<(u32, String, Vec<u8>)> = Vec::new();
+    let mut map_source_paths: BTreeMap<u32, String> = BTreeMap::new();
+    let mut quest_source_paths: BTreeMap<u32, String> = BTreeMap::new();
     let mut passthrough: Vec<(String, Vec<u8>)> = Vec::new();
 
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
@@ -454,6 +456,15 @@ pub(crate) fn import_with_policy_mode(
                 },
             ));
         } else if let Some((id, _stem)) = classify_map(&source_path) {
+            if let Some(first) = map_source_paths.get(&id) {
+                return Err(invalid(
+                    &source_path,
+                    format!(
+                        "duplicate map id {id}; both `{first}` and `{source_path}` are the same map"
+                    ),
+                ));
+            }
+            map_source_paths.insert(id, source_path.clone());
             let schema = project
                 .schema("maps")
                 .ok_or_else(|| VanillaError::MissingSchema {
@@ -467,6 +478,15 @@ pub(crate) fn import_with_policy_mode(
             })?;
             raw_maps.push((id, source_path, map));
         } else if let Some((id, _stem)) = classify_quest(&source_path) {
+            if let Some(first) = quest_source_paths.get(&id) {
+                return Err(invalid(
+                    &source_path,
+                    format!(
+                        "duplicate quest id {id}; both `{first}` and `{source_path}` are the same quest"
+                    ),
+                ));
+            }
+            quest_source_paths.insert(id, source_path.clone());
             raw_quests.push((id, source_path, bytes));
         } else {
             passthrough.push((source_path, bytes));
