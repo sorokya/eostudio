@@ -57,6 +57,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Run tests
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -o pipefail

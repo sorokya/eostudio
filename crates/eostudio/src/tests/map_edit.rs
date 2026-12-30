@@ -4509,7 +4509,7 @@ fn r2_maps_live_strokes_finalize_on_every_interruption() {
         h.pointer_down();
         let _ = h.render();
         assert_eq!(r2_map_cell(&h, &key, "ground", (2, 1)), Some(7));
-        h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('z'), command_modifiers());
         let _ = h.render();
         assert_eq!(
             r2_map_cell(&h, &key, "ground", (2, 1)),
@@ -6231,7 +6231,7 @@ fn r2_mb_sign_title_typing_coalesces_and_keeps_focus_and_ctrl_a_selects_text() {
     h.focus_widget(title);
     let _ = h.render();
     let undo_before = h.app().documents[doc_index(&h, &doc)].undo.cursor();
-    h.press_key(BevelKey::Char('a'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('a'), command_modifiers());
     let _ = h.render();
     assert_eq!(
         map_doc_at(&h, &doc).edit.selection,

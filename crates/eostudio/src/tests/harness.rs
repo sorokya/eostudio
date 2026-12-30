@@ -62,6 +62,20 @@ pub(super) fn null_config_path() -> &'static str {
     if cfg!(windows) { "NUL" } else { "/dev/null" }
 }
 
+/// The platform's command modifier for editing and menu shortcuts: Command
+/// on macOS, Ctrl elsewhere, matching bevel's `Shortcut::command` and its
+/// text and grid controls.
+pub(super) fn command_modifiers() -> Modifiers {
+    if cfg!(target_os = "macos") {
+        Modifiers {
+            logo: true,
+            ..Modifiers::NONE
+        }
+    } else {
+        Modifiers::CTRL
+    }
+}
+
 /// Reports one performance measurement and checks its budget.
 ///
 /// Budget overruns panic in `cargo xtask perf` and in normal test runs, but
@@ -221,40 +235,71 @@ impl Drop for TempDir {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Makes project files and folders unwritable until dropped, so the next save
+/// fails the same way for a test on every platform. On Unix this clears the
+/// write bits; on Windows it holds the files open without sharing, which stops
+/// the atomic replace just like a file locked by another program. Directories
+/// are ignored on Windows because their read-only attribute does not block
+/// creating files inside them.
+pub(super) struct SaveGuard {
+    #[cfg(unix)]
+    restore: Vec<(std::path::PathBuf, u32)>,
+    #[cfg(windows)]
+    locks: Vec<fs::File>,
+}
 
-    #[test]
-    fn fresh_temp_dirs_survive_sweep_with_or_without_unlocked_lock() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        let parent = std::env::temp_dir().join(format!(
-            "eostudio-sweep-test-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&parent).expect("parent");
-        let with_lock = parent.join("eostudio-a1-fresh-lock-test");
-        let without_lock = parent.join("eostudio-a1-fresh-no-lock-test");
-        fs::create_dir_all(&with_lock).expect("with lock dir");
-        fs::create_dir_all(&without_lock).expect("without lock dir");
-        let lock = with_lock.join(".lock");
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock)
-            .expect("create unlocked lock file");
-        sweep_stale_temp_dirs_in(&parent);
-        assert!(
-            with_lock.exists() && lock.exists(),
-            "a fresh directory with an unlocked lock survives the sweep"
-        );
-        assert!(
-            without_lock.exists(),
-            "a fresh directory without a lock survives the sweep"
-        );
-        let _ = fs::remove_dir_all(&parent);
+pub(super) fn block_saves(paths: &[&Path]) -> SaveGuard {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut restore = Vec::new();
+        for path in paths {
+            let mode = fs::metadata(path)
+                .unwrap_or_else(|error| panic!("metadata {}: {error}", path.display()))
+                .permissions()
+                .mode()
+                & 0o777;
+            restore.push((path.to_path_buf(), mode));
+            fs::set_permissions(path, fs::Permissions::from_mode(mode & !0o222))
+                .unwrap_or_else(|error| panic!("make {} read-only: {error}", path.display()));
+        }
+        SaveGuard { restore }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut locks = Vec::new();
+        for path in paths {
+            if path.is_file() {
+                let file = fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .share_mode(0)
+                    .open(path)
+                    .unwrap_or_else(|error| panic!("lock {}: {error}", path.display()));
+                locks.push(file);
+            }
+        }
+        SaveGuard { locks }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = paths;
+        SaveGuard {}
+    }
+}
+
+impl Drop for SaveGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for (path, mode) in self.restore.iter().rev() {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(*mode));
+            }
+        }
+        #[cfg(windows)]
+        self.locks.clear();
     }
 }
 
@@ -2715,4 +2760,41 @@ pub(super) fn is_start_page_link(app: &App, id: bevel::WidgetId) -> bool {
     ]
     .contains(&id)
         || page.problem_links.iter().any(|link| link.id() == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_temp_dirs_survive_sweep_with_or_without_unlocked_lock() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let parent = std::env::temp_dir().join(format!(
+            "eostudio-sweep-test-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&parent).expect("parent");
+        let with_lock = parent.join("eostudio-a1-fresh-lock-test");
+        let without_lock = parent.join("eostudio-a1-fresh-no-lock-test");
+        fs::create_dir_all(&with_lock).expect("with lock dir");
+        fs::create_dir_all(&without_lock).expect("without lock dir");
+        let lock = with_lock.join(".lock");
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+            .expect("create unlocked lock file");
+        sweep_stale_temp_dirs_in(&parent);
+        assert!(
+            with_lock.exists() && lock.exists(),
+            "a fresh directory with an unlocked lock survives the sweep"
+        );
+        assert!(
+            without_lock.exists(),
+            "a fresh directory without a lock survives the sweep"
+        );
+        let _ = fs::remove_dir_all(&parent);
+    }
 }

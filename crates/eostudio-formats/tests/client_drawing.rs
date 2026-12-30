@@ -38,6 +38,13 @@ impl Drop for TempDir {
     }
 }
 
+fn tool_available(program: &str) -> bool {
+    Command::new(program)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 fn edited_tables() -> ClientTables {
     let mut tables = ClientTables::defaults_03x();
     tables.set_field(ClientGroup::Npc, "11", "x", FieldValue::Int(-33));
@@ -214,6 +221,10 @@ fn every_commented_export_has_the_same_head_comment() {
 
 #[test]
 fn c_header_compiles_as_c89_and_cpp() {
+    if !tool_available("cc") || !tool_available("c++") {
+        eprintln!("skipping c_header_compiles_as_c89_and_cpp: cc/c++ is not installed");
+        return;
+    }
     let tables = edited_tables();
     let rendered = render_client_drawing(
         &tables,
@@ -263,6 +274,10 @@ fn c_header_compiles_as_c89_and_cpp() {
 
 #[test]
 fn rust_module_compiles_as_a_library() {
+    if !tool_available("rustc") {
+        eprintln!("skipping rust_module_compiles_as_a_library: rustc is not installed");
+        return;
+    }
     let tables = edited_tables();
     let rendered = render_client_drawing(
         &tables,

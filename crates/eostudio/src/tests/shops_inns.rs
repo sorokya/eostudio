@@ -173,7 +173,7 @@ fn shop_craft_slot_cells_edit_add_pick_undo_save_and_snapshot() {
     // Undo and redo from the grid refresh the slot; undo again leaves the
     // added craft with empty slots, then save.
     h.focus_widget(crafts_grid);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -196,9 +196,9 @@ fn shop_craft_slot_cells_edit_add_pick_undo_save_and_snapshot() {
         picker_target.name
     );
     assert_eq!(h.ui()[crafts_grid].cell(new_craft_index, 2), "1");
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     assert_eq!(h.ui()[crafts_grid].cell(new_craft_index, 1), "");
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
     let dock = h.app().dock;
     assert_eq!(h.ui()[dock].is_panel_dirty(&panel_id), Some(false));
@@ -1488,7 +1488,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
         "keyboard amount edit stores the value"
     );
     assert_ne!(export_shop(&h), before, "the edited slot exports");
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     let _ = h.render();
     assert_eq!(
         edit::value_at(
@@ -1527,10 +1527,10 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     let _ = h.render();
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('d'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('d'), command_modifiers());
     let _ = h.render();
     assert_eq!(h.ui()[grid].rows(), 13, "duplicate adds a recipe row");
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     let _ = h.render();
     assert_eq!(h.ui()[grid].rows(), 12, "undo removes the duplicated row");
     let first_item = |h: &Harness<App>| match edit::value_at(
@@ -1553,7 +1553,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
         original_first,
         "Alt+Down moves the recipe row"
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     let _ = h.render();
     assert_eq!(first_item(&h), original_first);
     // Tab past the last cell adds a new recipe from the keyboard.
@@ -1654,7 +1654,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
         .unwrap(),
         Value::Int(25)
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     let _ = h.render();
     assert_eq!(h.ui()[trades_grid].cell(0, 1), "Not sold");
 

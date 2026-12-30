@@ -929,7 +929,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     assert_eq!(h.ui()[dock].active_document_id(), Some(id2.as_str()));
 
     // Palette offers the enabled split/pin commands and hides the inapplicable ones.
-    h.press_key(InputKey::Char('p'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('p'), command_modifiers());
     let _ = h.render();
     let labels: BTreeSet<String> = h
         .app()

@@ -8925,7 +8925,7 @@ pub(crate) fn refresh_after_field_change(
                         || field.hints.cases.iter().any(|case| case.when.field == name)
                 })
         };
-        schema.is_some_and(&uses)
+        schema.is_some_and(uses)
             || project
                 .attached_schemas(&editor.target.table)
                 .iter()

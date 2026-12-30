@@ -82,7 +82,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         action: TreeAction::RenameGfx,
         node_key: "gfx:gfx015".to_owned(),
     }));
-    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("Cool Hats");
     h.press_key(InputKey::Enter, Modifiers::NONE);
     {
@@ -119,14 +119,14 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
             .gfx_display_name("gfx015"),
         "Cool Hats"
     );
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     let manifest = fs::read_to_string(project_dir.join("eostudio.toml")).expect("read manifest");
     assert!(
         manifest.contains("[gfx.names]\n15 = \"Cool Hats\""),
         "manifest stores the override:\n{manifest}"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
 
     // 3. NPC library document: sheets, preview and animation.
     let npc_doc = DocKey::Gfx("gfx021".to_owned());

@@ -574,7 +574,7 @@ fn ux_grids_row_commands_use_whole_selection_and_one_undo() {
     };
     h.ui()[grid].select_range((0, 0), (1, 0));
     let cursor = undo_cursor(&h, &npc.doc);
-    h.press_key(InputKey::Char('d'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('d'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         h.ui()[grid].rows(),
@@ -1236,7 +1236,7 @@ fn ux_grids_paste_into_empty_grid_resolves_ambiguous_names_in_one_dialog() {
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &doc, "trades", 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     let dialog_form = h
         .app()
@@ -1323,7 +1323,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     h.ui()[grid].select(Some((craft_index, 0)));
     h.focus_widget(grid);
     let cursor = undo_cursor(&h, &fx.source_doc);
-    h.press_key(InputKey::Char('x'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('x'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[grid].rows(), original_len - 1, "Cut removes one row");
     assert_eq!(
@@ -1332,7 +1332,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
         "Cut is one undo step"
     );
     assert!(!h.clipboard().is_empty(), "Cut writes display text");
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(crafts(&h), original, "Undo restores the cut craft row");
     h.press_key(InputKey::Char('y'), Modifiers::CTRL);
@@ -1346,7 +1346,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     };
     let insert_at = selected_after_cut.map_or(0, |row| row + 1);
     let cursor_before_paste = undo_cursor(&h, &fx.source_doc);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     let after_paste = crafts(&h);
     assert_eq!(
@@ -1363,7 +1363,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
         cursor_before_paste + 1,
         "the pasted cut row is one undo step"
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[grid].rows(), original_len - 1);
     h.press_key(InputKey::Char('y'), Modifiers::CTRL);
@@ -1374,7 +1374,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     // another shop overwrites from row 0 with one undo step.
     h.ui()[grid].select_range((insert_at, 0), (insert_at, width - 1));
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
     settle(&mut h);
     let dest_before = match h.app().open.as_ref().and_then(|open| {
         edit::value_at(
@@ -1399,7 +1399,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     let dest_cursor = undo_cursor(&h, &fx.dest_doc);
     h.ui()[dest_grid].select(Some((0, 0)));
     h.focus_widget(dest_grid);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         value(
@@ -1415,7 +1415,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
         dest_cursor + 1,
         "the cross-shop paste is one undo step"
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     let dest_after = match value(&h, &RecordRef::new("shops", fx.dest_key.clone()), "crafts") {
         Value::List(rows) => rows,
@@ -1476,7 +1476,7 @@ fn ux_grids_copy_paste_keeps_stored_drop_rates_and_ignores_chance_with_rate() {
     // the converted effective Chance, especially for the cut row.
     h.ui()[grid].select_range((0, rate_col), (2, chance_col));
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
     settle(&mut h);
     for row in 0..3 {
         set_rate(&mut h, row, "100");
@@ -1484,7 +1484,7 @@ fn ux_grids_copy_paste_keeps_stored_drop_rates_and_ignores_chance_with_rate() {
     assert_eq!(rates(&h), vec![100, 100, 100]);
     h.ui()[grid].select(Some((0, rate_col)));
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         rates(&h),
@@ -1495,7 +1495,7 @@ fn ux_grids_copy_paste_keeps_stored_drop_rates_and_ignores_chance_with_rate() {
         h.ui()[grid].cell(0, chance_col),
         eostudio_core::drops::format_percent(1)
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(rates(&h), vec![100, 100, 100]);
     h.press_key(InputKey::Char('y'), Modifiers::CTRL);
@@ -1506,14 +1506,14 @@ fn ux_grids_copy_paste_keeps_stored_drop_rates_and_ignores_chance_with_rate() {
     // the original rates after they were changed.
     h.ui()[grid].select_range((0, 0), (2, cols - 1));
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
     settle(&mut h);
     for row in 0..3 {
         set_rate(&mut h, row, "100");
     }
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         rates(&h),
@@ -1578,7 +1578,7 @@ fn ux_grids_percent_text_accepts_comma_and_refuses_out_of_range() {
     h.ui()[grid].select(Some((0, chance_col)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &npc.doc, npc.path.as_str(), 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     let dialog_form = h
         .app()
@@ -1603,7 +1603,7 @@ fn ux_grids_percent_text_accepts_comma_and_refuses_out_of_range() {
     h.ui()[grid].select(Some((0, chance_col)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &npc.doc, npc.path.as_str(), 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert!(h.app().grid_paste_dialog.is_none());
     assert_eq!(rate(&h), Value::Int(1600));
@@ -1614,7 +1614,7 @@ fn ux_grids_percent_text_accepts_comma_and_refuses_out_of_range() {
     h.ui()[grid].select(Some((0, min_col)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &npc.doc, npc.path.as_str(), 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         value(&h, &npc.target, "drops[0].drops[0].min_amount"),
@@ -1636,7 +1636,7 @@ fn ux_grids_unknown_name_is_not_auto_assigned_to_the_only_record() {
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &shop.doc, "trades", 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     let dialog_form = h
         .app()
@@ -1688,7 +1688,7 @@ fn ux_grids_paste_clears_pending_row_and_stops_when_the_list_changed() {
     h.set_clipboard("Wrong Name\t10\t5\t50");
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &shop.doc, "trades", 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert!(
         h.app().grid_paste_dialog.is_some(),
@@ -1712,7 +1712,7 @@ fn ux_grids_paste_clears_pending_row_and_stops_when_the_list_changed() {
 
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &shop.doc, "trades", 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     let dialog_form = h
         .app()
@@ -1765,7 +1765,7 @@ fn ux_grids_paste_dialog_fits_screen_buttons_and_long_issue_list() {
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &shop.doc, "trades", 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     let dialog_form = h
         .app()
@@ -1884,7 +1884,7 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[grid].rows(), 4);
     assert_eq!(
@@ -1911,7 +1911,7 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
         value(&h, &talk.target, "talk[0].messages[0].message"),
         Value::Str("Line oneLine two".to_owned())
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[grid].rows(), 2, "the paste is one undo step");
 
@@ -1920,14 +1920,14 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[grid].cell(1, 0), "");
     assert_eq!(
         value(&h, &talk.target, "talk[0].messages[1].message"),
         Value::Str(String::new())
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[grid].cell(1, 0), "Second");
     let _ = talk.doc;
@@ -1965,7 +1965,7 @@ fn ux_grids_paste_into_slot_cells_sets_amount_and_one_undo() {
         row,
     }));
     settle(&mut h);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert!(h.app().grid_paste_dialog.is_none());
     assert_eq!(
@@ -1978,7 +1978,7 @@ fn ux_grids_paste_into_slot_cells_sets_amount_and_one_undo() {
         ingredients_before,
         "pasting only the crafted item leaves ingredients untouched"
     );
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         value(&h, &fx.source_target, &format!("crafts[{row}].item_id")),
@@ -2179,7 +2179,7 @@ fn ux_grids_save_build_export_drop_pending_row_and_stay_clean() {
 
     add_pending(&mut h);
     let open_path = h.app().open.as_ref().expect("open").path.clone();
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         h.ui()[grid].rows(),
@@ -2263,14 +2263,14 @@ fn ux_grids_global_shortcuts_work_with_focus_in_the_grid() {
     );
     // Ctrl+Z and Ctrl+S still reach the document shortcuts from the grid.
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(
         value(&h, &npc.target, "drops[0].drops[0].min_amount"),
         old_min,
         "Ctrl+Z undoes the grid edit"
     );
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert!(
         !h.app().open.as_ref().expect("open").project.is_dirty(),
@@ -2744,7 +2744,7 @@ fn ux_grids_save_build_export_commit_a_typed_row_before_cleanup() {
     };
     append_keyboard_row(&mut h, shop.grid);
     type_in_grid_cell(&mut h, shop.grid, 0, 1, "5");
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[shop.grid].rows(), 1, "Ctrl+S keeps the typed row");
     assert_eq!(
@@ -2761,7 +2761,7 @@ fn ux_grids_save_build_export_commit_a_typed_row_before_cleanup() {
         return;
     };
     append_keyboard_row(&mut h, shop.grid);
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[shop.grid].rows(), 0, "Ctrl+S drops an untouched row");
 
@@ -2773,7 +2773,7 @@ fn ux_grids_save_build_export_commit_a_typed_row_before_cleanup() {
     };
     append_keyboard_row(&mut h, shop.grid);
     type_in_grid_cell(&mut h, shop.grid, 0, 1, "abc");
-    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('s'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[shop.grid].rows(), 1, "refused commit keeps the row");
     assert_eq!(h.ui()[shop.grid].cell(0, 1), "abc");
@@ -2972,12 +2972,12 @@ fn ux_grids_copy_paste_keeps_our_quoted_talk_line() {
     h.ui()[grid].select(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.clipboard(), "\"Stay away!\"");
     h.ui()[grid].select(Some((1, 0)));
     h.focus_widget(grid);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert!(h.app().grid_paste_dialog.is_none());
     assert_eq!(
@@ -3030,7 +3030,7 @@ fn ux_grids_copy_paste_ambiguous_reference_uses_the_copied_reference() {
     let (grid_a, _) = grid_for(&h, &doc_a, "trades").expect("grid a");
     h.ui()[grid_a].select(Some((0, 0)));
     h.focus_widget(grid_a);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
     settle(&mut h);
     let copied = h.clipboard();
     assert!(
@@ -3042,7 +3042,7 @@ fn ux_grids_copy_paste_ambiguous_reference_uses_the_copied_reference() {
     let (grid_b, _) = grid_for(&h, &doc_b, "trades").expect("grid b");
     h.ui()[grid_b].select(Some((0, 0)));
     h.focus_widget(grid_b);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
     assert!(
         h.app().grid_paste_dialog.is_none(),

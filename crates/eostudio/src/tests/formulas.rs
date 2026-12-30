@@ -80,7 +80,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
 
     // Typing an invalid expression shows a live parse error in red.
     h.focus_widget(expr_edit);
-    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("accuracy <");
     assert!(
         h.ui()[err_label].is_visible(),
@@ -104,7 +104,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
     }
 
     // Fixing it clears the error and evaluates.
-    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("accuracy + 1");
     assert!(!h.ui()[err_label].is_visible());
     assert_eq!(h.ui()[result_label].caption(), "Result: 9");
@@ -204,7 +204,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
 
     // Undo removes one typed word at a time.
     h.focus_widget(expr_edit);
-    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("1 2");
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::Undo));
@@ -592,7 +592,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     // Variables and functions complete with their meanings, and the clickable
     // catalogue lists them beside the formula.
     h.focus_widget(expr_edit);
-    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("acc");
     h.press_key(InputKey::Char(' '), Modifiers::CTRL);
     let _ = h.render();
@@ -639,7 +639,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
 
     // An unknown variable is marked while typing and reported in Problems.
     h.focus_widget(expr_edit);
-    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("accuracy + nope");
     let _ = h.render();
     assert!(

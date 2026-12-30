@@ -1682,7 +1682,7 @@ fn ux_placeholder_screenshots() {
         settle(&mut h);
         save_app_screenshot(&mut h, &format!("ux-placeholder-graphics-{suffix}.png"));
 
-        h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('f'), command_modifiers());
         settle(&mut h);
         let find_query = h.app().find.widgets.query;
         assert!(h.ui()[find_query].text().is_empty());

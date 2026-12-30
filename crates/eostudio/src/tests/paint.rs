@@ -332,12 +332,14 @@ fn r3_paint_single_layer_round_trip_is_identical_and_writes_no_layer_file() {
         .path
         .to_string_lossy()
         .into_owned();
-    let saved_png = fs::read(format!("{root}/gfx/gfx025/101.png")).expect("saved resource");
+    let saved_png = fs::read(Path::new(&root).join("gfx/gfx025/101.png")).expect("saved resource");
     assert_eq!(saved_png, project_png(&h, "gfx025", 101));
     assert_eq!(decode_png(&saved_png).expect("decode"), painted);
     assert_ne!(saved_png, original_png);
     assert!(
-        !std::path::Path::new(&format!("{root}/gfx/gfx025/layers/1/101-0.toml")).exists(),
+        !Path::new(&root)
+            .join("gfx/gfx025/layers/1/101-0.toml")
+            .exists(),
         "a single plain layer writes no layer file"
     );
     let reopened = Project::load(&NativeFs, &root).expect("reload");
@@ -541,7 +543,7 @@ fn r3_paint_layers_saved_reloaded_flattened_and_stale_dropped() {
     )
     .expect("replacement");
     fs::write(
-        format!("{root}/gfx/gfx021/{}.png", frame.resource),
+        Path::new(&root).join(format!("gfx/gfx021/{}.png", frame.resource)),
         encode_png(&replacement).expect("png"),
     )
     .expect("write replacement");
@@ -824,7 +826,7 @@ fn r3_paint_selection_copy_cut_paste_delete_select_all_and_escape() {
         paint_doc(&h, &key).selection(),
         Some(eostudio_core::gfx_sheet::SheetRect::new(2, 2, 4, 4))
     );
-    send_key(&mut h, &key, bevel::Key::Char('a'), Modifiers::CTRL);
+    send_key(&mut h, &key, bevel::Key::Char('a'), command_modifiers());
     let _ = h.render();
     assert_eq!(
         paint_doc(&h, &key).selection().map(|r| (r.width, r.height)),
@@ -3529,7 +3531,7 @@ fn r3_paint_ctrl_z_after_open_and_closing_paint_leave_project_clean() {
         !h.app().documents[doc_index(&h, &key)].dirty,
         "Ctrl+Z right after opening leaves no unsaved mark"
     );
-    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('w'), command_modifiers());
     let _ = h.render();
     assert!(
         !h.app()

@@ -3230,7 +3230,7 @@ fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
     // Ctrl+C copies the selected library picture, Ctrl+V pastes one undoably.
     let original = project_snapshot(&h, "gfx003", tile);
     h.focus_widget(list);
-    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('c'), command_modifiers());
     let _ = h.render();
     let copied = h
         .clipboard_image()
@@ -3242,7 +3242,7 @@ fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
     let replacement =
         bevel::Image::from_rgba(4, 3, [10, 20, 30, 255].repeat(12)).expect("replacement picture");
     h.set_clipboard_image(replacement);
-    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), command_modifiers());
     let _ = h.render();
     let open_root = h
         .app()

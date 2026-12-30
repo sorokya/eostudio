@@ -704,7 +704,7 @@ fn ease(t: f32) -> f32 {
 
 enum Sink {
     Still,
-    Recording(RecordingSink),
+    Recording(Box<RecordingSink>),
     Memory(Vec<(u32, u32, Vec<u8>)>),
 }
 
@@ -730,7 +730,7 @@ impl Director {
                         (frame.width, frame.height)
                     }
                 };
-                Sink::Recording(RecordingSink::start(out, name, width, height))
+                Sink::Recording(Box::new(RecordingSink::start(out, name, width, height)))
             } else {
                 Sink::Still
             }

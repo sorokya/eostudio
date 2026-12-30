@@ -5750,6 +5750,11 @@ impl App {
             return;
         }
         let modifiers = event.modifiers;
+        let command = if cfg!(target_os = "macos") {
+            modifiers.logo
+        } else {
+            modifiers.ctrl
+        };
         match event.key {
             bevel::Key::Escape => {
                 let mut restored = false;
@@ -5791,7 +5796,7 @@ impl App {
             bevel::Key::PageDown => {
                 self.handle_paint_action(ui, key, PaintAction::NextFrame);
             }
-            bevel::Key::Char(ch) if modifiers.ctrl && ch.eq_ignore_ascii_case(&'a') => {
+            bevel::Key::Char(ch) if command && ch.eq_ignore_ascii_case(&'a') => {
                 self.handle_paint_action(ui, key, PaintAction::SelectAll);
             }
             bevel::Key::Char(ch) if !modifiers.ctrl && !modifiers.alt && !modifiers.logo => {
