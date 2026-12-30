@@ -757,11 +757,12 @@ pub fn show_remove_record_type_dialog(
     };
     let references_text = if references.is_empty() {
         "Nothing refers to them.".to_owned()
+    } else if references.len() == 1 {
+        "1 place refers to them and will point to a missing record.".to_owned()
     } else {
         format!(
-            "{} place{} refer to them and will point to missing records.",
-            references.len(),
-            if references.len() == 1 { "" } else { "s" }
+            "{} places refer to them and will point to missing records.",
+            references.len()
         )
     };
     form.add(

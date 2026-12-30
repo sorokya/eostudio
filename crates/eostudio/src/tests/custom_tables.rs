@@ -853,7 +853,7 @@ fn r12_remove_record_type_save_deletes_schema_and_record_files() {
     assert!(project_dir.join(format!("pets/{key}.toml")).is_file());
 }
 
-fn build_review_project(dir: &Path) {
+fn build_review_project(dir: &Path, client_dir: Option<&Path>) {
     fs::create_dir_all(dir).expect("create review project");
     let root = dir.to_string_lossy().into_owned();
     let mut project = Project::from_preset("0.3.x", "Pets World").expect("preset");
@@ -889,6 +889,10 @@ type = "string"
 max_length = 32
 default = ""
 roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+order = 1
 
 [layouts.vanilla]
 file = "pub/dpt001.epf"
@@ -1051,6 +1055,17 @@ length = "name_length"
             Value::Ref(RefValue::Key(Key::new("rex").unwrap())),
         );
     }
+    if let Some(client_dir) = client_dir {
+        let bytes = fs::read(client_dir.join("gfx/gfx021.egf")).expect("read gfx021.egf");
+        eostudio_formats::client::import(
+            &[ClientFile {
+                path: "gfx/gfx021.egf".to_owned(),
+                bytes,
+            }],
+            &mut project,
+        )
+        .expect("import real NPC graphics");
+    }
     project.mark_lock_dirty();
     project.save(&NativeFs, &root).expect("save review project");
 }
@@ -1058,63 +1073,147 @@ length = "name_length"
 #[test]
 #[ignore = "custom table review screenshots (run with --ignored)"]
 fn r12_tables_review_screenshots() {
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping r12_tables_review_screenshots: client test data is missing");
+        return;
+    };
+    let width = 1024i32;
+    let height = 768i32;
     for (label, theme, scheme) in [
         ("Classic", "Classic", "Classic"),
         ("ClassicDark", "Classic", "Classic Dark"),
     ] {
-        for (width, height) in [(1024i32, 768i32), (1600, 900)] {
-            let temp = TempDir::new(&format!("r12-tables-review-{label}-{width}"));
-            let config = temp.path.join("config");
-            let project_dir = temp.path.join("project");
-            fs::create_dir_all(&config).expect("config dir");
-            build_review_project(&project_dir);
-            let hooks = TestHooks::set(Some(config), Some(project_dir));
-            Settings {
-                theme: theme.to_owned(),
-                color_scheme: scheme.to_owned(),
-                reopen_last_project: true,
-                ..Settings::default()
-            }
-            .save()
-            .expect("save review settings");
-            let mut h = Harness::<App>::new(width as u32, height as u32).expect("GPU adapter");
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while h.app().open.is_none() {
-                assert!(Instant::now() < deadline, "project load timed out");
-                let _ = h.wait_for_message(Duration::from_millis(50));
-            }
-            let main_form = h.app().form;
-            h.ui().set_form_size(main_form, width, height);
-            let _ = h.app();
-            let tree = h.app().project_tree;
-            if let Some(node) = h.ui()[tree].find("table:pets") {
-                h.send(Msg::Tree(TreeMsg::Expand(node)));
-            }
-            let pet_doc = DocKey::Record {
-                table: "pets".to_owned(),
-                key: Key::new("rex").unwrap(),
-            };
-            h.send(Msg::Document(DocumentMsg::Open(pet_doc)));
-            h.paint();
-            h.paint();
-            save_app_screenshot(
-                &mut h,
-                &format!("r12-tables-{label}-{width}x{height}-pet-record.png"),
-            );
-            let schema_doc = DocKey::Schema("pets".to_owned());
-            h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
-            h.send(Msg::Schema(SchemaMsg::TabSelected {
-                doc: schema_doc,
-                index: crate::schema_doc::TAB_LAYOUTS,
-            }));
-            h.paint();
-            h.paint();
-            save_app_screenshot(
-                &mut h,
-                &format!("r12-tables-{label}-{width}x{height}-schema-layouts.png"),
-            );
-            drop(hooks);
+        let temp = TempDir::new(&format!("r12-tables-review-{label}-{width}"));
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&config).expect("config dir");
+        build_review_project(&project_dir, Some(&client_dir));
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        Settings {
+            theme: theme.to_owned(),
+            color_scheme: scheme.to_owned(),
+            reopen_last_project: true,
+            ..Settings::default()
         }
+        .save()
+        .expect("save review settings");
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, width, height);
+        h.paint();
+        h.paint();
+        let prefix = format!("r12-tables-{label}-{width}x{height}");
+
+        // Schemas context menu.
+        let tree = h.app().project_tree;
+        let schemas = h.ui()[tree]
+            .find("table:schemas")
+            .expect("Schemas tree node");
+        let point = f7_tree_node_point(&mut h, tree, schemas);
+        h.right_click(point);
+        h.paint();
+        h.paint();
+        assert!(
+            h.menu_items()
+                .iter()
+                .any(|(caption, _)| caption.contains("New Record Type")),
+            "Schemas menu has New Record Type: {:?}",
+            h.menu_items()
+        );
+        save_app_screenshot(&mut h, &format!("{prefix}-schemas-menu.png"));
+        m47_v1_close_menus(&mut h);
+        h.paint();
+
+        // New Record Type dialog filled in, then with an error.
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::NewRecordType,
+            node_key: "table:schemas".to_owned(),
+        }));
+        h.paint();
+        let name_edit = h
+            .app()
+            .new_record_type_dialog
+            .as_ref()
+            .expect("New Record Type dialog opens")
+            .name_edit;
+        h.focus_widget(name_edit);
+        h.type_text("Pets");
+        h.paint();
+        h.paint();
+        save_app_screenshot(&mut h, &format!("{prefix}-new-record-type-filled.png"));
+        let file_edit = h.app().new_record_type_dialog.as_ref().unwrap().file_edit;
+        type_into_edit(&mut h, file_edit, "pub/dat001.eif");
+        let ok = h.app().new_record_type_dialog.as_ref().unwrap().ok;
+        h.click_widget(ok);
+        h.paint();
+        h.paint();
+        assert!(h.app().new_record_type_dialog.is_some());
+        save_app_screenshot(&mut h, &format!("{prefix}-new-record-type-error.png"));
+        h.send(Msg::Tree(TreeMsg::NewRecordTypeResult(ModalResult::Cancel)));
+        h.paint();
+
+        // Remove Record Type question.
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::RemoveRecordType,
+            node_key: "schema:pets".to_owned(),
+        }));
+        h.paint();
+        h.paint();
+        assert!(h.app().remove_record_type_dialog.is_some());
+        save_app_screenshot(&mut h, &format!("{prefix}-remove-record-type.png"));
+        h.send(Msg::Tree(TreeMsg::RemoveRecordTypeResult {
+            table: "pets".to_owned(),
+            result: ModalResult::Cancel,
+        }));
+        h.paint();
+
+        // Pet record with a real picture from the test graphics file.
+        let pet_doc = DocKey::Record {
+            table: "pets".to_owned(),
+            key: Key::new("rex").unwrap(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(pet_doc)));
+        w2_settle_thumbs(&mut h);
+        h.paint();
+        h.paint();
+        save_app_screenshot(&mut h, &format!("{prefix}-pet-record-picture.png"));
+
+        // Record picker for a field that refers to pets.
+        let item_doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: Key::new("whistle").unwrap(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+        h.paint();
+        h.send(Msg::Ref(RefMsg::OpenPicker {
+            doc: item_doc,
+            path: FieldPath::new("pet"),
+            filter: None,
+        }));
+        w2_settle_thumbs(&mut h);
+        h.paint();
+        h.paint();
+        assert!(h.app().ref_ui.picker.entries().is_some());
+        save_app_screenshot(&mut h, &format!("{prefix}-pet-record-picker.png"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        h.paint();
+
+        // Schema editor layout settings (build check boxes).
+        let schema_doc = DocKey::Schema("pets".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+        h.send(Msg::Schema(SchemaMsg::TabSelected {
+            doc: schema_doc,
+            index: crate::schema_doc::TAB_LAYOUTS,
+        }));
+        h.paint();
+        h.paint();
+        save_app_screenshot(&mut h, &format!("{prefix}-schema-layouts.png"));
+        drop(hooks);
     }
 }
 

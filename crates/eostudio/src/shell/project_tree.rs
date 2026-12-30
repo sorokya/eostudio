@@ -2572,7 +2572,9 @@ impl App {
                 }
             }
             TreeMsg::RemoveRecordTypeResult { table, result } => {
-                self.remove_record_type_dialog = None;
+                if let Some(dialog) = self.remove_record_type_dialog.take() {
+                    ui.close(dialog.form);
+                }
                 if result != ModalResult::Ok {
                     return;
                 }
