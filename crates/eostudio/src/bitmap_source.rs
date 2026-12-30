@@ -131,12 +131,26 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
         let glyph = layer
             .marker_glyph
             .as_deref()
-            .and_then(|text| text.chars().next())
-            .or_else(|| layer.label.chars().find(|ch| ch.is_ascii_alphanumeric()))
-            .unwrap_or('?');
-        return Some(Arc::new(entity_marker_art(color, glyph)));
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                layer
+                    .label
+                    .chars()
+                    .find(|ch| ch.is_ascii_alphanumeric())
+                    .unwrap_or('?')
+                    .to_string()
+            });
+        return Some(Arc::new(entity_marker_art(color, &glyph)));
     }
     None
+}
+
+/// Preview picture for one object marker, matching the marker drawn on the map.
+pub(crate) fn entity_marker_image(color: &str, glyph: &str) -> Option<bevel::Image> {
+    let color = parse_hex_rgb(color).unwrap_or([0xe0, 0xa0, 0x30]);
+    let art = entity_marker_art(color, glyph);
+    bevel::Image::from_rgba(art.width, art.height, art.pixels).ok()
 }
 
 fn parse_hex_rgb(text: &str) -> Option<[u8; 3]> {
@@ -151,8 +165,31 @@ fn parse_hex_rgb(text: &str) -> Option<[u8; 3]> {
     ])
 }
 
-/// A 24x20 coloured diamond marker with the layer's letter or symbol.
-fn entity_marker_art(color: [u8; 3], glyph: char) -> Rgba8 {
+fn scale_rgba_nearest(source: &Rgba8, width: u32, height: u32) -> Rgba8 {
+    let mut out = Rgba8::filled(width, height, [0, 0, 0, 255]);
+    if source.width == 0 || source.height == 0 {
+        return out;
+    }
+    for y in 0..height {
+        let sy = (u64::from(y) * u64::from(source.height) / u64::from(height)) as u32;
+        for x in 0..width {
+            let sx = (u64::from(x) * u64::from(source.width) / u64::from(width)) as u32;
+            if let Some(pixel) = source.pixel(sx, sy) {
+                out.set_pixel(x, y, pixel);
+            }
+        }
+    }
+    out
+}
+
+/// A coloured diamond marker with the layer's letter, or a built-in map glyph
+/// scaled to a marker-sized tile.
+fn entity_marker_art(color: [u8; 3], glyph: &str) -> Rgba8 {
+    if eostudio_render::map::is_builtin_symbol(glyph) {
+        let source = eostudio_render::map::symbol_bitmap(color, glyph);
+        return scale_rgba_nearest(&source, 32, 16);
+    }
+    let glyph = glyph.chars().next().unwrap_or('?');
     let mut image = Rgba8::filled(24, 20, [0, 0, 0, 255]);
     for y in 0..20i32 {
         for x in 0..24i32 {

@@ -1071,6 +1071,26 @@ pub enum SchemaMsg {
         doc: DocKey,
         target: String,
     },
+    /// A symbol button or cell asks for the symbol picker.
+    LayerSymbolPick {
+        doc: DocKey,
+        target: String,
+    },
+    /// The symbol picker selection changed.
+    LayerSymbolSelect {
+        doc: DocKey,
+        row: Option<usize>,
+    },
+    /// The letter box in the symbol picker changed.
+    LayerSymbolLetter {
+        doc: DocKey,
+        text: String,
+    },
+    /// The symbol picker closed.
+    LayerSymbolResult {
+        doc: DocKey,
+        result: ModalResult,
+    },
 }
 
 /// Buttons and actions of the map Layers page.

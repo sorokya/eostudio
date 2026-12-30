@@ -6,9 +6,9 @@
 //! schema editor module only needs small hooks.
 
 use bevel::{
-    BorderStyle, Button, CheckBox, Color, ColorRole, ComboBox, ComboStyle, Edit, Grid, GridColumn,
-    GroupBox, Handle, Image, ImageView, Label, Memo, ModalResult, ScrollBars, ScrollBox, SpinEdit,
-    Ui,
+    BorderStyle, Button, CheckBox, Color, ColorRole, ComboBox, ComboStyle, Edit, FormId, Grid,
+    GridColumn, GroupBox, Handle, Image, ImageList, ImageView, Label, ListItem, ListView, Memo,
+    ModalResult, ScrollBars, ScrollBox, SpinEdit, Ui,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{GraphicLayer, GraphicRow, GraphicTile, MapDocument};
@@ -68,6 +68,13 @@ pub(crate) enum LayerMsg {
         row: usize,
         col: usize,
     },
+    SymbolSelect {
+        row: Option<usize>,
+    },
+    SymbolLetter {
+        text: String,
+    },
+    SymbolResult(ModalResult),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +104,7 @@ pub(crate) struct LayerDialog {
     pub(crate) gfx_combo: Option<Handle<ComboBox<Msg>>>,
     pub(crate) number_spin: Option<Handle<SpinEdit<Msg>>>,
     pub(crate) color_btn: Option<Handle<Button<Msg>>>,
-    pub(crate) symbol_edit: Option<Handle<Edit<Msg>>>,
+    pub(crate) symbol_btn: Option<Handle<Button<Msg>>>,
     pub(crate) error: Handle<Label>,
     pub(crate) ok: Handle<Button<Msg>>,
     pub(crate) name: String,
@@ -106,6 +113,19 @@ pub(crate) struct LayerDialog {
     pub(crate) number: i64,
     pub(crate) color: String,
     pub(crate) symbol: String,
+}
+
+/// Pick-one-symbol modal for object markers and tile types.
+pub(crate) struct SymbolDialog {
+    pub(crate) form: FormId,
+    pub(crate) target: String,
+    pub(crate) object_mode: bool,
+    pub(crate) color: String,
+    pub(crate) list: Handle<ListView<Msg>>,
+    pub(crate) letter_edit: Handle<Edit<Msg>>,
+    pub(crate) error: Handle<Label>,
+    pub(crate) selected: Option<usize>,
+    pub(crate) letter: String,
 }
 
 /// State and widgets of the map Layers page.
@@ -172,7 +192,7 @@ pub(crate) struct LayersState {
     pub(crate) obj_marker_color_label: Handle<Label>,
     pub(crate) obj_marker_color_btn: Handle<Button<Msg>>,
     pub(crate) obj_marker_glyph_label: Handle<Label>,
-    pub(crate) obj_marker_glyph_edit: Handle<Edit<Msg>>,
+    pub(crate) obj_marker_glyph_btn: Handle<Button<Msg>>,
     pub(crate) obj_fields_grid: Handle<Grid<Msg>>,
     pub(crate) obj_addfield_btn: Handle<Button<Msg>>,
     pub(crate) obj_removefield_btn: Handle<Button<Msg>>,
@@ -197,6 +217,7 @@ pub(crate) struct LayersState {
     pub last_added_field: Option<String>,
     pub(crate) field_rows: Vec<FieldRowMeta>,
     pub(crate) dialog: Option<LayerDialog>,
+    pub(crate) symbol_dialog: Option<SymbolDialog>,
     pub(crate) bitmaps: Option<AppBitmapSource>,
 }
 
@@ -749,14 +770,17 @@ pub(crate) fn build(
             })),
     );
     let obj_marker_glyph_label = ui.add(scroll, label("Symbol:", false).bounds(442, 104, 56, 14));
-    let obj_marker_glyph_edit = ui.add(
+    let obj_marker_glyph_btn = ui.add(
         scroll,
-        Edit::new("")
+        Button::new("")
             .accessible_name("Marker symbol")
-            .hint("One letter or symbol drawn on the marker")
-            .bounds(500, 98, 60, 21)
-            .max_length(4)
-            .on_change(setting_msg(doc_key, "marker_glyph")),
+            .hint("Choose the map marker symbol")
+            .image(swatch_for_hex("#e0a030"))
+            .bounds(500, 98, 68, 21)
+            .on_click(Msg::Schema(SchemaMsg::LayerSymbolPick {
+                doc: doc_key.clone(),
+                target: "object_marker".into(),
+            })),
     );
     let obj_fields_grid = ui.add(
         scroll,
@@ -863,12 +887,12 @@ pub(crate) fn build(
             .row_select(true)
             .hide_selection(false)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .row_height(34)
             .bounds(236, 60, 520, 240)
             .column(GridColumn::new("Name").width(180))
             .column(GridColumn::new("Number").width(70))
             .column(GridColumn::new("Color").width(100).read_only())
-            .column(GridColumn::new("Symbol").width(80).read_only())
+            .column(GridColumn::new("Symbol").width(96).read_only())
             .on_select({
                 let doc = doc_key.clone();
                 move |row, col| {
@@ -957,7 +981,7 @@ pub(crate) fn build(
         obj_marker_color_label,
         obj_marker_color_btn,
         obj_marker_glyph_label,
-        obj_marker_glyph_edit,
+        obj_marker_glyph_btn,
         obj_fields_grid,
         obj_addfield_btn,
         obj_removefield_btn,
@@ -979,6 +1003,7 @@ pub(crate) fn build(
         last_added_field: None,
         field_rows: Vec::new(),
         dialog: None,
+        symbol_dialog: None,
         bitmaps: bitmaps.cloned(),
     }
 }
@@ -1172,7 +1197,7 @@ fn show_objects(ui: &mut Ui<Msg>, state: &mut LayersState, visible: bool) {
     ui[state.obj_marker_color_label].set_visible(visible);
     ui[state.obj_marker_color_btn].set_visible(visible);
     ui[state.obj_marker_glyph_label].set_visible(visible);
-    ui[state.obj_marker_glyph_edit].set_visible(visible);
+    ui[state.obj_marker_glyph_btn].set_visible(visible);
     ui[state.obj_fields_grid].set_visible(visible);
     ui[state.obj_addfield_btn].set_visible(visible);
     ui[state.obj_removefield_btn].set_visible(visible);
@@ -1420,18 +1445,8 @@ fn refresh_objects(
         .clone()
         .unwrap_or_else(|| "#e0a030".to_owned());
     ui[state.obj_marker_color_btn].set_image(Some(swatch_for_hex(&color)));
-    let glyph = layer.marker_glyph.clone().unwrap_or_else(|| {
-        layer
-            .label
-            .chars()
-            .find(|ch| ch.is_ascii_alphanumeric())
-            .map(|ch| ch.to_ascii_uppercase().to_string())
-            .unwrap_or_else(|| "?".to_owned())
-    });
-    if ui[state.obj_marker_glyph_edit].text() != glyph && !ui.has_focus(state.obj_marker_glyph_edit)
-    {
-        ui[state.obj_marker_glyph_edit].set_text(glyph);
-    }
+    let glyph = entity_marker_symbol(layer);
+    ui[state.obj_marker_glyph_btn].set_image(Some(object_marker_image(&color, &glyph)));
     if ui[state.obj_key_edit].text() != layer.key && !ui.has_focus(state.obj_key_edit) {
         ui[state.obj_key_edit].set_text(layer.key.clone());
     }
@@ -1554,6 +1569,7 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, schema: &Schema, _pr
     };
     let mut cells = Vec::new();
     let mut colors = Vec::new();
+    let mut symbols = Vec::new();
     for (label, value) in &definition.values {
         let display = definition
             .attrs
@@ -1574,25 +1590,12 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, schema: &Schema, _pr
             })
             .unwrap_or_else(|| "#8a8f98".to_owned());
         colors.push(color);
-        let glyph = definition
-            .attrs
-            .get(label)
-            .and_then(|attrs| attrs.get("glyph"))
-            .and_then(|value| match value {
-                eostudio_core::schema::EnumAttrValue::String(text) => Some(text.clone()),
-                _ => None,
-            })
-            .unwrap_or_else(|| "•".to_owned());
-        let glyph_display = if glyph.contains('_') || glyph.chars().count() > 2 {
-            crate::display::title_case_label(&glyph.replace('_', " "))
-        } else {
-            glyph
-        };
+        symbols.push(tile_symbol_bitmap_image(schema, *value));
         cells.push(vec![
             display,
             value.to_string(),
             String::new(),
-            glyph_display,
+            String::new(),
         ]);
     }
     ui[state.tile_grid].set_cells(cells);
@@ -1602,6 +1605,12 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, schema: &Schema, _pr
             row,
             2,
             Some("Click to choose the tile color".to_owned()),
+        );
+        ui[state.tile_grid].set_cell_image(row, 3, symbols.get(row).cloned().flatten());
+        ui[state.tile_grid].set_cell_hint(
+            row,
+            3,
+            Some("Click to choose the tile symbol".to_owned()),
         );
     }
     if let Some(row) = state.selected_tile
@@ -1728,7 +1737,7 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
     set!(state.obj_marker_color_label, rx, 80, label_w, 14);
     set!(state.obj_marker_color_btn, edit_x, 74, 54, 21);
     set!(state.obj_marker_glyph_label, edit_x + 94, 80, 56, 14);
-    set!(state.obj_marker_glyph_edit, edit_x + 152, 74, 46, 21);
+    set!(state.obj_marker_glyph_btn, edit_x + 150, 74, 68, 21);
     let fields_y = 104;
     let fields_h = 150;
     set!(state.obj_fields_grid, rx, fields_y, rw, fields_h);
@@ -1837,8 +1846,314 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, 
             super::refresh_schema_doc(app, ui, doc_key);
             if col == 2 {
                 open_color_picker(app, ui, doc_key, &format!("tile:{row}"));
+            } else if col == 3 {
+                open_symbol_picker(app, ui, doc_key, &format!("tile:{row}"));
             }
         }
+        LayerMsg::SymbolSelect { row } => {
+            if let Some(dialog) = schema_doc_mut(app, doc_key)
+                .and_then(|state| state.layers.as_mut())
+                .and_then(|layers| layers.symbol_dialog.as_mut())
+            {
+                dialog.selected = row;
+                refresh_symbol_dialog(ui, dialog);
+            }
+        }
+        LayerMsg::SymbolLetter { text } => {
+            let update = schemadoc_symbol_letter(app, doc_key, &text);
+            if let Some((list, index, image)) = update {
+                ui[list].set_image(index, image);
+            }
+        }
+        LayerMsg::SymbolResult(result) => {
+            symbol_result(app, ui, doc_key, result);
+        }
+    }
+}
+
+fn schemadoc_symbol_letter(
+    app: &mut App,
+    doc_key: &DocKey,
+    text: &str,
+) -> Option<(Handle<ListView<Msg>>, usize, Image)> {
+    let dialog = schema_doc_mut(app, doc_key)
+        .and_then(|state| state.layers.as_mut())
+        .and_then(|layers| layers.symbol_dialog.as_mut())?;
+    dialog.letter = text.to_owned();
+    let image = if dialog.object_mode {
+        object_marker_image(&dialog.color, text)
+    } else {
+        tile_symbol_image(&dialog.color, text)
+    };
+    Some((
+        dialog.list,
+        eostudio_render::map::BUILTIN_SYMBOLS.len(),
+        image,
+    ))
+}
+
+fn refresh_symbol_dialog(ui: &mut Ui<Msg>, dialog: &SymbolDialog) {
+    let letter_index = eostudio_render::map::BUILTIN_SYMBOLS.len();
+    ui[dialog.list].select(dialog.selected);
+    ui[dialog.letter_edit].set_enabled(dialog.selected == Some(letter_index));
+    if ui[dialog.letter_edit].text() != dialog.letter && !ui.has_focus(dialog.letter_edit) {
+        ui[dialog.letter_edit].set_text(dialog.letter.clone());
+    }
+    ui[dialog.error].set_caption("");
+}
+
+/// Opens the symbol picker for an object marker, tile type or the Add Tile Type dialog.
+pub(crate) fn open_symbol_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, target: &str) {
+    if schema_doc_mut(app, doc_key)
+        .and_then(|state| state.layers.as_ref())
+        .and_then(|layers| layers.symbol_dialog.as_ref())
+        .is_some_and(|dialog| ui.form_rect(dialog.form).is_some())
+    {
+        return;
+    }
+    let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+        return;
+    };
+    let Some(schema) = project.schema("maps").cloned() else {
+        return;
+    };
+    let (object_mode, color, current) = if target == "object_marker" {
+        let Some((LayerKind::Objects, key)) =
+            schema_doc_mut(app, doc_key).and_then(|state| selected_layer(state))
+        else {
+            return;
+        };
+        let Some(layer) = schema.entity_layer(&key) else {
+            return;
+        };
+        (
+            true,
+            layer
+                .marker_color
+                .clone()
+                .unwrap_or_else(|| "#e0a030".to_owned()),
+            entity_marker_symbol(layer),
+        )
+    } else if target == "dialog" {
+        let Some((color, symbol)) = schema_doc_mut(app, doc_key)
+            .and_then(|state| state.layers.as_ref())
+            .and_then(|layers| layers.dialog.as_ref())
+            .map(|dialog| (dialog.color.clone(), dialog.symbol.clone()))
+        else {
+            return;
+        };
+        (false, color, symbol)
+    } else if let Some(row) = target
+        .strip_prefix("tile:")
+        .and_then(|row| row.parse::<usize>().ok())
+    {
+        let Some(grid) = schema.map.as_ref().and_then(|map| {
+            map.grid_layers
+                .iter()
+                .find(|layer| layer.role.as_deref() == Some("spec"))
+                .or_else(|| map.grid_layers.first())
+        }) else {
+            return;
+        };
+        let Some(definition) = schema.enum_def(&grid.enum_name) else {
+            return;
+        };
+        let Some((label, _)) = definition.values.iter().nth(row) else {
+            return;
+        };
+        let color = definition
+            .attr(label, "color")
+            .and_then(eostudio_core::schema::EnumAttrValue::as_str)
+            .unwrap_or("#8a8f98")
+            .to_owned();
+        let symbol = definition
+            .attr(label, "glyph")
+            .and_then(eostudio_core::schema::EnumAttrValue::as_str)
+            .unwrap_or("•")
+            .to_owned();
+        (false, color, symbol)
+    } else {
+        return;
+    };
+    let builtin_count = eostudio_render::map::BUILTIN_SYMBOLS.len();
+    let letter_index = builtin_count;
+    let (selected, letter) = if let Some(index) = eostudio_render::map::BUILTIN_SYMBOLS
+        .iter()
+        .position(|(key, _)| *key == current)
+    {
+        (Some(index), "A".to_owned())
+    } else if current.chars().count() == 1 {
+        (Some(letter_index), current)
+    } else {
+        (
+            Some(letter_index),
+            current
+                .chars()
+                .next()
+                .map(|ch| ch.to_string())
+                .unwrap_or_else(|| "A".to_owned()),
+        )
+    };
+    let width = 360;
+    let height = if object_mode { 380 } else { 400 };
+    let doc = doc_key.clone();
+    let mut form = ui
+        .form()
+        .caption("Choose Symbol")
+        .client_size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(app.form)
+        .centered()
+        .on_result(move |result| {
+            Msg::Schema(SchemaMsg::LayerSymbolResult {
+                doc: doc.clone(),
+                result,
+            })
+        });
+    let image_w = if object_mode { 36 } else { 64 };
+    let image_h = if object_mode { 20 } else { 32 };
+    let mut images = ImageList::new(image_w, image_h);
+    let mut items = Vec::new();
+    for (key, label) in eostudio_render::map::BUILTIN_SYMBOLS {
+        let image = if object_mode {
+            object_marker_image(&color, key)
+        } else {
+            tile_symbol_image(&color, key)
+        };
+        let index = images.push(image);
+        items.push(ListItem::new(*label).image(index).hint(*key));
+    }
+    let letter_image = if object_mode {
+        object_marker_image(&color, &letter)
+    } else {
+        tile_symbol_image(&color, &letter)
+    };
+    let letter_image_index = images.push(letter_image);
+    items.push(
+        ListItem::new("Letter")
+            .image(letter_image_index)
+            .hint("Type one letter or symbol"),
+    );
+    let list_doc = doc_key.clone();
+    let activate_doc = doc_key.clone();
+    let list = form.add(
+        ListView::new()
+            .accessible_name("Symbols")
+            .style(bevel::ListViewStyle::Report)
+            .show_header(false)
+            .row_select(true)
+            .hide_selection(false)
+            .row_height(if object_mode { 22 } else { 34 })
+            .bounds(14, 14, width - 28, height - 122)
+            .items(items)
+            .images(images)
+            .on_change(move |row| {
+                Msg::Schema(SchemaMsg::LayerSymbolSelect {
+                    doc: list_doc.clone(),
+                    row,
+                })
+            })
+            .on_activate(move |_| {
+                Msg::Schema(SchemaMsg::LayerSymbolResult {
+                    doc: activate_doc.clone(),
+                    result: ModalResult::Ok,
+                })
+            }),
+    );
+    form.add(
+        Label::new("Letter:")
+            .show_accel_char(false)
+            .bounds(14, height - 94, 70, 14),
+    );
+    let letter_edit_doc = doc_key.clone();
+    let letter_edit = form.add(
+        Edit::new(&letter)
+            .accessible_name("Letter")
+            .hint("One letter or symbol")
+            .max_length(1)
+            .bounds(88, height - 100, 60, 21)
+            .on_change(move |text| {
+                Msg::Schema(SchemaMsg::LayerSymbolLetter {
+                    doc: letter_edit_doc.clone(),
+                    text,
+                })
+            }),
+    );
+    let error = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .text_color(ColorRole::ErrorText)
+            .bounds(160, height - 98, width - 174, 28),
+    );
+    form.add(
+        Button::new("OK")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 14 - 78 - 8 - 78, height - 35, 78, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 14 - 78, height - 35, 78, 23),
+    );
+    let dialog = SymbolDialog {
+        form: form.id(),
+        target: target.to_owned(),
+        object_mode,
+        color,
+        list,
+        letter_edit,
+        error,
+        selected,
+        letter,
+    };
+    refresh_symbol_dialog(ui, &dialog);
+    ui.focus(list);
+    if let Some(state) = schema_doc_mut(app, doc_key)
+        && let Some(layers) = state.layers.as_mut()
+    {
+        layers.symbol_dialog = Some(dialog);
+    }
+}
+
+fn symbol_result(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, result: ModalResult) {
+    let Some(dialog) = schema_doc_mut(app, doc_key)
+        .and_then(|state| state.layers.as_mut())
+        .and_then(|layers| layers.symbol_dialog.take())
+    else {
+        return;
+    };
+    if ui.form_rect(dialog.form).is_some() {
+        ui.close(dialog.form);
+    }
+    if result != ModalResult::Ok {
+        super::refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let selected = dialog.selected.unwrap_or(0);
+    let value = if selected >= eostudio_render::map::BUILTIN_SYMBOLS.len() {
+        let letter = dialog.letter.trim();
+        let Some(ch) = letter.chars().next() else {
+            status::set_message(ui, app.status, "Choose a built-in symbol or enter a letter");
+            super::refresh_schema_doc(app, ui, doc_key);
+            return;
+        };
+        ch.to_string()
+    } else {
+        eostudio_render::map::BUILTIN_SYMBOLS[selected].0.to_owned()
+    };
+    if dialog.target == "object_marker" {
+        setting_changed(app, ui, doc_key, "marker_glyph", &value);
+    } else if dialog.target == "dialog" {
+        dialog_option(app, ui, doc_key, "symbol", &value);
+        super::refresh_schema_doc(app, ui, doc_key);
+    } else if let Some(row) = dialog
+        .target
+        .strip_prefix("tile:")
+        .and_then(|row| row.parse::<usize>().ok())
+    {
+        tile_cell(app, ui, doc_key, row, 3, &value);
     }
 }
 
@@ -1972,11 +2287,13 @@ fn setting_changed(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, key: &str,
                 }
                 "marker_glyph" => {
                     let trimmed = value.trim();
-                    if trimmed.chars().count() > 2 {
+                    if trimmed.chars().count() > 2
+                        && !eostudio_render::map::is_builtin_symbol(trimmed)
+                    {
                         status::set_message(
                             ui,
                             app.status,
-                            "Marker symbol is one letter or symbol",
+                            "Marker symbol is a built-in symbol or one letter",
                         );
                         super::refresh_schema_doc(app, ui, doc_key);
                         return;
@@ -2062,6 +2379,41 @@ fn color_hex(color: Color) -> String {
 
 fn swatch_for_hex(text: &str) -> Image {
     swatch_image(parse_color_hex(text).unwrap_or(Color::new(0x8a, 0x8f, 0x98, 255)))
+}
+
+fn color_rgb(text: &str) -> [u8; 3] {
+    let color = parse_color_hex(text).unwrap_or(Color::new(0x8a, 0x8f, 0x98, 255));
+    [color.r, color.g, color.b]
+}
+
+fn object_marker_image(color: &str, glyph: &str) -> Image {
+    crate::bitmap_source::entity_marker_image(color, glyph).unwrap_or_else(|| swatch_for_hex(color))
+}
+
+fn tile_symbol_image(color: &str, symbol: &str) -> Image {
+    let bitmap = eostudio_render::map::symbol_bitmap(color_rgb(color), symbol);
+    Image::from_rgba(bitmap.width, bitmap.height, bitmap.pixels).expect("valid symbol bitmap")
+}
+
+fn tile_symbol_bitmap_image(schema: &Schema, value: i64) -> Option<Image> {
+    let value = i32::try_from(value).ok()?;
+    let bitmap = eostudio_render::map::spec_bitmap(schema, value);
+    Image::from_rgba(bitmap.width, bitmap.height, bitmap.pixels).ok()
+}
+
+fn entity_marker_symbol(layer: &EntityLayerDef) -> String {
+    layer
+        .marker_glyph
+        .clone()
+        .filter(|glyph| !glyph.trim().is_empty())
+        .unwrap_or_else(|| {
+            layer
+                .label
+                .chars()
+                .find(|ch| ch.is_ascii_alphanumeric())
+                .map(|ch| ch.to_ascii_uppercase().to_string())
+                .unwrap_or_else(|| "?".to_owned())
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -2657,8 +3009,15 @@ fn tile_cell(
             })
         }
         3 => {
-            if trimmed.chars().count() > 2 || trimmed.is_empty() {
-                status::set_message(ui, app.status, "Symbol is one letter or symbol");
+            if trimmed.is_empty()
+                || (trimmed.chars().count() > 2
+                    && !eostudio_render::map::is_builtin_symbol(trimmed))
+            {
+                status::set_message(
+                    ui,
+                    app.status,
+                    "Symbol is a built-in symbol or one letter or symbol",
+                );
                 return;
             }
             super::with_project_command(app, "maps", |project, _| {
@@ -2788,7 +3147,7 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
     let mut number = 0;
     let mut color_btn = None;
     let color = "#d69a48".to_owned();
-    let mut symbol_edit = None;
+    let mut symbol_btn = None;
     let symbol = "T".to_owned();
     if kind == DialogKind::TileType {
         let grid_enum = schema
@@ -2848,24 +3207,18 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
                 .show_accel_char(false)
                 .bounds(14, 124, 100, 14),
         );
-        let edit = form.add(
-            Edit::new(&symbol)
-                .accessible_name("Symbol")
-                .hint("One letter or symbol drawn on the tile")
-                .max_length(2)
-                .bounds(120, 118, 60, 21)
-                .on_change({
-                    let doc = doc_key.clone();
-                    move |text| {
-                        Msg::Schema(SchemaMsg::LayerDialogOption {
-                            doc: doc.clone(),
-                            key: "symbol".into(),
-                            value: text,
-                        })
-                    }
-                }),
+        let button = form.add(
+            Button::new("")
+                .accessible_name("Tile symbol")
+                .hint("Choose the tile symbol")
+                .image(tile_symbol_image(&color, &symbol))
+                .bounds(120, 118, 96, 32)
+                .on_click(Msg::Schema(SchemaMsg::LayerSymbolPick {
+                    doc: doc_key.clone(),
+                    target: "dialog".into(),
+                })),
         );
-        symbol_edit = Some(edit);
+        symbol_btn = Some(button);
     }
     let error = form.add(
         Label::new("")
@@ -2893,7 +3246,7 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
         gfx_combo,
         number_spin,
         color_btn,
-        symbol_edit,
+        symbol_btn,
         error,
         ok,
         name: String::new(),
@@ -2933,11 +3286,8 @@ fn refresh_dialog(ui: &mut Ui<Msg>, dialog: &LayerDialog, schema: &Schema, proje
     if let Some(button) = dialog.color_btn {
         ui[button].set_image(Some(swatch_for_hex(&dialog.color)));
     }
-    if let Some(edit) = dialog.symbol_edit
-        && ui[edit].text() != dialog.symbol
-        && !ui.has_focus(edit)
-    {
-        ui[edit].set_text(dialog.symbol.clone());
+    if let Some(button) = dialog.symbol_btn {
+        ui[button].set_image(Some(tile_symbol_image(&dialog.color, &dialog.symbol)));
     }
 }
 
@@ -2960,8 +3310,11 @@ fn dialog_error(dialog: &LayerDialog, schema: &Schema, _project: &Project) -> Op
             if !is_hex_color(dialog.color.trim()) {
                 return Some("Color must look like #d69a48.".to_owned());
             }
-            if dialog.symbol.trim().is_empty() || dialog.symbol.trim().chars().count() > 2 {
-                return Some("Symbol is one letter or symbol.".to_owned());
+            let symbol = dialog.symbol.trim();
+            if symbol.is_empty()
+                || (symbol.chars().count() > 2 && !eostudio_render::map::is_builtin_symbol(symbol))
+            {
+                return Some("Symbol is a built-in symbol or one letter or symbol.".to_owned());
             }
             if let Some(grid) = schema.map.as_ref().and_then(|map| {
                 map.grid_layers

@@ -2051,3 +2051,298 @@ fn r12_layer_colors_use_swatches_and_the_color_dialog() {
         Some("#abcdef")
     );
 }
+
+#[test]
+fn r12_symbol_picker_has_builtins_and_letter_for_objects_and_tiles() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-symbols", 1024, 768)
+    else {
+        eprintln!(
+            "skipping r12_symbol_picker_has_builtins_and_letter_for_objects_and_tiles: no test data"
+        );
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let builtin = eostudio_render::map::BUILTIN_SYMBOLS;
+    let letter_row = builtin.len();
+
+    // Objects: choose a built-in symbol picture, then choose Letter.
+    let objects_row = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .position(|row| row.kind == crate::schema_doc::layers::LayerKind::Objects)
+        .expect("objects layer");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: objects_row,
+        },
+    );
+    let objects_key = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .selected
+        .as_ref()
+        .unwrap()
+        .key
+        .clone();
+    let marker_symbol = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .obj_marker_glyph_btn;
+    h.click_widget(marker_symbol);
+    settle(&mut h);
+    let list = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .symbol_dialog
+        .as_ref()
+        .expect("symbol picker")
+        .list;
+    let images = h.ui()[list]
+        .image_list()
+        .expect("pictures of symbols")
+        .len();
+    assert_eq!(images, builtin.len() + 1, "built-in symbols plus Letter");
+    let chest = builtin
+        .iter()
+        .position(|(key, _)| *key == "chest")
+        .expect("chest symbol");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolSelect {
+            doc: doc.clone(),
+            row: Some(chest),
+        },
+    );
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(chest),
+        "picker selects the chosen row"
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolResult {
+            doc: doc.clone(),
+            result: bevel::ModalResult::Ok,
+        },
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .entity_layer(&objects_key)
+            .unwrap()
+            .marker_glyph
+            .as_deref(),
+        Some("chest")
+    );
+    assert!(
+        crate::bitmap_source::entity_marker_image("#e0a030", "chest").is_some(),
+        "built-in symbol has a marker picture"
+    );
+
+    // Letter choice takes one typed letter.
+    let marker_symbol = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .obj_marker_glyph_btn;
+    h.click_widget(marker_symbol);
+    settle(&mut h);
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolSelect {
+            doc: doc.clone(),
+            row: Some(letter_row),
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolLetter {
+            doc: doc.clone(),
+            text: "Q".into(),
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolResult {
+            doc: doc.clone(),
+            result: bevel::ModalResult::Ok,
+        },
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .entity_layer(&objects_key)
+            .unwrap()
+            .marker_glyph
+            .as_deref(),
+        Some("Q")
+    );
+
+    // Add Tile Type uses the same picture picker.
+    let add_tile = schema_state(&h, &doc).layers.as_ref().unwrap().add_tile_btn;
+    h.click_widget(add_tile);
+    settle(&mut h);
+    let symbol_btn = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .symbol_btn
+        .expect("tile symbol button");
+    h.click_widget(symbol_btn);
+    settle(&mut h);
+    assert!(
+        schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .symbol_dialog
+            .is_some(),
+        "tile dialog opens the symbol picker"
+    );
+    let board = builtin
+        .iter()
+        .position(|(key, _)| *key == "board1")
+        .expect("board1 symbol");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolSelect {
+            doc: doc.clone(),
+            row: Some(board),
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolResult {
+            doc: doc.clone(),
+            result: bevel::ModalResult::Ok,
+        },
+    );
+    assert_eq!(
+        schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .dialog
+            .as_ref()
+            .unwrap()
+            .symbol,
+        "board1"
+    );
+    let name_edit = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .name_edit;
+    h.focus_widget(name_edit);
+    h.type_text("Board Light");
+    settle(&mut h);
+    let ok = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    settle(&mut h);
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .enum_attr_str("TileSpec", "board_light", "glyph"),
+        Some("board1")
+    );
+
+    // The Tile Types table draws the map's symbol picture, not its name, and the cell opens the picker.
+    let tile_row = {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let grid = schema.map.as_ref().unwrap().grid_layers.first().unwrap();
+        schema
+            .enum_def(&grid.enum_name)
+            .unwrap()
+            .values
+            .keys()
+            .position(|key| key == "board_light")
+            .expect("board_light row")
+    };
+    let tile_grid = schema_state(&h, &doc).layers.as_ref().unwrap().tile_grid;
+    let image = h.ui()[tile_grid]
+        .cell_image(tile_row, 3)
+        .expect("Symbol column draws a picture");
+    assert_eq!((image.width(), image.height()), (64, 32));
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerTileSelect {
+            doc: doc.clone(),
+            row: tile_row,
+            col: 3,
+        },
+    );
+    assert!(
+        schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .symbol_dialog
+            .is_some(),
+        "clicking the Symbol cell opens the picker"
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolSelect {
+            doc: doc.clone(),
+            row: Some(chest),
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSymbolResult {
+            doc: doc.clone(),
+            result: bevel::ModalResult::Ok,
+        },
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .enum_attr_str("TileSpec", "board_light", "glyph"),
+        Some("chest")
+    );
+}

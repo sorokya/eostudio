@@ -1871,6 +1871,18 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         SchemaMsg::LayerColorPick { doc, target } => {
             layers::open_color_picker(app, ui, &doc, &target);
         }
+        SchemaMsg::LayerSymbolPick { doc, target } => {
+            layers::open_symbol_picker(app, ui, &doc, &target);
+        }
+        SchemaMsg::LayerSymbolSelect { doc, row } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::SymbolSelect { row });
+        }
+        SchemaMsg::LayerSymbolLetter { doc, text } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::SymbolLetter { text });
+        }
+        SchemaMsg::LayerSymbolResult { doc, result } => {
+            layers::handle_message(app, ui, &doc, layers::LayerMsg::SymbolResult(result));
+        }
     }
 }
 

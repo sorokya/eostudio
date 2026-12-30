@@ -58,6 +58,51 @@ pub enum ChairFacing {
     All,
 }
 
+/// The built-in tile glyph shapes offered in the schema editor's symbol picker,
+/// with their plain-language labels.
+pub const BUILTIN_SYMBOLS: &[(&str, &str)] = &[
+    ("wall", "Wall"),
+    ("chair_down", "Chair down"),
+    ("chair_left", "Chair left"),
+    ("chair_right", "Chair right"),
+    ("chair_up", "Chair up"),
+    ("chair_down_right", "Chair down right"),
+    ("chair_up_left", "Chair up left"),
+    ("chair_all", "Chair all ways"),
+    ("chest", "Chest"),
+    ("bank_vault", "Bank vault"),
+    ("npc_boundary", "NPC boundary"),
+    ("edge", "Map edge"),
+    ("fake_wall", "Fake wall"),
+    ("board1", "Board 1"),
+    ("board2", "Board 2"),
+    ("board3", "Board 3"),
+    ("board4", "Board 4"),
+    ("board5", "Board 5"),
+    ("board6", "Board 6"),
+    ("board7", "Board 7"),
+    ("board8", "Board 8"),
+    ("jukebox", "Jukebox"),
+    ("jump", "Jump"),
+    ("water", "Water"),
+    ("arena", "Arena"),
+    ("ambient_source", "Ambient source"),
+    ("timed_spikes", "Timed spikes"),
+    ("spikes", "Spikes"),
+    ("hidden_spikes", "Hidden spikes"),
+];
+
+/// Whether `name` is one of the built-in glyph names drawn by the renderer.
+pub fn is_builtin_symbol(name: &str) -> bool {
+    BUILTIN_SYMBOLS.iter().any(|(key, _)| *key == name)
+}
+
+/// Draws a built-in glyph shape, or a single letter, in `color` using the same
+/// 64x32 tile art the map overlay and Specs palette draw.
+pub fn symbol_bitmap(color: [u8; 3], glyph: &str) -> Rgba8 {
+    draw_spec(color, parse_glyph(glyph))
+}
+
 fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
     let hex = text.strip_prefix('#')?;
     if hex.len() != 6 {

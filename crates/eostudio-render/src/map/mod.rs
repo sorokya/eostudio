@@ -20,7 +20,10 @@ pub use markers::{
     FITTED_MARKER_BASE, GROUP_VISIBLE_LIMIT, fit_within, fitted_marker_image, group_marker_sprite,
     is_fitted_marker, marker_group_box, marker_sprite, scale_nearest, stack_offset, stack_offsets,
 };
-pub use spec::{ChairFacing, SpecGlyph, SpecStyle, spec_bitmap, spec_name, spec_style};
+pub use spec::{
+    BUILTIN_SYMBOLS, ChairFacing, SpecGlyph, SpecStyle, is_builtin_symbol, spec_bitmap, spec_name,
+    spec_style, symbol_bitmap,
+};
 pub use warps::{
     WARP_FILL_LOCAL_MARKER, WARP_FILL_OTHER_MARKER, WARP_HIGHLIGHT_FADED_ALPHA,
     WARP_HIGHLIGHT_FILL_ALPHA, WARP_HIGHLIGHT_LOCAL_COLOR, WARP_HIGHLIGHT_OTHER_COLOR,
@@ -1779,9 +1782,15 @@ fn push_editor_overlays(
                 if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
                     continue;
                 }
+                let builtin = layer.marker_glyph.as_deref().is_some_and(is_builtin_symbol);
+                let destination = if builtin {
+                    (origin.0 + 16, origin.1 + 8)
+                } else {
+                    (origin.0 + 20, origin.1 + 6)
+                };
                 let mut sprite = Sprite::new(
                     BitmapRef::new(EDITOR_MARKER_GFX, ENTITY_MARKER_BASE + layer_index as u32),
-                    (origin.0 + 20, origin.1 + 6),
+                    destination,
                 );
                 sprite.blend = marker_blend(Blend::Keyed, options.marker_opacity);
                 scene.sprites.push(sprite);
