@@ -2756,7 +2756,17 @@ fn read_directory(root: &Path) -> Result<Vec<InputFile>> {
             .collect::<std::io::Result<Vec<_>>>()
             .with_context(|| format!("reading directory {}", dir.display()))?;
         entries.sort();
+        let root_text = root.to_string_lossy();
         for path in entries {
+            let path_text = path.to_string_lossy();
+            if matches!(
+                <NativeFs as eostudio_core::project::Fs>::link_status(
+                    &NativeFs, &root_text, &path_text
+                ),
+                Ok(eostudio_core::project::LinkStatus::Outside)
+            ) {
+                continue;
+            }
             let metadata = std::fs::metadata(&path)
                 .with_context(|| format!("reading metadata of {}", path.display()))?;
             if metadata.is_dir() {

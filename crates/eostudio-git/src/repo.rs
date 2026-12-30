@@ -492,7 +492,11 @@ impl GitRepo {
                     {
                         continue;
                     }
-                    let Ok(raw) = std::fs::read(self.root.join(&path)) else {
+                    let full = self.root.join(&path);
+                    if crate::safety::path_is_outside_project(&self.root, &full) {
+                        continue;
+                    }
+                    let Ok(raw) = std::fs::read(&full) else {
                         continue;
                     };
                     let Ok(cleaned) =
@@ -665,6 +669,13 @@ impl GitRepo {
                 let converted = match meta {
                     Some(meta) if meta.is_dir() => continue,
                     Some(meta) => {
+                        if !meta.file_type().is_symlink()
+                            && crate::safety::path_is_outside_project(&self.root, &full)
+                        {
+                            return Err(GitError::InvalidInput(format!(
+                                "`{path}` leads outside the project and was not read"
+                            )));
+                        }
                         let mode = file_mode(&meta);
                         let bytes = if meta.file_type().is_symlink() {
                             let target = std::fs::read_link(&full)?;
@@ -857,7 +868,7 @@ impl GitRepo {
             let full = self.root.join(&path);
             match plan {
                 Some((id, mode, bytes)) => {
-                    write_worktree_file(&full, &bytes, mode)?;
+                    write_worktree_file(&self.root, &full, &bytes, mode)?;
                     let stat = git_stat(&full)?;
                     let path_bstr = BStr::new(path.as_bytes());
                     index.dangerously_push_entry(stat, id, Flags::empty(), mode, path_bstr);
@@ -918,7 +929,7 @@ impl GitRepo {
             let full = self.root.join(&path);
             match plan {
                 Some((id, mode, bytes)) => {
-                    write_worktree_file(&full, &bytes, mode)?;
+                    write_worktree_file(&self.root, &full, &bytes, mode)?;
                     let stat = git_stat(&full)?;
                     let path_bstr = BStr::new(path.as_bytes());
                     index.dangerously_push_entry(stat, id, Flags::empty(), mode, path_bstr);
@@ -997,6 +1008,11 @@ impl GitRepo {
                     continue;
                 }
                 let full = self.root.join(path);
+                if crate::safety::path_is_outside_project(&self.root, &full) {
+                    return Err(GitError::InvalidInput(format!(
+                        "`{path}` leads outside the project and was not read"
+                    )));
+                }
                 let disk = match std::fs::read(&full) {
                     Ok(bytes) => Some(bytes),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -1090,7 +1106,7 @@ impl GitRepo {
         for (path, plan) in restores {
             let full = self.root.join(&path);
             match plan {
-                Some((mode, bytes)) => write_worktree_file(&full, &bytes, mode)?,
+                Some((mode, bytes)) => write_worktree_file(&self.root, &full, &bytes, mode)?,
                 None => remove_worktree_path(&self.root, &full)?,
             }
         }
@@ -1106,7 +1122,9 @@ impl GitRepo {
             return Ok(());
         }
         let full = self.root.join(path);
-        let existing = std::fs::read(&full).ok();
+        let existing = crate::safety::read_worktree_file(&self.root, path)
+            .ok()
+            .flatten();
         if existing.as_deref() != Some(output) {
             return Err(GitError::LfsNeeded {
                 path: path.to_owned(),
@@ -1802,7 +1820,18 @@ fn has_conflict_markers(bytes: &[u8]) -> bool {
     false
 }
 
-pub(crate) fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Result<()> {
+pub(crate) fn write_worktree_file(
+    root: &Path,
+    path: &Path,
+    bytes: &[u8],
+    mode: Mode,
+) -> Result<()> {
+    if crate::safety::path_is_outside_project(root, path) {
+        return Err(GitError::InvalidInput(format!(
+            "`{}` leads outside the project and was not written",
+            path.display()
+        )));
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1845,6 +1874,12 @@ pub(crate) fn write_worktree_file(path: &Path, bytes: &[u8], mode: Mode) -> Resu
 }
 
 fn remove_worktree_path(root: &Path, full: &Path) -> Result<()> {
+    if crate::safety::path_is_outside_project(root, full) {
+        return Err(GitError::InvalidInput(format!(
+            "`{}` leads outside the project and was not written",
+            full.display()
+        )));
+    }
     match std::fs::remove_file(full) {
         Ok(()) => prune_empty_parents(root, full),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

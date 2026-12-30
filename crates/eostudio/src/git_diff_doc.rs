@@ -748,7 +748,7 @@ fn read_record_side(
 ) -> Option<Record> {
     let bytes = match revision {
         Some(revision) => repo.bytes_at(revision, path).ok().flatten()?,
-        None => std::fs::read(repo_root.join(path)).ok()?,
+        None => eostudio_git::safety::read_worktree_file(repo_root, path).ok()??,
     };
     let text = std::str::from_utf8(&bytes).ok()?;
     let (record, _attached) =
@@ -1224,7 +1224,7 @@ fn read_map_side(
 ) -> Option<CoreMapDocument> {
     let bytes = match revision {
         Some(revision) => repo.bytes_at(revision, path).ok().flatten()?,
-        None => std::fs::read(root.join(path)).ok()?,
+        None => eostudio_git::safety::read_worktree_file(root, path).ok()??,
     };
     let text = String::from_utf8_lossy(&bytes);
     CoreMapDocument::from_toml(schema, &text).ok()

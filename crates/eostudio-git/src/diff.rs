@@ -189,26 +189,22 @@ impl<'a> Snapshot<'a> {
                 Ok(Some(blob.data.clone()))
             }
             None => {
-                let full = self.root.join(path);
-                match std::fs::read(&full) {
-                    Ok(bytes) => {
-                        // Compare the cleaned (repository-form) working bytes, as
-                        // Git status does, so a CRLF checkout (core.autocrlf) is
-                        // not reported as a semantic change.
-                        let Some(filter) = self.filter.as_mut() else {
-                            return Ok(Some(bytes));
-                        };
-                        let filter_state: &gix::index::State = &filter.index;
-                        Ok(Some(clean_through_pipeline(
-                            &mut filter.pipeline,
-                            filter_state,
-                            path,
-                            &bytes,
-                        )?))
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                    Err(error) => Err(error.into()),
-                }
+                let Some(bytes) = crate::safety::read_worktree_file(&self.root, path)? else {
+                    return Ok(None);
+                };
+                // Compare the cleaned (repository-form) working bytes, as
+                // Git status does, so a CRLF checkout (core.autocrlf) is
+                // not reported as a semantic change.
+                let Some(filter) = self.filter.as_mut() else {
+                    return Ok(Some(bytes));
+                };
+                let filter_state: &gix::index::State = &filter.index;
+                Ok(Some(clean_through_pipeline(
+                    &mut filter.pipeline,
+                    filter_state,
+                    path,
+                    &bytes,
+                )?))
             }
         }
     }

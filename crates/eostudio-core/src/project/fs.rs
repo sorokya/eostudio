@@ -15,6 +15,16 @@ use thiserror::Error;
 pub struct DirEntry {
     pub name: String,
     pub is_dir: bool,
+    /// Whether the entry itself is a symbolic link or Windows junction.
+    pub is_link: bool,
+}
+
+/// Where a symbolic link or Windows junction points relative to a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkStatus {
+    NotLink,
+    Inside,
+    Outside,
 }
 
 /// An error from an [`Fs`] operation.
@@ -108,6 +118,20 @@ pub trait Fs: Send + Sync {
         } else {
             Ok(false)
         }
+    }
+
+    /// Returns whether `path` is a link and whether it leads outside `root`.
+    /// The default (in-memory) filesystem has no links.
+    fn link_status(&self, root: &str, path: &str) -> Result<LinkStatus, FsError> {
+        let _ = (root, path);
+        Ok(LinkStatus::NotLink)
+    }
+
+    /// Whether `path`, including any link in its parent folders, leads outside
+    /// `root`. The default (in-memory) filesystem has no links.
+    fn path_outside_root(&self, root: &str, path: &str) -> Result<bool, FsError> {
+        let _ = (root, path);
+        Ok(false)
     }
 
     /// Checks that writing `relative` below `root` does not follow a link
@@ -332,7 +356,11 @@ impl Fs for MemoryFs {
         }
         Ok(children
             .into_iter()
-            .map(|(name, is_dir)| DirEntry { name, is_dir })
+            .map(|(name, is_dir)| DirEntry {
+                name,
+                is_dir,
+                is_link: false,
+            })
             .collect())
     }
 
@@ -380,11 +408,13 @@ mod tests {
             vec![
                 DirEntry {
                     name: "b".to_owned(),
-                    is_dir: true
+                    is_dir: true,
+                    is_link: false,
                 },
                 DirEntry {
                     name: "top.txt".to_owned(),
-                    is_dir: false
+                    is_dir: false,
+                    is_link: false,
                 },
             ]
         );
@@ -392,7 +422,8 @@ mod tests {
             fs.list_dir("a/b").unwrap(),
             vec![DirEntry {
                 name: "file.txt".to_owned(),
-                is_dir: false
+                is_dir: false,
+                is_link: false,
             }]
         );
 

@@ -7,7 +7,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::record::{Value, default_record, refs_to_ids};
+use eostudio_formats::codec::{Header, encode};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -72,6 +75,22 @@ fn run(args: &[&str]) -> (bool, String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+fn try_symlink_dir(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(target, link).is_ok()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        false
+    }
 }
 
 fn try_symlink_file(target: &Path, link: &Path) -> bool {
@@ -207,5 +226,196 @@ fn build_does_not_follow_output_links_outside_the_output_folder() {
         fs::read(outside.join("owned.txt")).expect("outside file"),
         b"old",
         "outside file is untouched"
+    );
+}
+
+#[test]
+fn load_and_validate_report_links_outside_the_project() {
+    let temp = TempDir::new("project-link");
+    let project = temp.path.join("project");
+    create_project(&project, "build/out", &[]);
+    let secret = temp.path.join("secret.txt");
+    fs::write(&secret, b"SECRET-LEAK").expect("secret");
+    let link_dir = project.join("passthrough/server");
+    fs::create_dir_all(&link_dir).expect("passthrough dir");
+    if !try_symlink_file(&secret, &link_dir.join("secret.txt")) {
+        eprintln!("skipping project link test: symbolic links are not permitted here");
+        return;
+    }
+    let root = project.to_string_lossy().into_owned();
+    let loaded = Project::load(&NativeFs, &root).expect("load project");
+    let broken = loaded
+        .broken_files
+        .get("passthrough/server/secret.txt")
+        .expect("outside link is reported");
+    assert_eq!(
+        broken.reason(),
+        "leads outside the project and was not read"
+    );
+    assert!(
+        !loaded.passthrough.contains_key("server/secret.txt"),
+        "outside link contents are not loaded"
+    );
+
+    let (success, stdout, _stderr) = run(&["validate", &root, "--json"]);
+    assert!(!success, "validate reports the broken file");
+    assert!(stdout.contains("passthrough/server/secret.txt"), "{stdout}");
+    assert!(
+        stdout.contains("leads outside the project and was not read"),
+        "{stdout}"
+    );
+
+    let (success, stdout, stderr) = run(&["build", &root, "vanilla"]);
+    assert!(!success, "build refuses a project with an outside link");
+    let all = format!("{stdout}\n{stderr}");
+    assert!(
+        all.contains("passthrough/server/secret.txt"),
+        "build names the file:\n{all}"
+    );
+    assert!(
+        !tree(&project.join("build/out")).values().any(|bytes| bytes
+            .windows(b"SECRET-LEAK".len())
+            .any(|w| w == b"SECRET-LEAK")),
+        "outside contents are never written into the build"
+    );
+}
+
+fn items_pub_bytes() -> Vec<u8> {
+    let project = Project::from_preset("0.3.x", "Fixture").expect("project");
+    let schema = project.schema("items").expect("items schema");
+    let blank = default_record(schema);
+    let lookup = |_: &str, _: &Key| None;
+    let mut record = refs_to_ids(&blank, schema, &lookup).expect("blank record");
+    record.insert("name".into(), Value::Str("Safety Item".into()));
+    let header = Header {
+        magic: Some("EIF".into()),
+        checksums: vec![1, 2],
+        record_count: None,
+        version: Some(0),
+    };
+    encode(schema, "vanilla", &header, &[record]).expect("encode items")
+}
+
+#[test]
+fn links_inside_the_project_still_work_and_directory_links_outside_are_refused() {
+    let temp = TempDir::new("project-link-kinds");
+    let project = temp.path.join("project");
+    create_project(&project, "build/out", &[("server/real.txt", b"inside")]);
+    let link_dir = project.join("passthrough/server");
+    if !try_symlink_file(
+        &link_dir.join("real.txt"),
+        &link_dir.join("inside-link.txt"),
+    ) {
+        eprintln!("skipping project link test: symbolic links are not permitted here");
+        return;
+    }
+    let outside = temp.path.join("outside-dir");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(outside.join("secret.txt"), b"SECRET-LEAK").expect("secret");
+    if !try_symlink_dir(&outside, &link_dir.join("linked")) {
+        eprintln!("skipping directory link test: symbolic links are not permitted here");
+        return;
+    }
+    let root = project.to_string_lossy().into_owned();
+    let loaded = Project::load(&NativeFs, &root).expect("load project");
+    assert_eq!(
+        loaded
+            .passthrough
+            .get("server/inside-link.txt")
+            .map(Vec::as_slice),
+        Some(b"inside".as_slice()),
+        "a link to a file inside the project is read"
+    );
+    assert!(
+        !loaded.passthrough.contains_key("server/linked/secret.txt"),
+        "a link to a folder outside is not followed"
+    );
+    let broken = loaded
+        .broken_files
+        .get("passthrough/server/linked")
+        .expect("outside directory link is reported");
+    assert_eq!(
+        broken.reason(),
+        "leads outside the project and was not read"
+    );
+}
+
+#[test]
+fn reload_does_not_read_a_link_outside_the_project() {
+    let temp = TempDir::new("reload-link");
+    let project = temp.path.join("project");
+    create_project(&project, "build/out", &[("server/extra.txt", b"safe")]);
+    let root = project.to_string_lossy().into_owned();
+    let mut loaded = Project::load(&NativeFs, &root).expect("load project");
+    let secret = temp.path.join("secret.txt");
+    fs::write(&secret, b"SECRET-LEAK").expect("secret");
+    let link_path = project.join("passthrough/server/extra.txt");
+    fs::remove_file(&link_path).expect("remove file");
+    if !try_symlink_file(&secret, &link_path) {
+        eprintln!("skipping reload link test: symbolic links are not permitted here");
+        return;
+    }
+    let report = loaded.reload_changed(
+        &NativeFs,
+        &root,
+        &["passthrough/server/extra.txt".to_owned()],
+    );
+    assert!(
+        report.errors.iter().any(|error| error
+            .message
+            .contains("leads outside the project and was not read")),
+        "reload reports the outside link: {:?}",
+        report.errors
+    );
+    assert_eq!(
+        loaded
+            .passthrough
+            .get("server/extra.txt")
+            .map(Vec::as_slice),
+        Some(b"safe".as_slice()),
+        "the outside link was not read"
+    );
+    assert_eq!(
+        loaded
+            .broken_files
+            .get("passthrough/server/extra.txt")
+            .expect("broken")
+            .reason(),
+        "leads outside the project and was not read"
+    );
+}
+
+#[test]
+fn import_does_not_follow_links_outside_the_chosen_folder() {
+    let temp = TempDir::new("import-link");
+    let source = temp.path.join("source");
+    fs::create_dir_all(source.join("pub")).expect("source pub");
+    fs::write(source.join("pub/dat001.eif"), items_pub_bytes()).expect("source file");
+    let secret = temp.path.join("secret.txt");
+    fs::write(&secret, b"SECRET-LEAK").expect("secret");
+    if !try_symlink_file(&secret, &source.join("secret.txt")) {
+        eprintln!("skipping import link test: symbolic links are not permitted here");
+        return;
+    }
+    let project = temp.path.join("project");
+    let (success, stdout, stderr) = run(&[
+        "import",
+        "vanilla",
+        source.to_str().expect("utf8 path"),
+        project.to_str().expect("utf8 path"),
+    ]);
+    assert!(
+        success,
+        "import succeeds:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let files = tree(&project);
+    assert!(
+        !files.values().any(|bytes| bytes == b"SECRET-LEAK"),
+        "the outside file is not imported"
+    );
+    assert!(
+        !files.keys().any(|path| path.contains("secret.txt")),
+        "no passthrough entry for the outside link: {:?}",
+        files.keys().collect::<Vec<_>>()
     );
 }

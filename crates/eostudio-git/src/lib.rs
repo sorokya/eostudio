@@ -10,6 +10,7 @@ pub mod error;
 pub mod map_diff;
 pub mod project;
 pub mod repo;
+pub mod safety;
 
 pub use diff::{
     DiffSide, EditStatus, FieldChange, FileChange, RecordDiff, SemanticDiff, SemanticFileDiff,

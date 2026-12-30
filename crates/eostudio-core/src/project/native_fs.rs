@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::fs::{DirEntry, Fs, FsError, TEMP_FILE_PREFIX};
+use super::fs::{DirEntry, Fs, FsError, LinkStatus, TEMP_FILE_PREFIX};
 
 /// A filesystem backed by `std::fs`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -244,6 +244,20 @@ fn path_is_within(root: &Path, path: &Path) -> bool {
     {
         path.starts_with(root)
     }
+}
+
+fn resolve_reparse_target(path: &Path) -> Option<PathBuf> {
+    if let Ok(resolved) = std::fs::canonicalize(path) {
+        return Some(resolved);
+    }
+    let link = std::fs::read_link(path).ok()?;
+    let joined = if link.is_absolute() {
+        link
+    } else {
+        path.parent()
+            .map_or(link.clone(), |parent| parent.join(&link))
+    };
+    Some(canonicalize_or_normalize(&joined))
 }
 
 fn output_link_error(label: &str) -> FsError {
@@ -503,10 +517,21 @@ impl Fs for NativeFs {
         for entry in entries {
             let entry = entry.map_err(|error| map_error(path, error))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            let metadata = entry.metadata().map_err(|error| map_error(path, error))?;
+            let link_metadata =
+                std::fs::symlink_metadata(entry.path()).map_err(|error| map_error(path, error))?;
+            let is_link = is_reparse_point(&link_metadata);
+            let is_dir = if is_link {
+                entry
+                    .metadata()
+                    .map(|metadata| metadata.is_dir())
+                    .unwrap_or(false)
+            } else {
+                link_metadata.is_dir()
+            };
             out.push(DirEntry {
                 name,
-                is_dir: metadata.is_dir(),
+                is_dir,
+                is_link,
             });
         }
         out.sort_by(|left, right| left.name.cmp(&right.name));
@@ -519,6 +544,39 @@ impl Fs for NativeFs {
 
     fn remove_file(&self, path: &str) -> Result<(), FsError> {
         std::fs::remove_file(Path::new(path)).map_err(|error| map_error(path, error))
+    }
+
+    fn link_status(&self, root: &str, path: &str) -> Result<LinkStatus, FsError> {
+        let metadata = match std::fs::symlink_metadata(Path::new(path)) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(LinkStatus::NotLink);
+            }
+            Err(error) => return Err(map_error(path, error)),
+        };
+        if !is_reparse_point(&metadata) {
+            return Ok(LinkStatus::NotLink);
+        }
+        if self.path_outside_root(root, path)? {
+            Ok(LinkStatus::Outside)
+        } else {
+            Ok(LinkStatus::Inside)
+        }
+    }
+
+    fn path_outside_root(&self, root: &str, path: &str) -> Result<bool, FsError> {
+        let canonical_root = canonicalize_or_normalize(Path::new(root));
+        let candidate = Path::new(path);
+        let resolved = match std::fs::symlink_metadata(candidate) {
+            Ok(metadata) if is_reparse_point(&metadata) => resolve_reparse_target(candidate)
+                .unwrap_or_else(|| canonicalize_or_normalize(candidate)),
+            Ok(_) => canonicalize_or_normalize(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                canonicalize_or_normalize(candidate)
+            }
+            Err(error) => return Err(map_error(path, error)),
+        };
+        Ok(!path_is_within(&canonical_root, &resolved))
     }
 
     fn check_output_path(&self, root: &str, relative: &str) -> Result<(), FsError> {
