@@ -19,6 +19,7 @@ You can now change everything about your server's data in the schema editor, inc
 ### Security
 
 - A project from someone else could write files outside its own folder when you built it, or start a program named in its Git settings when you opened it. EO Studio now asks before it builds outside the project, never writes into Git folders, doesn't follow links that lead out of the project, and doesn't start such programs. Until you have updated, don't open or build projects from people you don't trust.
+- Importing a server folder with `eostudio-cli` also copied files it doesn't know into the project, including account databases, settings with passwords and `.git`. Such files are now left out. If you imported a server with version 0.1.0 of the command line program, look into the `passthrough` folder of your project before you share it. **Problems** lists what it finds.
 
 ### Fixed
 
