@@ -522,12 +522,10 @@ fn import_arenas(
         .get(arenas::TABLE)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
-    let existing_set: BTreeSet<Key> = existing.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing);
     let count = arenas::apply_arena_import(
         project,
         imported,
-        &existing_set,
         &mut allocator,
         policy,
         &mut report.conflicts,

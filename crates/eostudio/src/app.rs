@@ -13141,6 +13141,7 @@ pub(crate) fn schema_affected_tables(project: &Project, table: &str) -> Vec<Stri
 /// bulk edit) when the document's own history has nothing to undo.
 fn project_command_touches_doc(command: &Command, document: &DocKey) -> bool {
     match command {
+        Command::ImportProject { .. } => true,
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
@@ -13463,6 +13464,7 @@ fn undo_action_label(project: Option<&Project>, command: &Command) -> String {
         }
         Command::WithLabel { label, .. } => label.clone(),
         Command::LinkNumbers { .. } => "Link Records".to_owned(),
+        Command::ImportProject { .. } => "Import".to_owned(),
         Command::Composite(commands) => {
             if let Some(Command::SetValue { target, path, .. }) = commands.first()
                 && commands
@@ -13599,7 +13601,8 @@ fn command_changes_record_set(command: &Command) -> bool {
         | Command::DeleteMap { .. }
         | Command::CreateQuest { .. }
         | Command::DuplicateQuest { .. }
-        | Command::DeleteQuest { .. } => true,
+        | Command::DeleteQuest { .. }
+        | Command::ImportProject { .. } => true,
         Command::WithLabel { command, .. } => command_changes_record_set(command),
         Command::Composite(commands) | Command::LinkNumbers { changes: commands } => {
             commands.iter().any(command_changes_record_set)
@@ -13612,6 +13615,7 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
     match command {
         Command::WithLabel { command, .. } => command_effects(command, applying),
         Command::WithCreatedAttached { command, .. } => command_effects(command, applying),
+        Command::ImportProject { .. } => Vec::new(),
         Command::InsertAttachedRecord { .. } => Vec::new(),
         Command::CreateRecord { table, key, .. } => {
             if applying {

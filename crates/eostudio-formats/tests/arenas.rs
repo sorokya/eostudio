@@ -469,3 +469,64 @@ fn overwrite_matches_the_existing_arena_by_map_not_key() {
     assert_eq!(spec.time_ticks, 160, "skip keeps the existing record");
     assert!(spec.places.is_empty());
 }
+
+/// An arena is the same one only when it is on the same map. A project arena
+/// that was moved to another map keeps its contents, even when the imported
+/// arena would get its key.
+#[test]
+fn overwrite_never_replaces_an_arena_on_another_map() {
+    for format in ["vanilla", "eoserv", "builtin"] {
+        let (mut source, _) = arena_project();
+        let (mut target, key) = arena_project();
+        let other = add_map(&mut target, "other_map", "Other Map", 47, 30, 30);
+        let schema = target.schema("arenas").expect("schema").clone();
+        let moved = arenas::build_record(
+            &schema,
+            &ArenaSpec {
+                map_id: 47,
+                enabled: true,
+                time_ticks: 800,
+                fighters: 2,
+                places: Vec::new(),
+            },
+            Value::Ref(eostudio_core::record::RefValue::Key(other)),
+        );
+        target.insert_record("arenas", key.clone(), moved.clone());
+
+        let policy = eostudio_formats::ConflictPolicy::Overwrite;
+        match format {
+            "vanilla" => {
+                let files: Vec<vanilla::VanillaFile> = vanilla::export(&mut source)
+                    .expect("export")
+                    .into_iter()
+                    .filter(|file| file.path == "pub/dta001.eaf")
+                    .collect();
+                assert_eq!(files.len(), 1);
+                vanilla::import_with_policy(&files, &mut target, policy).expect("import");
+            }
+            "eoserv" => {
+                let files = [eoserv::EoservFile {
+                    path: "arenas.ini".to_owned(),
+                    bytes: b"46.enabled = 1\n46.time = 60\n46.block = 4\n46.spawns = 11,44,12,24\n"
+                        .to_vec(),
+                }];
+                eoserv::import_with_policy(&files, &mut target, policy).expect("import");
+            }
+            _ => {
+                arenas::import_builtin_arenas(
+                    &mut target,
+                    policy,
+                    &mut eostudio_formats::ConflictCounts::default(),
+                    &mut Vec::new(),
+                    &mut eostudio_formats::loss::LossReport::default(),
+                );
+            }
+        }
+        assert_eq!(target.tables["arenas"][&key], moved, "{format}");
+        let on_map_46 = arenas::project_arenas(&target)
+            .into_iter()
+            .filter(|(_, map_id, _)| *map_id == 46)
+            .count();
+        assert_eq!(on_map_46, 1, "{format}");
+    }
+}

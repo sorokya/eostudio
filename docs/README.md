@@ -4,7 +4,7 @@
 
 - [Importing data files](importing.md): bring in an existing server or client
 - [File formats](file-formats.md): the files EO Studio reads and writes, and what is in them
-- [Your own fields](custom-fields.md): add fields, item types and map layers for your server
+- [Your own fields](custom-fields.md): add fields, item types, map layers and new kinds of records
 - [Validation](validation.md): the problems EO Studio finds, with their codes
 - [Git and the id lock](git.md): working on a project with others
 

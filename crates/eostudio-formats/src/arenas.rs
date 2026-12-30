@@ -611,7 +611,6 @@ pub fn import_builtin_arenas(
         .get(TABLE)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
-    let existing_set: std::collections::BTreeSet<Key> = existing.iter().cloned().collect();
     let mut allocator = eostudio_core::keys::KeyAllocator::new(existing);
     let imported = builtin_arenas()
         .into_iter()
@@ -620,7 +619,6 @@ pub fn import_builtin_arenas(
     apply_arena_import(
         project,
         imported,
-        &existing_set,
         &mut allocator,
         policy,
         conflicts,
@@ -665,7 +663,6 @@ pub fn project_arenas(project: &Project) -> Vec<(Key, i64, ArenaSpec)> {
 pub(crate) fn apply_arena_import(
     project: &mut Project,
     imported: Vec<(i64, ArenaSpec)>,
-    existing_set: &std::collections::BTreeSet<Key>,
     allocator: &mut eostudio_core::keys::KeyAllocator,
     policy: crate::ConflictPolicy,
     conflicts: &mut crate::ConflictCounts,
@@ -681,6 +678,7 @@ pub(crate) fn apply_arena_import(
     let mut seen_maps: BTreeMap<i64, Key> = BTreeMap::new();
     let existing_by_map: BTreeMap<i64, Key> = project_arenas(project)
         .into_iter()
+        .filter(|(_, map_id, _)| *map_id > 0)
         .map(|(key, map_id, _)| (map_id, key))
         .collect();
     for (map_id, mut spec) in imported {
@@ -735,20 +733,12 @@ pub(crate) fn apply_arena_import(
         }
         let name = arena_key_name(project, map_id);
         let fallback_id = u32::try_from(map_id).unwrap_or(0);
-        let base_key = map_key_for_id(project, map_id).unwrap_or_else(|| {
-            eostudio_core::keys::KeyAllocator::base_key(&name, "arena", fallback_id)
-        });
         let existing_key = existing_by_map.get(&map_id).cloned();
         let key = if let Some(existing_key) = existing_key {
             if !conflicts.decide(true, policy) {
                 continue;
             }
             existing_key
-        } else if existing_set.contains(&base_key) {
-            if !conflicts.decide(true, policy) {
-                continue;
-            }
-            base_key
         } else {
             conflicts.decide(false, policy);
             allocator.allocate(&name, "arena", fallback_id)

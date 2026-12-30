@@ -1464,6 +1464,128 @@ impl Project {
         self.dirty.client_files.insert(relative.to_owned());
     }
 
+    /// Replaces this project's model with `snapshot` in one whole-project
+    /// change (used to undo or redo an import). Disk bookkeeping and the
+    /// instance identity stay with the live project; every snapshot file is
+    /// marked dirty and files that existed only before are scheduled for
+    /// deletion, so the next save writes the restored state.
+    pub fn restore_snapshot(&mut self, snapshot: &Project) {
+        let old_records: Vec<(String, Key)> = self
+            .tables
+            .iter()
+            .flat_map(|(table, records)| {
+                records.keys().map(move |key| (table.clone(), key.clone()))
+            })
+            .collect();
+        let old_maps: Vec<Key> = self.map_documents.keys().cloned().collect();
+        let old_quests: Vec<(Key, String)> = self
+            .quests
+            .iter()
+            .map(|(key, source)| {
+                (
+                    key.clone(),
+                    format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
+                )
+            })
+            .collect();
+        let old_quest_meta: Vec<Key> = self.quest_meta.keys().cloned().collect();
+        let old_schemas: Vec<String> = self.schema_files.keys().cloned().collect();
+        let old_passthrough: Vec<String> = self.passthrough.keys().cloned().collect();
+        let old_client_files: Vec<String> = self.client_files.keys().cloned().collect();
+        let old_gui_files: Vec<String> = self.gui.file_paths();
+        let old_gfx_files: Vec<String> = self.graphics.files.keys().cloned().collect();
+
+        self.manifest = snapshot.manifest.clone();
+        self.schemas = snapshot.schemas.clone();
+        self.tables = snapshot.tables.clone();
+        self.attached = snapshot.attached.clone();
+        self.map_documents = snapshot.map_documents.clone();
+        self.quests = snapshot.quests.clone();
+        self.quest_meta = snapshot.quest_meta.clone();
+        self.passthrough = snapshot.passthrough.clone();
+        self.client_files = snapshot.client_files.clone();
+        self.graphics = snapshot.graphics.clone();
+        self.gfx_layers = snapshot.gfx_layers.clone();
+        self.stale_gfx_layers = snapshot.stale_gfx_layers.clone();
+        self.gfx_layer_notices.clear();
+        self.lock = snapshot.lock.clone();
+        self.formulas = snapshot.formulas.clone();
+        self.client_tables = snapshot.client_tables.clone();
+        self.client_tables_missing = snapshot.client_tables_missing;
+        self.client_tables_generation = self.client_tables_generation.wrapping_add(1);
+        self.gui = snapshot.gui.clone();
+        self.gui_generation = self.gui_generation.wrapping_add(1);
+        self.quest_catalog = snapshot.quest_catalog.clone();
+        self.quest_catalog_override = snapshot.quest_catalog_override.clone();
+        self.load_notes = snapshot.load_notes.clone();
+        self.broken_files = snapshot.broken_files.clone();
+        self.string_schema = snapshot.string_schema.clone();
+        self.schema_files = snapshot.schema_files.clone();
+        self.schema_backups = snapshot.schema_backups.clone();
+
+        self.revision = self.revision.wrapping_add(1);
+        self.walkability_revision = self.walkability_revision.wrapping_add(1);
+        self.schema_revision = self.schema_revision.wrapping_add(1);
+        self.dirty = Dirty::default();
+        self.mark_all_dirty();
+
+        let deleted = &mut self.dirty;
+        for (table, key) in old_records {
+            let still = self
+                .tables
+                .get(&table)
+                .is_some_and(|records| records.contains_key(&key));
+            if !still {
+                deleted.deleted_records.insert((table, key));
+            }
+        }
+        for key in old_maps {
+            if !self.map_documents.contains_key(&key) {
+                deleted.deleted_maps.insert(key);
+            }
+        }
+        for (key, path) in old_quests {
+            let same_path = self.quests.get(&key).is_some_and(|source| {
+                format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()) == path
+            });
+            if !same_path {
+                deleted.deleted_quests.insert(path);
+            }
+        }
+        for key in old_quest_meta {
+            if !self.quest_meta.contains_key(&key) {
+                deleted
+                    .deleted_quest_meta
+                    .insert(format!("{QUESTS_DIR}/{key}.toml"));
+            }
+        }
+        for table in old_schemas {
+            if !self.schema_files.contains_key(&table) {
+                deleted.deleted_schemas.insert(table);
+            }
+        }
+        for path in old_passthrough {
+            if !self.passthrough.contains_key(&path) {
+                deleted.deleted_passthrough.insert(path);
+            }
+        }
+        for path in old_client_files {
+            if !self.client_files.contains_key(&path) {
+                deleted.deleted_client_files.insert(path);
+            }
+        }
+        for path in old_gui_files {
+            if !self.gui.file_paths().contains(&path) {
+                deleted.deleted_gui_files.insert(path);
+            }
+        }
+        for file in old_gfx_files {
+            if !self.graphics.files.contains_key(&file) {
+                deleted.deleted_gfx_meta.insert(file);
+            }
+        }
+    }
+
     /// Marks every item in the project dirty (useful after direct field edits).
     pub fn mark_all_dirty(&mut self) {
         self.touch();

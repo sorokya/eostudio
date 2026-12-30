@@ -36,7 +36,7 @@ use thiserror::Error;
 
 use crate::ConflictPolicy;
 use crate::codec::{self, CodecError, Header};
-use crate::conflict::seed_lock;
+use crate::conflict::{ResolvedKey, resolve_numbered_key, seed_lock};
 use crate::emf::{EMF_LAYOUT, EmfError, decode_map, encode_map};
 
 /// Preset used for the 0.0.28 Vanilla round-trip/survey.
@@ -532,7 +532,7 @@ fn import_with_policy_mode_for_build(
     // Allocate map keys first so arena keys can come from their map's name.
     raw_maps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
     let existing_map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
-    let existing_map_set: BTreeSet<Key> = existing_map_keys.iter().cloned().collect();
+    let map_lock = project.lock.table("maps").cloned();
     let mut map_allocator = KeyAllocator::new(existing_map_keys);
     let map_schema =
         project
@@ -545,17 +545,19 @@ fn import_with_policy_mode_for_build(
     for (id, _path, map) in raw_maps {
         let name = document_name(&map, &map_schema);
         let map_prefix = fallback_prefix(&map_schema, "maps");
-        let base = KeyAllocator::base_key(&name, map_prefix, id);
-        let exists = existing_map_set.contains(&base);
-        let key = if exists {
-            if !report.conflicts.decide(true, policy) {
-                continue;
-            }
-            base
-        } else {
-            report.conflicts.decide(false, policy);
-            map_allocator.allocate(&name, map_prefix, id)
-        };
+        let resolved = resolve_numbered_key(
+            map_lock.as_ref(),
+            &mut map_allocator,
+            &name,
+            map_prefix,
+            id,
+            &mut report.conflicts,
+            policy,
+        );
+        if !resolved.write {
+            continue;
+        }
+        let key = resolved.key;
         seed_lock(&mut project.lock, "maps", &key, id).map_err(|error| invalid("maps", error))?;
         pending_maps.push((key, map));
     }
@@ -606,7 +608,7 @@ fn import_with_policy_mode_for_build(
             .get(&table)
             .map(|records| records.keys().cloned().collect())
             .unwrap_or_default();
-        let existing_set: BTreeSet<Key> = existing_keys.iter().cloned().collect();
+        let table_lock = project.lock.table(&table).cloned();
         let mut allocator = KeyAllocator::new(existing_keys);
         let id_field = schema.id_field().map(|field| field.name.clone());
         let mut entries: Vec<(Key, Record)> = Vec::with_capacity(combined.len());
@@ -653,63 +655,51 @@ fn import_with_policy_mode_for_build(
                 });
             }
             let prefix = fallback_prefix(schema, &table);
-            let (name_owned, base, arena_map_id) = if table == "arenas" {
-                let map_field = schema
+            // An arena belongs to its map: the map decides whether it is the
+            // same arena, not its position in the file.
+            let resolved = if table == "arenas" {
+                let map_id = schema
                     .fields
                     .iter()
-                    .find(|field| field.role(&Role::ArenaMap));
-                let map_id = map_field
-                    .and_then(|field| record.get(&field.name))
-                    .and_then(|value| match value {
-                        Value::Int(value) => Some(*value),
-                        _ => None,
-                    })
+                    .find(|field| field.role(&Role::ArenaMap))
+                    .and_then(|field| record_int(record, &field.name))
                     .unwrap_or(0);
-                let map_key = u32::try_from(map_id).ok().and_then(|map_id| {
-                    project
-                        .lock
-                        .table("maps")
-                        .and_then(|lock| lock.key_of(map_id))
-                        .cloned()
-                });
-                match map_key {
-                    Some(map_key) => (map_key.as_str().to_owned(), map_key, map_id),
-                    None => {
-                        let name = format!("arena {map_id}");
-                        let base = KeyAllocator::base_key(&name, "arena", id);
-                        (name, base, map_id)
+                if let Some(key) = existing_arena_by_map.get(&map_id) {
+                    ResolvedKey {
+                        key: key.clone(),
+                        write: report.conflicts.decide(true, policy),
+                    }
+                } else {
+                    report.conflicts.decide(false, policy);
+                    let name = u32::try_from(map_id)
+                        .ok()
+                        .and_then(|map_id| project.lock.table("maps")?.key_of(map_id))
+                        .map_or_else(
+                            || format!("arena {map_id}"),
+                            |map_key| map_key.as_str().to_owned(),
+                        );
+                    ResolvedKey {
+                        key: allocator.allocate(&name, "arena", id),
+                        write: true,
                     }
                 }
             } else {
-                let name = record_name(record, schema).to_owned();
-                let base = KeyAllocator::base_key(&name, prefix, id);
-                (name, base, 0)
+                resolve_numbered_key(
+                    table_lock.as_ref(),
+                    &mut allocator,
+                    record_name(record, schema),
+                    prefix,
+                    id,
+                    &mut report.conflicts,
+                    policy,
+                )
             };
-            let name = name_owned.as_str();
-            let existing_arena = (table == "arenas")
-                .then(|| existing_arena_by_map.get(&arena_map_id).cloned())
-                .flatten();
-            let exists = existing_arena.is_some() || existing_set.contains(&base);
-            let key = if let Some(existing_key) = existing_arena {
-                if !report.conflicts.decide(true, policy) {
-                    source_keys.push(existing_key);
-                    source_ids.push(id);
-                    continue;
-                }
-                existing_key
-            } else if exists {
-                if !report.conflicts.decide(true, policy) {
-                    source_keys.push(base);
-                    source_ids.push(id);
-                    continue;
-                }
-                base
-            } else {
-                report.conflicts.decide(false, policy);
-                allocator.allocate(name, prefix, id)
-            };
+            let key = resolved.key.clone();
             source_keys.push(key.clone());
             source_ids.push(id);
+            if !resolved.write {
+                continue;
+            }
             entries.push((key.clone(), record.clone()));
             lock_seeds.push((key, id));
         }
@@ -781,17 +771,29 @@ fn import_with_policy_mode_for_build(
     raw_quests.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
     let existing_quest_keys: Vec<Key> = project.quests.keys().cloned().collect();
     let existing_quest_set: BTreeSet<Key> = existing_quest_keys.iter().cloned().collect();
+    let quest_lock = project.lock.table("quests").cloned();
     let mut quest_allocator = KeyAllocator::new(existing_quest_keys);
     let mut pending_quests: Vec<(Key, Vec<u8>)> = Vec::with_capacity(raw_quests.len());
     for (id, path, bytes) in raw_quests {
         let quest_prefix = eostudio_core::keys::table_singular("quests");
-        let base = KeyAllocator::base_key("", quest_prefix, id);
-        let exists = existing_quest_set.contains(&base);
-        let key = if exists {
+        // Quest id 0 (`00000.txt`, the default start quest) cannot be stored
+        // in the id lock; its key is the fixed `quest_0000`.
+        let existing_key = if id == 0 {
+            Key::new("quest_0000")
+                .ok()
+                .filter(|key| existing_quest_set.contains(key))
+        } else {
+            quest_lock
+                .as_ref()
+                .and_then(|lock| lock.key_of(id))
+                .cloned()
+        };
+        let key = if let Some(existing_key) = existing_key {
+            let _ = quest_allocator.reserve(existing_key.clone());
             if !report.conflicts.decide(true, policy) {
                 continue;
             }
-            base
+            existing_key
         } else {
             report.conflicts.decide(false, policy);
             quest_allocator.allocate("", quest_prefix, id)

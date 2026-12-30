@@ -1746,6 +1746,128 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
 }
 
 #[test]
+fn import_flow_overwrite_into_open_project_is_one_undo_step() {
+    let temp = TempDir::new("import-overwrite-undo");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+
+    let mut project = Project::from_preset("0.3.x", "Undo Import").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+
+    let blank = |name: &str, graphic: i64| {
+        let mut record = eostudio_core::record::refs_to_ids(
+            &eostudio_core::record::default_record(&schema),
+            &schema,
+            &|_, _| None,
+        )
+        .expect("blank refs");
+        record.insert(
+            "name".into(),
+            eostudio_core::record::Value::Str(name.to_owned()),
+        );
+        record.insert(
+            "graphic_id".into(),
+            eostudio_core::record::Value::Int(graphic),
+        );
+        record
+    };
+    let original_key = Key::new("original").unwrap();
+    let other_key = Key::new("other").unwrap();
+    project.insert_record("items", original_key.clone(), blank("Original", 1));
+    project.insert_record("items", other_key.clone(), blank("Other", 2));
+    project
+        .lock
+        .insert_if_missing("items", original_key.clone(), 1)
+        .unwrap();
+    project
+        .lock
+        .insert_if_missing("items", other_key.clone(), 2)
+        .unwrap();
+    project.mark_lock_dirty();
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+
+    // A source file that changes one record, renames another to the same name,
+    // and adds a new record.
+    let source_dir = temp.path.join("source");
+    fs::create_dir_all(source_dir.join("pub")).expect("source pub dir");
+    let header = eostudio_formats::codec::Header {
+        magic: Some("EIF".into()),
+        checksums: vec![1, 2],
+        record_count: None,
+        version: Some(0),
+    };
+    let source_bytes = eostudio_formats::codec::encode(
+        &schema,
+        "vanilla",
+        &header,
+        &[
+            blank("Original", 9),
+            blank("Original", 10),
+            blank("Added", 11),
+        ],
+    )
+    .expect("encode source items");
+    fs::write(source_dir.join("pub/dat001.eif"), source_bytes).expect("write source items");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    h.paint();
+    let before = (*h.app().open.as_ref().unwrap().project).clone();
+
+    open_import_dialog(&mut h);
+    add_import_paths(&mut h, &[source_dir.join("pub/dat001.eif")]);
+    let row = import_row_index(&h, "Items");
+    select_import_row(&mut h, row);
+    h.send(Msg::Work(WorkMsg::ImportExisting(true)));
+    h.paint();
+    let ok = h.app().import_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    wait_for_import(&mut h, Some(&project_dir));
+
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let items = &open.project.tables["items"];
+        assert_eq!(items[&original_key]["graphic_id"], Value::Int(9));
+        assert_eq!(items[&other_key]["name"], Value::Str("Original".into()));
+        assert_eq!(items[&other_key]["graphic_id"], Value::Int(10));
+        let added = Key::new("added").unwrap();
+        assert_eq!(items[&added]["graphic_id"], Value::Int(11));
+        assert_eq!(
+            open.project.lock.table("items").unwrap().id_of(&added),
+            Some(3)
+        );
+    }
+
+    // Undo restores the whole project before the import.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.paint();
+    {
+        let restored = &h.app().open.as_ref().unwrap().project;
+        assert_eq!(restored.tables, before.tables);
+        assert_eq!(restored.attached, before.attached);
+        assert_eq!(restored.map_documents, before.map_documents);
+        assert_eq!(restored.quests, before.quests);
+        assert_eq!(restored.lock, before.lock);
+        assert_eq!(restored.manifest, before.manifest);
+        assert_eq!(restored.formulas, before.formulas);
+        assert_eq!(restored.client_files, before.client_files);
+        assert_eq!(restored.passthrough, before.passthrough);
+    }
+    // Redo puts the import back as one step.
+    h.send(Msg::Menu(MenuMsg::Redo));
+    h.paint();
+    {
+        let redone = &h.app().open.as_ref().unwrap().project;
+        let added = Key::new("added").unwrap();
+        assert_eq!(redone.tables["items"][&added]["graphic_id"], Value::Int(11));
+    }
+}
+
+#[test]
 fn import_flow_unrecognised_files_are_listed_and_skipped() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping import_flow_unrecognized: test data missing");

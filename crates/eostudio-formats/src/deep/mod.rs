@@ -44,7 +44,7 @@ use thiserror::Error;
 
 use crate::ConflictPolicy;
 use crate::codec::{self, CodecError, Header};
-use crate::conflict::seed_lock;
+use crate::conflict::{resolve_numbered_key, seed_lock};
 use crate::eoserv::pubs as eoserv_pubs;
 use crate::eoserv::roles::{field_int, find_role};
 use crate::eoserv::{EoservError, EoservFile, EoservImportReport};
@@ -428,7 +428,10 @@ fn import_server_file(
             .manifest
             .files
             .keys()
-            .filter(|path| map.classify(path).is_some_and(|m| m.table == table))
+            .filter(|path| {
+                map.classify(path)
+                    .is_some_and(|m| m.table == table && m.layout == DEEP_LAYOUT)
+            })
             .cloned()
             .collect();
         for path in stale {
@@ -486,7 +489,7 @@ fn import_own_id(
         .get(table)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
-    let existing_set: BTreeSet<Key> = existing.iter().cloned().collect();
+    let table_lock = project.lock.table(table).cloned();
     let mut allocator = KeyAllocator::new(existing);
     let id_field = schema.id_field().cloned();
     let name_field = find_role(&schema.fields, &Role::Name).cloned();
@@ -531,18 +534,21 @@ fn import_own_id(
             .singular
             .as_deref()
             .unwrap_or_else(|| eostudio_core::keys::table_singular(table));
-        let base = KeyAllocator::base_key(name, prefix, id);
-        let key = if existing_set.contains(&base) {
-            if !report.conflicts.decide(true, policy) {
-                source_keys.push(base);
-                source_ids.push(id);
-                continue;
-            }
-            base
-        } else {
-            report.conflicts.decide(false, policy);
-            allocator.allocate(name, prefix, id)
-        };
+        let resolved = resolve_numbered_key(
+            table_lock.as_ref(),
+            &mut allocator,
+            name,
+            prefix,
+            id,
+            &mut report.conflicts,
+            policy,
+        );
+        let key = resolved.key.clone();
+        source_keys.push(key.clone());
+        source_ids.push(id);
+        if !resolved.write {
+            continue;
+        }
         seed_lock(&mut project.lock, table, &key, id).map_err(DeepError::Lock)?;
         let clamped = roles::clamp_record_to_schema(
             schema,
@@ -552,8 +558,6 @@ fn import_own_id(
             &id.to_string(),
             &mut report.losses,
         );
-        source_keys.push(key.clone());
-        source_ids.push(id);
         entries.push((key, clamped));
     }
 
@@ -623,7 +627,7 @@ fn import_attached(
 
     let mut order_keys: Vec<Key> = Vec::with_capacity(records.len());
     let mut source_owner_ids: Vec<u32> = Vec::with_capacity(records.len());
-    let mut attached_for_owner: Vec<(Key, Record)> = Vec::new();
+    let mut attached_for_owner: BTreeMap<Key, Vec<Record>> = BTreeMap::new();
     let mut standalone: Vec<(Key, Record)> = Vec::new();
 
     for (index, raw) in records.iter().enumerate() {
@@ -660,7 +664,10 @@ fn import_attached(
             if !report.conflicts.decide(existing_attached, policy) {
                 continue;
             }
-            attached_for_owner.push((owner_key, converted));
+            attached_for_owner
+                .entry(owner_key)
+                .or_default()
+                .push(converted);
         } else {
             let owner_prefix = project
                 .schema(owner_table)
@@ -715,8 +722,8 @@ fn import_attached(
         Some(order_keys)
     };
 
-    for (owner_key, record) in attached_for_owner {
-        project.set_attached(table, &owner_key, vec![record]);
+    for (owner_key, records) in attached_for_owner {
+        project.set_attached(table, &owner_key, records);
     }
     for (key, record) in standalone {
         project.insert_record(table, key, record);

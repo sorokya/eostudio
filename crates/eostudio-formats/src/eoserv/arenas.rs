@@ -10,7 +10,7 @@
 //! The source INI stays as a template under `passthrough/eoserv/`, so comments,
 //! key order and unknown lines survive an import/export round trip.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use eostudio_core::keys::{Key, KeyAllocator};
 use eostudio_core::project::Project;
@@ -190,12 +190,10 @@ pub(crate) fn import(
         .get(arenas::TABLE)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
-    let existing_set: BTreeSet<Key> = existing.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing);
     let count = arenas::apply_arena_import(
         project,
         imported,
-        &existing_set,
         &mut allocator,
         policy,
         &mut report.conflicts,

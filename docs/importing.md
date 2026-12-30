@@ -51,16 +51,32 @@ client, and which game windows you can edit.
 ### Importing into an open project
 
 Data that the project already has is left alone unless you select its row and choose **Replace with
-File**. Replacing overwrites the records that are in the file. Records that only your project has
-are kept.
+File**. Replacing updates the project records that match the file by number and adds records with
+numbers the project does not have yet. Records that only your project has are kept. A record that
+only shares a name with a project record is added as a new record, not silently treated as the same
+one.
+
+Replacing data in the open project is one undo step: **Undo** restores every record and file the
+import changed or added.
 
 Commit or copy your project before you replace a lot of data.
+
+### How imported records are matched
+
+The number decides whether an imported record is the same as one in your project. Names don't.
+
+- **Same number:** **Replace** updates your record, even if its name has changed. References to it
+  stay valid. **Keep** leaves your record as it is.
+- **New number:** the record is added, even if your project has another record with that name.
+- **Drops and NPC talk** belong to an NPC and are replaced or kept as a whole.
+- **EOSERV homes** without an innkeeper have no number. They are matched by their name in `home.ini`.
+- **Graphics, texts and other files** are matched by their file name.
 
 ## What happens during an import
 
 - **Records get names.** Each record is saved under a name made from its title, such as
-  `wooden_sword`. The original number is kept in `ids.lock.toml`, so building gives every item,
-  NPC and map the number it had before.
+  `wooden_sword`, with `_2`, `_3` added for equal names. The original number is kept in
+  `ids.lock.toml`, so building gives every item, NPC and map the number it had before.
 - **Numbers become links.** A shop that sold item 21 now refers to that item itself. If a file
   refers to a record that isn't there yet, the number stays and appears under **Problems**.
   It is linked when you import the missing data. When you open a project that still has numbers
@@ -76,9 +92,11 @@ Commit or copy your project before you replace a lot of data.
 - `data/dat002.edf` is made from the credits when you build.
 - Files with a different name, such as a map called `00005christmas.emf`. Give the file a number of
   its own if you want it in the project.
-- Sounds, music, programs and anything else EO Studio doesn't edit. The Import dialog leaves them
-  out, so a client built from such a project doesn't have them. Copy the built files over a
-  complete client. The command line keeps these files, see below.
+- Damaged files. The Import dialog says what is wrong with each one.
+
+Sounds, music and other files that EO Studio doesn't edit are kept. The Import dialog lists them as
+**Other Client Files** or **Other Server Files**. They are stored in the project and written back
+unchanged when you build for the same format.
 
 ## After the import
 
@@ -109,16 +127,13 @@ eostudio-cli import client ./client ./my-world      # client, after the server
 | `--conflicts skip` or `--conflicts overwrite` | Keep or replace what the project already has. `skip` if you leave it out. |
 | `--loss-json FILE` | Save the list of things that couldn't be carried over exactly (`eoserv` and `deep`). |
 
-It is stricter than the Import dialog:
+`eostudio-cli import --help` lists every option. Some things differ from the Import dialog:
 
 - **You name the format,** and one command imports one folder.
 - **Point it at the right folder:** the one that has `pub`, `maps` and `quests` in it. For EOSERV
   that is `data`, where `shops.ini` is, not the folder above it.
-- **File and folder names must be lower case,** as in [File formats](file-formats.md).
-- **Unknown files are kept.** They are stored in the project's `passthrough` folder and written
-  back when you build for the same format. Sounds and music therefore survive a client import.
-- **A wrong folder is not an error.** Every file counts as unknown then. If the `counts:` line shows
-  only zeros, check the folder and the file names.
+  With a wrong folder the command stops, writes nothing and tells you what it expected.
+- **Files it doesn't know are kept,** as in the Import dialog. The command prints how many.
 - **The client doesn't replace server records.** If the project already has items, NPCs, spells or
   classes, `import client` compares them with the client's and lists the differences.
 
@@ -138,4 +153,4 @@ eostudio-cli roundtrip vanilla ./server
 | *The project folder is not empty* | A new project needs a new or empty folder. To add to an existing project, open it first. |
 | NPCs without their shop or inn | The client has no shops, inns or skill masters. Import the server too. |
 | A number under Problems that matches no record | The data refers to something that doesn't exist. Choose another record or clear the field. |
-| Your server has extra fields in its files | The Import dialog can't read them. Create a project, change its schema to match, see [Record schemas](schema.md), and import with `eostudio-cli`. |
+| Your server has extra fields in its files | Create an empty project, [change its schema to match](custom-fields.md#import-files-that-already-have-extra-fields), and import into it. |
