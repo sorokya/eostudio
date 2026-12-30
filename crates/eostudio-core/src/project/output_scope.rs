@@ -17,6 +17,7 @@ pub enum OutsideOutputKind {
     Home,
     DriveRoot,
     System,
+    OtherPrograms,
 }
 
 /// An output folder outside the project folder.
@@ -215,6 +216,55 @@ fn home_folder() -> Option<PathBuf> {
     home.map(|path| canonicalize_or_normalize(Path::new(&path)))
 }
 
+fn program_settings_roots(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(home) = home {
+        roots.push(home.join("Library"));
+        roots.push(home.join("AppData"));
+        roots.push(home.join("Library").join("LaunchAgents"));
+        roots.push(home.join(".config").join("autostart"));
+    }
+    #[cfg(windows)]
+    {
+        for variable in ["APPDATA", "LOCALAPPDATA"] {
+            if let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) {
+                let root = canonicalize_or_normalize(Path::new(&value));
+                roots.push(
+                    root.join("Microsoft")
+                        .join("Windows")
+                        .join("Start Menu")
+                        .join("Programs")
+                        .join("Startup"),
+                );
+                if variable == "APPDATA" {
+                    roots.push(root);
+                }
+            }
+        }
+        if let Some(value) = std::env::var_os("ProgramData").filter(|value| !value.is_empty()) {
+            let root = canonicalize_or_normalize(Path::new(&value));
+            roots.push(
+                root.join("Microsoft")
+                    .join("Windows")
+                    .join("Start Menu")
+                    .join("Programs")
+                    .join("Startup"),
+            );
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for path in ["/Library/LaunchAgents", "/Library/LaunchDaemons"] {
+            roots.push(canonicalize_or_normalize(Path::new(path)));
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        roots.push(canonicalize_or_normalize(Path::new("/etc/xdg/autostart")));
+    }
+    roots
+}
+
 fn system_folders() -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     #[cfg(windows)]
@@ -257,8 +307,32 @@ fn system_folders() -> Vec<PathBuf> {
     folders
 }
 
-fn classify_kind(path: &Path) -> OutsideOutputKind {
-    if let Some(home) = home_folder()
+fn hidden_below_home(home: &Path, path: &Path) -> bool {
+    let Some(relative) = relative_below(home, path) else {
+        return false;
+    };
+    if relative.is_empty() {
+        return false;
+    }
+    relative
+        .split('/')
+        .any(|part| part.starts_with('.') && part.len() > 1)
+        || relative
+            .split('/')
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case("Library"))
+        || relative
+            .split('/')
+            .any(|part| part.eq_ignore_ascii_case("AppData"))
+}
+
+fn classify_kind_parts(
+    path: &Path,
+    home: Option<&Path>,
+    system: &[PathBuf],
+    program_roots: &[PathBuf],
+) -> OutsideOutputKind {
+    if let Some(home) = home
         && path == home
     {
         return OutsideOutputKind::Home;
@@ -266,13 +340,22 @@ fn classify_kind(path: &Path) -> OutsideOutputKind {
     if path.parent().is_none() {
         return OutsideOutputKind::DriveRoot;
     }
-    if system_folders()
-        .iter()
-        .any(|folder| same_or_inside(folder, path))
+    if home.is_some_and(|home| hidden_below_home(home, path))
+        || program_roots.iter().any(|root| same_or_inside(root, path))
     {
+        return OutsideOutputKind::OtherPrograms;
+    }
+    if system.iter().any(|folder| same_or_inside(folder, path)) {
         return OutsideOutputKind::System;
     }
     OutsideOutputKind::Ordinary
+}
+
+fn classify_kind(path: &Path) -> OutsideOutputKind {
+    let home = home_folder();
+    let system = system_folders();
+    let program_roots = program_settings_roots(home.as_deref());
+    classify_kind_parts(path, home.as_deref(), &system, &program_roots)
 }
 
 /// Checks a resolved output folder, refusing `.git` parts, the project folder
@@ -429,11 +512,40 @@ mod tests {
     }
 
     #[test]
-    fn root_and_home_are_stronger() {
+    fn root_home_and_program_settings_folders_are_stronger() {
         assert_eq!(classify_kind(Path::new("/")), OutsideOutputKind::DriveRoot);
-        if let Some(home) = home_folder() {
-            assert_eq!(classify_kind(&home), OutsideOutputKind::Home);
+        let home = Path::new("/home/example");
+        assert_eq!(
+            classify_kind_parts(home, Some(home), &[], &[]),
+            OutsideOutputKind::Home
+        );
+        for path in [
+            "/home/example/.config",
+            "/home/example/.ssh",
+            "/home/example/project/.hidden",
+            "/home/example/Library",
+            "/home/example/AppData/Local",
+        ] {
+            assert_eq!(
+                classify_kind_parts(Path::new(path), Some(home), &[], &[]),
+                OutsideOutputKind::OtherPrograms,
+                "{path}"
+            );
         }
+        assert_eq!(
+            classify_kind_parts(Path::new("/home/example/server"), Some(home), &[], &[]),
+            OutsideOutputKind::Ordinary
+        );
+        let startup = [PathBuf::from("/home/example/.config/autostart")];
+        assert_eq!(
+            classify_kind_parts(
+                Path::new("/home/example/.config/autostart"),
+                Some(home),
+                &[],
+                &startup
+            ),
+            OutsideOutputKind::OtherPrograms
+        );
     }
 
     #[test]

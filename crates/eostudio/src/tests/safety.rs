@@ -346,6 +346,11 @@ fn build_outside_question_for_sensitive_folders_is_stronger() {
         display: "/etc".to_owned(),
         kind: OutsideOutputKind::System,
     };
+    let settings = OutsideOutput {
+        path: PathBuf::from("/home/example/.config"),
+        display: "/home/example/.config".to_owned(),
+        kind: OutsideOutputKind::OtherPrograms,
+    };
     for output in [&home, &root, &system] {
         let text =
             crate::dialogs::output_consent::output_consent_message(std::slice::from_ref(output));
@@ -355,6 +360,12 @@ fn build_outside_question_for_sensitive_folders_is_stronger() {
             "stronger sentence: {text}"
         );
     }
+    let text =
+        crate::dialogs::output_consent::output_consent_message(std::slice::from_ref(&settings));
+    assert!(
+        text.contains("This folder holds settings of other programs."),
+        "settings sentence: {text}"
+    );
 }
 
 #[test]

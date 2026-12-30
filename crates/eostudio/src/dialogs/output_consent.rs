@@ -29,6 +29,10 @@ pub fn output_consent_message(outputs: &[OutsideOutput]) -> String {
                 "This project builds into a system folder, {}, which is outside the project folder. Files in it may be replaced. Build there?",
                 only.display
             ),
+            OutsideOutputKind::OtherPrograms => format!(
+                "This project builds into {}, which is outside the project folder. This folder holds settings of other programs. Build there?",
+                only.display
+            ),
         };
     }
     let mut text = String::from("This project builds into folders outside the project folder:\n");
@@ -36,13 +40,21 @@ pub fn output_consent_message(outputs: &[OutsideOutput]) -> String {
         text.push_str(&output.display);
         text.push('\n');
     }
-    if outputs
-        .iter()
-        .any(|output| output.kind != OutsideOutputKind::Ordinary)
-    {
+    if outputs.iter().any(|output| {
+        matches!(
+            output.kind,
+            OutsideOutputKind::Home | OutsideOutputKind::DriveRoot | OutsideOutputKind::System
+        )
+    }) {
         text.push_str(
             "\nSome of these are your home folder, a drive root or system folders. Files in them may be replaced.\n",
         );
+    }
+    if outputs
+        .iter()
+        .any(|output| output.kind == OutsideOutputKind::OtherPrograms)
+    {
+        text.push_str("\nSome of these folders hold settings of other programs.\n");
     }
     text.push_str("\nBuild there?");
     text
