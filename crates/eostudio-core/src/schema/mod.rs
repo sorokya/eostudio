@@ -18,9 +18,10 @@ mod write;
 
 pub use error::{SchemaError, SchemaErrorKind, SchemaErrors, SchemaWarning, SchemaWarningKind};
 pub use files::{
-    FileEntry, FileMap, FileMatch, ICON_NAMES, LegacyFile, built_in_file_clash, built_in_paths,
-    file_entry_for_layout, file_for_build, is_reserved_table_name, layout_for_build, legacy_file,
-    legacy_files, part_path, resolved_builds, validate_file_path, validate_schema_files,
+    FileEntry, FileMap, FileMatch, ICON_NAMES, LegacyFile, MAX_TABLE_NAME_LEN, built_in_file_clash,
+    built_in_paths, file_entry_for_layout, file_for_build, is_reserved_table_name,
+    layout_for_build, legacy_file, legacy_files, part_path, resolved_builds, schema_file_stem,
+    validate_file_path, validate_schema_files, validate_table_name,
 };
 pub use model::{
     Anchor, AnimationRule, ArrayCount, Attachment, BYTE_MAX, BuildKind, ClientStringSchema,

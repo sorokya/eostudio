@@ -5,7 +5,16 @@ const SCHEMA_DOC: &str = include_str!("../../../../docs/schema.md");
 const KNOWN_TABLES: &[&str] = &["shops", "items", "classes", "spells", "npcs", "maps"];
 
 fn parse(source: &str, known_tables: &[&str]) -> Result<Schema, SchemaErrors> {
-    Schema::parse("test.toml", source, known_tables)
+    let file = toml::from_str::<toml::Value>(source)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("table")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        })
+        .map_or_else(|| "test.toml".to_owned(), |table| format!("{table}.toml"));
+    Schema::parse(&file, source, known_tables)
 }
 
 fn errors(source: &str, known_tables: &[&str]) -> Vec<SchemaError> {
@@ -3619,6 +3628,65 @@ file = "dat005"
     let text = errors.to_string();
     assert!(text.contains("string_groups[0].layout"), "{text}");
     assert!(text.contains("lines or pairs"), "{text}");
+}
+
+#[test]
+fn schema_rejects_unsafe_table_names_and_file_name_mismatches() {
+    let long = format!("a{}", "b".repeat(64));
+    for table in [
+        "../pets",
+        ".git",
+        "con",
+        "nul",
+        "com1",
+        "lpt9",
+        "Pets",
+        "pet-toys",
+        "1pets",
+        "",
+        long.as_str(),
+    ] {
+        let source = format!("table = {}\n", toml::Value::String(table.to_owned()));
+        let file = format!("schema/{}.toml", table);
+        let errors = Schema::parse(&file, &source, &[table])
+            .expect_err(&format!("table {table:?} must be rejected"));
+        let text = errors.to_string();
+        assert!(
+            text.contains("invalid table name") || text.contains("table name"),
+            "{table:?}: {text}"
+        );
+        assert!(
+            errors.iter().any(|error| error.line.is_some()
+                && error.column.is_some()
+                && error.path == "table"),
+            "{table:?}: {errors:?}"
+        );
+    }
+    let errors = Schema::parse("schema/items.toml", "table = \"pets\"\n", &["pets"])
+        .expect_err("mismatched schema file name");
+    let error = errors
+        .iter()
+        .find(|error| error.kind.name() == "table_file_name_mismatch")
+        .expect("mismatch error");
+    assert_eq!(error.file, "schema/items.toml");
+    assert_eq!(error.line, Some(1));
+    assert!(error.column.is_some(), "{error:?}");
+    assert!(error.to_string().contains("pets"), "{error}");
+    assert!(error.to_string().contains("items"), "{error}");
+
+    let bad_string = r#"
+table = "strings"
+[[string_tables]]
+file = "CON"
+title = "Bad"
+encoding = "plain"
+layout = "lines"
+"#;
+    let errors =
+        Schema::parse("schema/strings.toml", bad_string, &[]).expect_err("bad string file stem");
+    let text = errors.to_string();
+    assert!(text.contains("string_tables[0].file"), "{text}");
+    assert!(text.contains("lowercase"), "{text}");
 }
 
 #[test]

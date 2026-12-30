@@ -332,6 +332,48 @@ pub fn validate_file_path(path: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
+/// Largest allowed table name length.
+pub const MAX_TABLE_NAME_LEN: usize = 64;
+
+/// Validates a table name, which also becomes the table's project folder.
+///
+/// Only `[a-z][a-z0-9_]*`, at most 64 characters, and never a Windows device
+/// name.
+pub fn validate_table_name(name: &str) -> Result<(), String> {
+    if name.chars().count() > MAX_TABLE_NAME_LEN {
+        return Err(format!(
+            "table names are at most {MAX_TABLE_NAME_LEN} characters"
+        ));
+    }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err("the table name is empty".to_owned());
+    };
+    if !first.is_ascii_lowercase() {
+        return Err(
+            "table names must start with a lowercase letter and use only lowercase letters, numbers and underscores"
+                .to_owned(),
+        );
+    }
+    if !chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_') {
+        return Err(
+            "table names must start with a lowercase letter and use only lowercase letters, numbers and underscores"
+                .to_owned(),
+        );
+    }
+    if is_windows_device_name(name) {
+        return Err(format!("`{name}` is a Windows device name"));
+    }
+    Ok(())
+}
+
+/// The table stem a schema file name stands for (`schema/pets.toml` -> `pets`).
+pub fn schema_file_stem(file: &str) -> Option<&str> {
+    let name = file.rsplit(['/', '\\']).next()?;
+    let stem = name.strip_suffix(".toml").unwrap_or(name);
+    (!stem.is_empty()).then_some(stem)
+}
+
 /// Why `file` clashes with a built-in data file, if it does.
 pub fn built_in_file_clash(table: &str, file: &str) -> Option<String> {
     let normalized = file.replace('\\', "/");

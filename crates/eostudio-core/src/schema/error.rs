@@ -284,6 +284,14 @@ pub enum SchemaErrorKind {
     FileClash { file: String, with: String },
     #[error("table name `{table}` clashes with a project folder")]
     TableNameClash { table: String },
+    #[error("invalid table name `{table}`: {reason}")]
+    InvalidTableName { table: String, reason: String },
+    #[error("table `{table}` does not match its file name `{file}` (expected `{expected}.toml`)")]
+    TableFileNameMismatch {
+        table: String,
+        file: String,
+        expected: String,
+    },
     #[error("unknown icon `{icon}`")]
     UnknownIcon { icon: String },
     #[error("unknown build `{build}` (expected server, client, eoserv or deep)")]
@@ -346,6 +354,8 @@ impl SchemaErrorKind {
             Self::InvalidFile { .. } => "invalid_file",
             Self::FileClash { .. } => "file_clash",
             Self::TableNameClash { .. } => "table_name_clash",
+            Self::InvalidTableName { .. } => "invalid_table_name",
+            Self::TableFileNameMismatch { .. } => "table_file_name_mismatch",
             Self::UnknownIcon { .. } => "unknown_icon",
             Self::UnknownBuild { .. } => "unknown_build",
             Self::InvalidSplit { .. } => "invalid_split",

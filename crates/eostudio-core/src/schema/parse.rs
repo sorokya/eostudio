@@ -1047,6 +1047,34 @@ impl<'a> Validator<'a> {
         }
 
         let table_name = raw.table.get_ref().clone();
+        let table_name_valid = match super::files::validate_table_name(&table_name) {
+            Ok(()) => true,
+            Err(reason) => {
+                self.error(
+                    raw.table.span(),
+                    "table",
+                    SchemaErrorKind::InvalidTableName {
+                        table: table_name.clone(),
+                        reason,
+                    },
+                );
+                false
+            }
+        };
+        if table_name_valid
+            && let Some(expected) = super::files::schema_file_stem(&self.file)
+            && expected != table_name
+        {
+            self.error(
+                raw.table.span(),
+                "table",
+                SchemaErrorKind::TableFileNameMismatch {
+                    table: table_name.clone(),
+                    file: self.file.clone(),
+                    expected: expected.to_owned(),
+                },
+            );
+        }
         let strings_schema = table_name == "strings"
             && (!raw.string_tables.is_empty() || !raw.string_groups.is_empty());
         if super::files::is_reserved_table_name(&table_name) && !strings_schema {
@@ -1166,17 +1194,14 @@ impl<'a> Validator<'a> {
             let base = format!("string_tables[{index}]");
             let file = raw.file.get_ref().clone();
             let title = raw.title.get_ref().clone();
-            if file.trim().is_empty()
-                || file.contains('/')
-                || file.contains('\\')
-                || file.contains('.')
-            {
+            if let Err(reason) = super::files::validate_table_name(&file) {
                 self.error(
                     raw.file.span(),
                     format!("{base}.file"),
                     SchemaErrorKind::InvalidStringsSchema {
-                        message: "expected a non-empty file stem without a path or extension"
-                            .to_owned(),
+                        message: format!(
+                            "expected a file stem of lowercase letters, numbers and underscores: {reason}"
+                        ),
                     },
                 );
             }
