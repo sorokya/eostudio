@@ -1011,7 +1011,9 @@ impl RecordEditor {
             }
             preview.layout_violations(ui, margin, &mut violations);
         }
-        if let Some(group_rect) = ui.widget_rect(self.header_layout.group) {
+        if ui[self.header_layout.group].is_visible()
+            && let Some(group_rect) = ui.widget_rect(self.header_layout.group)
+        {
             for (index, cell) in self.header_layout.cells.iter().enumerate() {
                 audit_scalar_cell(
                     ui,
@@ -1919,11 +1921,16 @@ fn hidden_field(field: &Field, attached_owner: bool) -> bool {
 }
 
 fn tab_is_header(field: &Field) -> bool {
+    if let Some(tab) = field.hints.tab.as_deref().filter(|tab| !tab.is_empty()) {
+        return tab.eq_ignore_ascii_case("Header");
+    }
+    // A graphic role field shows its picture in the header even when the
+    // schema does not name the Header tab (built-in tables set it explicitly;
+    // fields added to a custom table need not).
     field
-        .hints
-        .tab
-        .as_deref()
-        .is_some_and(|tab| tab.eq_ignore_ascii_case("Header"))
+        .roles
+        .iter()
+        .any(|role| matches!(role, Role::Graphic(Some(_))))
 }
 
 fn explicit_tab(field: &Field) -> Option<&str> {
@@ -5172,6 +5179,11 @@ pub fn layout_editor_in(
         (0, (width - HEADER_RIGHT_MARGIN).max(1))
     };
     let header_cells = editor.header_layout.cells.clone();
+    let show_record_group = !header_cells.is_empty()
+        || !editor.references.links.is_empty()
+        || editor.references.attach_button.is_some();
+    ui[editor.header_layout.group].set_visible(show_record_group);
+    ui[editor.references.panel].set_visible(show_record_group && !hide_references);
     let header_label_widths: Vec<i32> = header_cells
         .iter()
         .map(|cell| measured_label_width(ui, cell).max(1))
@@ -5372,7 +5384,9 @@ pub fn layout_editor_in(
     // instead of reserving a fixed multi-row block: a record with no or one
     // reference keeps a compact header instead of an empty band.
     let refs_desired_height = references_panel_height(&editor.references);
-    let (identity_height, refs_y_abs) = if hide_references {
+    let (identity_height, refs_y_abs) = if !show_record_group {
+        (0, fields_bottom)
+    } else if hide_references {
         (fields_required_height, fields_bottom)
     } else if references_side {
         let refs_required =
@@ -5386,7 +5400,9 @@ pub fn layout_editor_in(
         let refs_required = refs_top + refs_desired_height + REFERENCES_HEADER_PAD_BOTTOM;
         (fields_required_height.max(refs_required), refs_top)
     };
-    let (header_height, group_y, group_height) = if stacked {
+    let (header_height, group_y, group_height) = if !show_record_group {
+        (preview_h, 0, 0)
+    } else if stacked {
         (preview_h + identity_height, preview_h, identity_height)
     } else if preview_h > 0 && !suppress_preview {
         // The Preview group is inset 2 px inside its scroll box, so ending the

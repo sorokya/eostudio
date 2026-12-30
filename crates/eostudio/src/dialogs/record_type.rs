@@ -393,7 +393,8 @@ fn name_field() -> Field {
         hints: EditorHints {
             label: Some("Name".to_owned()),
             group: Some("General".to_owned()),
-            order: Some(2),
+            tab: Some("Header".to_owned()),
+            order: Some(1),
             ..EditorHints::default()
         },
         default: Some(eostudio_core::schema::DefaultValue::String(String::new())),
@@ -528,7 +529,14 @@ pub fn build_record_type_schema(
             schema.map = None;
             schema.strings = None;
             schema.warnings.clear();
-            if !schema.fields.iter().any(|field| field.role(&Role::Name)) {
+            if let Some(name) = schema
+                .fields
+                .iter_mut()
+                .find(|field| field.role(&Role::Name))
+            {
+                name.hints.tab = Some("Header".to_owned());
+                name.hints.order = Some(1);
+            } else {
                 schema.fields.insert(0, name_field());
             }
             if data.numbering == Numbering::Stored && schema.id_field().is_none() {

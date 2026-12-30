@@ -231,7 +231,9 @@ fn r12_custom_pets_end_to_end_with_ui_build_and_second_project_import() {
         assert_eq!(schema.label.as_deref(), Some("Pets"));
         assert_eq!(schema.singular.as_deref(), Some("Pet"));
         assert_eq!(schema.icon.as_deref(), Some("npcs"));
-        assert!(schema.field("name").is_some());
+        let name = schema.field("name").expect("name field");
+        assert_eq!(name.hints.tab.as_deref(), Some("Header"));
+        assert_eq!(name.hints.order, Some(1));
         let layout = schema.layout("vanilla").expect("vanilla layout");
         assert_eq!(layout.file.as_deref(), Some("pub/dpt001.epf"));
         assert_eq!(
@@ -339,6 +341,28 @@ fn r12_custom_pets_end_to_end_with_ui_build_and_second_project_import() {
     }));
     pick_ref(&mut h, &pet2_doc, "owner", &guard_key);
     h.paint();
+    h.send(Msg::Document(DocumentMsg::Open(pet1_doc.clone())));
+    h.paint();
+    h.paint();
+    {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == pet1_doc)
+            .expect("pet record document")
+            .editor
+            .as_ref()
+            .expect("pet record editor")
+            .clone();
+        let header: Vec<&str> = editor
+            .header_cells()
+            .iter()
+            .map(|cell| cell.field.name.as_str())
+            .collect();
+        assert_eq!(header, vec!["name", "picture"]);
+        assert!(h.ui()[editor.record_group()].is_visible());
+    }
     {
         let open = h.app().open.as_ref().unwrap();
         let pets = open.project.tables.get("pets").expect("pets table");
@@ -450,6 +474,62 @@ fn read_tree_paths(root: &Path) -> Vec<(String, Vec<u8>)> {
     walk(root, root, &mut out);
     out.sort_by(|left, right| left.0.cmp(&right.0));
     out
+}
+
+#[test]
+fn r12_record_without_header_fields_has_no_empty_record_box() {
+    let temp = TempDir::new("r12-no-header");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&project_dir).expect("project dir");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::from_preset("0.3.x", "No Header").expect("preset");
+    let source = r#"
+table = "notes"
+label = "Notes"
+singular = "Note"
+
+[[fields]]
+name = "body"
+type = "string"
+max_length = 32
+default = ""
+group = "General"
+"#;
+    let mut known: Vec<String> = project.schemas.keys().cloned().collect();
+    known.push("notes".to_owned());
+    let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+    let schema = Schema::parse("schema/notes.toml", source, &known_refs).expect("notes schema");
+    project.set_schema("notes", schema, source.as_bytes().to_vec());
+    project.ensure_schema_table("notes");
+    let mut record = blank_record(project.schema("notes").unwrap());
+    record.insert("body".into(), Value::Str("Remember the milk".into()));
+    let key = Key::new("shopping").expect("key");
+    project.insert_record("notes", key.clone(), record);
+    project.save(&NativeFs, &root).expect("save project");
+    let (_hooks, mut h) = launch(project_dir, 1024, 768);
+    let doc = DocKey::Record {
+        table: "notes".to_owned(),
+        key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.paint();
+    h.paint();
+    let editor = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .expect("notes document")
+        .editor
+        .as_ref()
+        .expect("notes editor")
+        .clone();
+    assert!(editor.header_cells().is_empty());
+    assert!(
+        !h.ui()[editor.record_group()].is_visible(),
+        "no empty Record box when the header has nothing to show"
+    );
+    assert!(editor.layout_violations(h.ui(), 4).is_empty());
 }
 
 #[test]
