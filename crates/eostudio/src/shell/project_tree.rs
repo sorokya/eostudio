@@ -2599,7 +2599,7 @@ impl App {
                         &caption,
                         TreeAction::New,
                         true,
-                        Some(Shortcut::ctrl('n')),
+                        Some(Shortcut::command('n')),
                     ))
                     .separator();
             }
@@ -2645,7 +2645,7 @@ impl App {
         }
         let enter = Some(Shortcut::key(bevel::Key::Enter));
         let del = Some(Shortcut::key(bevel::Key::Delete));
-        let ctrl_n = Some(Shortcut::ctrl('n'));
+        let ctrl_n = Some(Shortcut::command('n'));
         let mut menu = Menu::new();
         if is_openable {
             menu = menu.item(action_item("&Open", TreeAction::Open, true, enter));

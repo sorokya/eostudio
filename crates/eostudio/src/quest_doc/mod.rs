@@ -1506,10 +1506,7 @@ fn context_menu_items_for(
         );
         items.push(
             MenuItem::new(unique_access_caption("Change\u{2026}", &mut used))
-                .shortcut(bevel::Shortcut::new(
-                    bevel::Key::Enter,
-                    bevel::Modifiers::CTRL,
-                ))
+                .shortcut(crate::shortcuts::command_key(bevel::Key::Enter))
                 .on_click(Msg::Quest(QuestMsg::ChangeReference {
                     doc: doc.clone(),
                     span_start: chip.span.start,

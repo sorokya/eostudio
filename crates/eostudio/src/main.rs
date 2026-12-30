@@ -44,6 +44,7 @@ mod sample_place;
 mod schema_doc;
 mod settings;
 mod shell;
+mod shortcuts;
 mod strings_doc;
 #[cfg(test)]
 mod tests;

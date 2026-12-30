@@ -251,25 +251,13 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
             .item(
                 MenuItem::new("Mirror Left-Right")
                     .image(icon::SELECT)
-                    .shortcut(Shortcut::new(
-                        BevelKey::Char('h'),
-                        Modifiers {
-                            shift: true,
-                            ..Modifiers::CTRL
-                        },
-                    ))
+                    .shortcut(crate::shortcuts::mirror_left_right())
                     .on_click(edit(MapEditMsg::MirrorLeftRight)),
             )
             .item(
                 MenuItem::new("Mirror Top-Bottom")
                     .image(icon::SELECT)
-                    .shortcut(Shortcut::new(
-                        BevelKey::Char('j'),
-                        Modifiers {
-                            shift: true,
-                            ..Modifiers::CTRL
-                        },
-                    ))
+                    .shortcut(crate::shortcuts::mirror_top_bottom())
                     .on_click(edit(MapEditMsg::MirrorTopBottom)),
             )
             .item(MenuItem::new("Clipboard Layers").enabled(false))

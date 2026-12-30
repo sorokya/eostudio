@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit, FormBuilder,
-    Handle, Key, ListView, Memo, Menu, MenuItem, Modifiers, Panel, Point, ScrollBars, Shortcut,
-    TreeView, Ui,
+    Handle, ListView, Memo, Menu, MenuItem, Panel, Point, ScrollBars, Shortcut, TreeView, Ui,
 };
 
 use crate::app::App;
@@ -332,20 +331,8 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
         .iter()
         .filter(|document| document.open)
         .count();
-    let show_shortcut = Shortcut::new(
-        Key::Char('l'),
-        Modifiers {
-            shift: true,
-            ..Modifiers::CTRL
-        },
-    );
-    let reopen_shortcut = Shortcut::new(
-        Key::Char('t'),
-        Modifiers {
-            shift: true,
-            ..Modifiers::CTRL
-        },
-    );
+    let show_shortcut = crate::shortcuts::show_in_project_tree();
+    let reopen_shortcut = crate::shortcuts::reopen_closed_tab();
     let panel_id = key.panel_id();
     let mut menu = Menu::new().item(
         MenuItem::new("&Show in Project Tree")
