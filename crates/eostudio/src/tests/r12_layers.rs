@@ -1734,3 +1734,133 @@ fn r12_map_layer_panel_follows_schema_and_scrolls() {
         "clicking a low row scrolls it into view"
     );
 }
+
+#[test]
+fn r12_layers_page_selected_row_and_keyboard_moves() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-selected-row", 1024, 768)
+    else {
+        eprintln!("skipping r12_layers_page_selected_row_and_keyboard_moves: no test data");
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let (list, add_picture, first_key, second_key) = {
+        let state = schema_state(&h, &doc);
+        let layers = state.layers.as_ref().expect("layers page");
+        assert_eq!(layers.selected, layers.rows.first().cloned());
+        (
+            layers.list,
+            state.add_field_btn,
+            layers.rows[0].clone(),
+            layers.rows[1].clone(),
+        )
+    };
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(((0, 0), (0, 0))),
+        "opening the page selects the first layer"
+    );
+    // The selection stays visible even when the page focus moves elsewhere.
+    h.focus_widget(add_picture);
+    settle(&mut h);
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(((0, 0), (0, 0))),
+        "selection stays on the selected row without focus"
+    );
+
+    // Keyboard Up/Down moves the selected layer.
+    h.focus_widget(list);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .selected
+            .clone(),
+        Some(second_key.clone())
+    );
+    h.press_key(InputKey::Up, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .selected
+            .clone(),
+        Some(first_key.clone())
+    );
+
+    // Adding selects the new layer row; moving and undo/redo keep its row selected.
+    let add_picture = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_picture_btn;
+    h.click_widget(add_picture);
+    settle(&mut h);
+    h.type_text("Aura");
+    settle(&mut h);
+    let ok = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    settle(&mut h);
+    let selected_row = |h: &Harness<App>| {
+        let state = schema_state(h, &doc);
+        let layers = state.layers.as_ref().unwrap();
+        let selected = layers.selected.as_ref().expect("selected layer");
+        let row = layers
+            .rows
+            .iter()
+            .position(|candidate| candidate == selected)
+            .expect("selected row");
+        (selected.clone(), row, layers.list)
+    };
+    let (selected, row, list) = selected_row(&h);
+    assert_eq!(selected.kind, crate::schema_doc::layers::LayerKind::Picture);
+    assert_eq!(selected.key, "aura");
+    assert_eq!(h.ui()[list].selection(), Some(((row, 0), (row, 0))));
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerAction {
+            doc: doc.clone(),
+            action: crate::msg::SchemaLayerAction::Up,
+        },
+    );
+    let (moved, moved_row, list) = selected_row(&h);
+    assert_eq!(moved.key, "aura");
+    assert_ne!(moved_row, row);
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(((moved_row, 0), (moved_row, 0)))
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    let (undone, undone_row, list) = selected_row(&h);
+    assert_eq!(undone.key, "aura");
+    assert_ne!(undone_row, moved_row);
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(((undone_row, 0), (undone_row, 0)))
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    let (redone, redone_row, list) = selected_row(&h);
+    assert_eq!(redone.key, "aura");
+    assert_eq!(redone_row, moved_row);
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(((redone_row, 0), (redone_row, 0)))
+    );
+}

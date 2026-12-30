@@ -260,6 +260,7 @@ pub(crate) fn build(
         Grid::new()
             .accessible_name("Layers")
             .row_select(true)
+            .hide_selection(false)
             .indicator(false)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(8, 60, 216, 280)
