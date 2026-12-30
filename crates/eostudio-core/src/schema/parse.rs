@@ -33,6 +33,12 @@ struct RawSchema {
     #[serde(default)]
     description: Option<Spanned<String>>,
     #[serde(default)]
+    label: Option<Spanned<String>>,
+    #[serde(default)]
+    singular: Option<Spanned<String>>,
+    #[serde(default)]
+    icon: Option<Spanned<String>>,
+    #[serde(default)]
     attach_to: Option<Spanned<String>>,
     #[serde(default)]
     owner_field: Option<Spanned<String>>,
@@ -401,6 +407,12 @@ struct RawType {
 struct RawLayout {
     #[serde(default)]
     kind: Option<Spanned<String>>,
+    #[serde(default)]
+    file: Option<Spanned<String>>,
+    #[serde(default)]
+    split: Option<Spanned<u32>>,
+    #[serde(default)]
+    builds: Option<Spanned<Vec<Spanned<String>>>>,
     #[serde(default)]
     header: Option<Spanned<RawHeader>>,
     #[serde(default)]
@@ -1034,6 +1046,81 @@ impl<'a> Validator<'a> {
             layouts.insert(format.clone(), layout);
         }
 
+        let table_name = raw.table.get_ref().clone();
+        let strings_schema = table_name == "strings"
+            && (!raw.string_tables.is_empty() || !raw.string_groups.is_empty());
+        if super::files::is_reserved_table_name(&table_name) && !strings_schema {
+            self.error(
+                raw.table.span(),
+                "table",
+                SchemaErrorKind::TableNameClash {
+                    table: table_name.clone(),
+                },
+            );
+        }
+        if let Some(label) = &raw.label
+            && label.get_ref().trim().is_empty()
+        {
+            self.error(
+                label.span(),
+                "label",
+                SchemaErrorKind::InvalidLayout {
+                    message: "label may not be empty".to_owned(),
+                },
+            );
+        }
+        if let Some(singular) = &raw.singular
+            && singular.get_ref().trim().is_empty()
+        {
+            self.error(
+                singular.span(),
+                "singular",
+                SchemaErrorKind::InvalidLayout {
+                    message: "singular may not be empty".to_owned(),
+                },
+            );
+        }
+        if let Some(icon) = &raw.icon
+            && !super::files::ICON_NAMES.contains(&icon.get_ref().as_str())
+        {
+            self.error(
+                icon.span(),
+                "icon",
+                SchemaErrorKind::UnknownIcon {
+                    icon: icon.get_ref().clone(),
+                },
+            );
+        }
+        for (format, layout) in &layouts {
+            if let Some(file) = &layout.file {
+                let span = layout.file_span.clone().unwrap_or(0..0);
+                match super::files::validate_file_path(file) {
+                    Ok(normalized) => {
+                        if let Some(with) =
+                            super::files::built_in_file_clash(&table_name, &normalized)
+                        {
+                            self.error(
+                                span,
+                                format!("layouts.{format}.file"),
+                                SchemaErrorKind::FileClash {
+                                    file: normalized,
+                                    with,
+                                },
+                            );
+                        }
+                    }
+                    Err(reason) => self.error(
+                        span,
+                        format!("layouts.{format}.file"),
+                        SchemaErrorKind::InvalidFile {
+                            file: file.clone(),
+                            reason,
+                        },
+                    ),
+                }
+            }
+        }
+
         let strings = if raw.string_tables.is_empty() && raw.string_groups.is_empty() {
             None
         } else {
@@ -1042,6 +1129,9 @@ impl<'a> Validator<'a> {
         let schema = Schema {
             table: raw.table.into_inner(),
             description: raw.description.map(|value| value.into_inner()),
+            label: raw.label.map(|value| value.into_inner()),
+            singular: raw.singular.map(|value| value.into_inner()),
+            icon: raw.icon.map(|value| value.into_inner()),
             attach_to,
             enums,
             fields,
@@ -3012,6 +3102,43 @@ impl<'a> Validator<'a> {
             },
         };
 
+        let file = raw.file.as_ref().map(|file| file.get_ref().clone());
+        let file_span = raw.file.as_ref().map(Spanned::span);
+        let split = raw.split.as_ref().map(|split| *split.get_ref());
+        let split_span = raw.split.as_ref().map(Spanned::span);
+        if let Some(split) = split
+            && split == 0
+        {
+            self.error(
+                split_span.clone().unwrap_or(0..0),
+                format!("{base}.split"),
+                SchemaErrorKind::InvalidSplit { split },
+            );
+        }
+        let mut builds = None;
+        let mut builds_span = None;
+        if let Some(raw_builds) = &raw.builds {
+            builds_span = Some(raw_builds.span());
+            let mut out = Vec::new();
+            for (index, build) in raw_builds.get_ref().iter().enumerate() {
+                match super::model::BuildKind::parse(build.get_ref()) {
+                    Some(kind) => {
+                        if !out.contains(&kind) {
+                            out.push(kind);
+                        }
+                    }
+                    None => self.error(
+                        build.span(),
+                        format!("{base}.builds[{index}]"),
+                        SchemaErrorKind::UnknownBuild {
+                            build: build.get_ref().clone(),
+                        },
+                    ),
+                }
+            }
+            builds = Some(out);
+        }
+
         let mut encodings = IndexMap::new();
         for (name, raw_encoding) in &raw.encodings {
             let path = format!("{base}.encodings.{name}");
@@ -3124,9 +3251,15 @@ impl<'a> Validator<'a> {
 
         Layout {
             kind,
+            file,
+            split,
+            builds,
             header,
             items,
             encodings,
+            file_span,
+            split_span,
+            builds_span,
         }
     }
 

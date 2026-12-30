@@ -3620,3 +3620,236 @@ file = "dat005"
     assert!(text.contains("string_groups[0].layout"), "{text}");
     assert!(text.contains("lines or pairs"), "{text}");
 }
+
+#[test]
+fn table_labels_icons_files_splits_and_builds_parse_and_round_trip() {
+    let source = r#"
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+description = "Pet records."
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 900
+builds = ["server", "client", "eoserv", "deep"]
+magic = ""
+"#;
+    let source = source.replace("magic = \"\"\n", "");
+    let schema = Schema::parse("schema/pets.toml", &source, &["pets"]).expect("pets schema");
+    assert_eq!(schema.label.as_deref(), Some("Pets"));
+    assert_eq!(schema.singular.as_deref(), Some("Pet"));
+    assert_eq!(schema.icon.as_deref(), Some("npcs"));
+    let layout = schema.layout("vanilla").expect("vanilla layout");
+    assert_eq!(layout.file.as_deref(), Some("pub/dpt001.epf"));
+    assert_eq!(layout.split, Some(900));
+    assert_eq!(
+        layout.builds.as_deref(),
+        Some(
+            &[
+                super::BuildKind::Server,
+                super::BuildKind::Client,
+                super::BuildKind::Eoserv,
+                super::BuildKind::Deep,
+            ][..]
+        )
+    );
+    let written = schema.to_toml();
+    assert!(written.contains("label = \"Pets\""), "{written}");
+    assert!(written.contains("singular = \"Pet\""), "{written}");
+    assert!(written.contains("icon = \"npcs\""), "{written}");
+    assert!(written.contains("file = \"pub/dpt001.epf\""), "{written}");
+    assert!(written.contains("split = 900"), "{written}");
+    assert!(
+        written.contains("builds = [\"server\", \"client\", \"eoserv\", \"deep\"]"),
+        "{written}"
+    );
+    let reparsed = Schema::parse("schema/pets.toml", &written, &["pets"]).expect("reparse");
+    assert_eq!(reparsed.label, schema.label);
+    assert_eq!(reparsed.singular, schema.singular);
+    assert_eq!(reparsed.icon, schema.icon);
+    assert_eq!(reparsed.layout("vanilla").unwrap().file, layout.file);
+    assert_eq!(reparsed.layout("vanilla").unwrap().split, layout.split);
+    assert_eq!(reparsed.layout("vanilla").unwrap().builds, layout.builds);
+    assert_eq!(reparsed.to_toml(), written);
+}
+
+#[test]
+fn built_in_table_can_be_renamed_on_screen() {
+    let source = r#"
+table = "items"
+label = "Gear"
+singular = "Gear Item"
+icon = "shops"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+
+[layouts.vanilla]
+"#;
+    let schema = Schema::parse("schema/items.toml", source, &["items"]).expect("renamed items");
+    assert_eq!(schema.label.as_deref(), Some("Gear"));
+    assert_eq!(schema.singular.as_deref(), Some("Gear Item"));
+    assert_eq!(schema.icon.as_deref(), Some("shops"));
+    // Missing file/split/builds keep built-in defaults.
+    let entry = super::file_for_build(&schema, super::BuildKind::Server).expect("legacy file");
+    assert_eq!(entry.file, "pub/dat001.eif");
+    assert_eq!(entry.split, Some(900));
+    assert_eq!(entry.part_path(2), "pub/dat002.eif");
+}
+
+#[test]
+fn schema_file_validation_reports_line_column_and_rejects_unsafe_and_built_in_paths() {
+    let base = |file: &str| {
+        format!(
+            "table = \"pets\"\n\n[[fields]]\nname = \"name\"\ntype = \"string\"\nmax_length = 8\n\n[layouts.vanilla]\nfile = \"{file}\"\n"
+        )
+    };
+    for (file, needle) in [
+        ("../pets.epf", "`..`"),
+        ("/pub/pets.epf", "absolute"),
+        ("C:/pub/pets.epf", "drive"),
+        ("pub/CON.txt", "Windows device"),
+        ("pub/dat001.eif", "built-in"),
+        ("maps/00001.emf", "map files"),
+        ("quests/00001.txt", "quest files"),
+    ] {
+        let source = base(file);
+        let errors = Schema::parse("schema/pets.toml", &source, &["pets"])
+            .expect_err(&format!("{file} must be rejected"));
+        let text = errors.to_string();
+        assert!(
+            text.contains("schema/pets.toml:") && text.contains(&format!("layouts.vanilla.file")),
+            "{file}: {text}"
+        );
+        assert!(
+            text.to_lowercase().contains(&needle.to_lowercase()),
+            "{file}: {text}"
+        );
+        assert!(
+            errors[0].line.is_some() && errors[0].column.is_some(),
+            "{file}: {text}"
+        );
+    }
+}
+
+#[test]
+fn schema_rejects_unknown_icon_build_split_and_reserved_table_name() {
+    let icon = Schema::parse(
+        "schema/pets.toml",
+        "table = \"pets\"\nicon = \"no_such_icon\"\n",
+        &["pets"],
+    )
+    .expect_err("unknown icon");
+    assert!(
+        icon.to_string().contains("unknown icon `no_such_icon`"),
+        "{icon}"
+    );
+    assert!(icon[0].line.is_some() && icon[0].column.is_some());
+
+    let builds = Schema::parse(
+        "schema/pets.toml",
+        "table = \"pets\"\n[layouts.vanilla]\nfile = \"pub/dpt001.epf\"\nbuilds = [\"server\", \"phone\"]\n",
+        &["pets"],
+    )
+    .expect_err("unknown build");
+    assert!(
+        builds.to_string().contains("unknown build `phone`"),
+        "{builds}"
+    );
+
+    let split = Schema::parse(
+        "schema/pets.toml",
+        "table = \"pets\"\n[layouts.vanilla]\nfile = \"pub/dpt001.epf\"\nsplit = 0\n",
+        &["pets"],
+    )
+    .expect_err("split zero");
+    assert!(
+        split.to_string().contains("invalid split size 0"),
+        "{split}"
+    );
+
+    let table = Schema::parse("schema/gfx.toml", "table = \"gfx\"\n", &["gfx"])
+        .expect_err("reserved folder");
+    assert!(
+        table.to_string().contains("clashes with a project folder"),
+        "{table}"
+    );
+    assert!(table[0].line.is_some() && table[0].column.is_some());
+}
+
+#[test]
+fn file_map_matches_parts_and_keeps_legacy_built_in_files() {
+    let legacy = super::presets::load("0.3.x");
+    let map = super::FileMap::from_schemas(legacy.iter());
+    let items = map
+        .classify_for_build("pub/dat002.eif", super::BuildKind::Server)
+        .expect("split part 2");
+    assert_eq!(items.table, "items");
+    assert_eq!(items.part, 2);
+    assert_eq!(items.path, "pub/dat002.eif");
+    let deep = map
+        .classify_for_build("PUB/SERV_SHOPS.EPF", super::BuildKind::Deep)
+        .expect("deep shops");
+    assert_eq!(deep.table, "shops");
+    assert_eq!(deep.layout, "deep");
+    let shop_vanilla = map
+        .classify_for_build("pub/dts001.esf", super::BuildKind::Server)
+        .expect("vanilla shops");
+    assert_eq!(shop_vanilla.table, "shops");
+    assert_eq!(shop_vanilla.layout, "vanilla");
+
+    let custom = Schema::parse(
+        "schema/pets.toml",
+        r#"
+table = "pets"
+[[fields]]
+name = "name"
+type = "string"
+max_length = 8
+[[fields]]
+name = "owner_id"
+type = "int"
+min = 0
+max = 64008
+roles = ["ref"]
+ref = "npcs"
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 2
+builds = ["server", "client"]
+"#,
+        &["pets", "npcs"],
+    )
+    .expect("custom pets");
+    let map = super::FileMap::from_schemas([&custom].into_iter());
+    assert_eq!(
+        map.classify_for_build("pub/dpt001.epf", super::BuildKind::Server)
+            .unwrap()
+            .part,
+        1
+    );
+    let part = map
+        .classify_for_build("pub/dpt002.epf", super::BuildKind::Server)
+        .unwrap();
+    assert_eq!(part.table, "pets");
+    assert_eq!(part.part, 2);
+    assert!(
+        map.classify_for_build("pub/dpt001.epf", super::BuildKind::Deep)
+            .is_none()
+    );
+}

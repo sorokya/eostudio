@@ -278,6 +278,18 @@ pub enum SchemaErrorKind {
     UnknownNamedEncoding { name: String },
     #[error("invalid string table schema: {message}")]
     InvalidStringSchema { message: String },
+    #[error("invalid file path `{file}`: {reason}")]
+    InvalidFile { file: String, reason: String },
+    #[error("file `{file}` clashes with {with}")]
+    FileClash { file: String, with: String },
+    #[error("table name `{table}` clashes with a project folder")]
+    TableNameClash { table: String },
+    #[error("unknown icon `{icon}`")]
+    UnknownIcon { icon: String },
+    #[error("unknown build `{build}` (expected server, client, eoserv or deep)")]
+    UnknownBuild { build: String },
+    #[error("invalid split size {split} (use a number of records from 1)")]
+    InvalidSplit { split: u32 },
 }
 
 impl SchemaErrorKind {
@@ -331,6 +343,12 @@ impl SchemaErrorKind {
             Self::InvalidMapLayer { .. } => "invalid_map_layer",
             Self::UnknownNamedEncoding { .. } => "unknown_named_encoding",
             Self::InvalidStringSchema { .. } => "invalid_string_schema",
+            Self::InvalidFile { .. } => "invalid_file",
+            Self::FileClash { .. } => "file_clash",
+            Self::TableNameClash { .. } => "table_name_clash",
+            Self::UnknownIcon { .. } => "unknown_icon",
+            Self::UnknownBuild { .. } => "unknown_build",
+            Self::InvalidSplit { .. } => "invalid_split",
         }
     }
 }

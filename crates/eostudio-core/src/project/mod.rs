@@ -2118,6 +2118,30 @@ impl Project {
             );
             schemas.insert(table.clone(), schema);
         }
+        {
+            let file_names: Vec<String> = schemas
+                .keys()
+                .map(|table| format!("{SCHEMA_DIR}/{table}.toml"))
+                .collect();
+            let entries: Vec<(&str, &Schema, &str, &str)> = schemas
+                .iter()
+                .zip(file_names.iter())
+                .map(|((table, schema), file)| {
+                    (
+                        table.as_str(),
+                        schema,
+                        sources.get(table).map(String::as_str).unwrap_or(""),
+                        file.as_str(),
+                    )
+                })
+                .collect();
+            let errors = crate::schema::validate_schema_files(&entries);
+            if !errors.is_empty() {
+                let path = errors[0].file.clone();
+                let message = crate::schema::SchemaErrors(errors).to_string();
+                return Err(ProjectError::Schema { path, message });
+            }
+        }
         let mut string_schema = ClientStringSchema::default();
         if let Some(path) = strings_schema_path {
             let bytes = fs.read(&path)?;
