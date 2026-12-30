@@ -2286,6 +2286,14 @@ pub(super) fn u1_assert_skill_master_layout(
     (grid_rect.width, grid_rect.height)
 }
 
+/// Opens a top-level main-menu item by its access key on every platform. F10 enters
+/// menu-bar mode first, so macOS does not treat Option+letter as typing in the
+/// focused editor.
+pub(super) fn open_main_menu(h: &mut Harness<App>, letter: char) {
+    h.press_key(InputKey::F(10), Modifiers::NONE);
+    h.press_key(InputKey::Char(letter), Modifiers::NONE);
+}
+
 pub(super) fn m47_v1_close_menus(h: &mut Harness<App>) {
     let mut guard = 0;
     while !h.menu_items().is_empty() && guard < 6 {

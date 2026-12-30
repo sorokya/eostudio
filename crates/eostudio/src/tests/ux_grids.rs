@@ -2647,14 +2647,14 @@ fn type_in_grid_cell(
 }
 
 fn trigger_build_dialog_by_key(h: &mut Harness<App>) {
-    h.press_key(InputKey::Char('b'), Modifiers::ALT);
+    open_main_menu(h, 'b');
     settle(h);
     let items = h.menu_items();
     assert!(
         items.iter().any(|(caption, enabled)| {
             caption.replace('&', "").starts_with("Build Project") && *enabled
         }),
-        "Alt+B opens the Build menu with Build Project enabled: {items:?}"
+        "the Build menu opens with Build Project enabled: {items:?}"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
     settle(h);
@@ -2662,14 +2662,14 @@ fn trigger_build_dialog_by_key(h: &mut Harness<App>) {
 }
 
 fn trigger_export_dialog_by_key(h: &mut Harness<App>) {
-    h.press_key(InputKey::Char('p'), Modifiers::ALT);
+    open_main_menu(h, 'p');
     settle(h);
     let items = h.menu_items();
     assert!(
         items
             .iter()
             .any(|(caption, _)| caption.replace('&', "") == "Export"),
-        "Alt+P opens the Project menu with Export: {items:?}"
+        "the Project menu opens with Export: {items:?}"
     );
     // Validate -> Import -> Export -> Vanilla Server.
     h.press_key(InputKey::Down, Modifiers::NONE);

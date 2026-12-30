@@ -1472,14 +1472,14 @@ fn r7_link_has_no_project_menu_or_palette_command() {
     let (mut h, _temp, _hooks, _npc_doc, _quest_doc) =
         open_link_undo_fixture("r7-link-no-menu", (1100, 720));
 
-    h.press_key(InputKey::Char('p'), Modifiers::ALT);
+    open_main_menu(&mut h, 'p');
     settle(&mut h);
     let project_menu = h.menu_items();
     assert!(
         project_menu
             .iter()
             .any(|(caption, _)| caption.replace('&', "") == "Validate"),
-        "Alt+P opens the Project menu: {project_menu:?}"
+        "the Project menu opens: {project_menu:?}"
     );
     assert!(
         !project_menu.iter().any(|(caption, _)| {
