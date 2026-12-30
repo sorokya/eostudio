@@ -169,7 +169,7 @@ impl MapDocument {
                 .header
                 .get(&field.name)
                 .cloned()
-                .unwrap_or_else(|| type_default(&field.ty, schema));
+                .unwrap_or_else(|| crate::record::toml::field_default_value(field, schema));
             record.insert(field.name.clone(), value);
         }
         let Some(map) = &schema.map else {
@@ -511,7 +511,7 @@ impl MapDocument {
                 .header
                 .get(&field.name)
                 .cloned()
-                .unwrap_or_else(|| type_default(&field.ty, schema));
+                .unwrap_or_else(|| crate::record::toml::field_default_value(field, schema));
             out.push_str(&emit_key(&field.name));
             out.push_str(" = ");
             emit_typed_value(&mut out, &field.ty, &value, schema);

@@ -1298,6 +1298,7 @@ pub fn missing_file_losses(project: &Project, build: BuildKind) -> crate::loss::
             ));
         }
     }
+    crate::emf::report_unstored_map_data(project, &mut losses);
     losses
 }
 

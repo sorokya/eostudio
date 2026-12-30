@@ -768,13 +768,20 @@ fn map_diff_rows(
         ));
     }
     for change in &diff.entities {
+        let custom = |key: &str| {
+            schema
+                .and_then(|schema| schema.map.as_ref())
+                .and_then(|map| map.entity_layers.iter().find(|layer| layer.key == key))
+                .map(|layer| layer.label.clone())
+                .unwrap_or_else(|| key.to_owned())
+        };
         let kind = match &change.kind {
-            eostudio_git::MapEntityKind::Spawn => "NPC spawn",
-            eostudio_git::MapEntityKind::Item => "Item spawn",
-            eostudio_git::MapEntityKind::Warp => "Warp",
-            eostudio_git::MapEntityKind::Door => "Door",
-            eostudio_git::MapEntityKind::Sign => "Sign",
-            eostudio_git::MapEntityKind::Custom(_) => "Entity",
+            eostudio_git::MapEntityKind::Spawn => "NPC spawn".to_owned(),
+            eostudio_git::MapEntityKind::Item => "Item spawn".to_owned(),
+            eostudio_git::MapEntityKind::Warp => "Warp".to_owned(),
+            eostudio_git::MapEntityKind::Door => "Door".to_owned(),
+            eostudio_git::MapEntityKind::Sign => "Sign".to_owned(),
+            eostudio_git::MapEntityKind::Custom(key) => custom(key),
         };
         rows.push((
             format!("{kind} ({}, {})", change.x, change.y),

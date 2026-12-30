@@ -70,6 +70,7 @@ struct BuildKey {
     stamp_len: usize,
     stamp_selected: usize,
     editing: bool,
+    schema_revision: u64,
 }
 
 #[derive(Debug)]
@@ -462,6 +463,7 @@ pub fn refresh(
         stamp_len: stamp_info.0,
         stamp_selected: stamp_info.1,
         editing: edit.editing.is_some(),
+        schema_revision: project.schema_revision(),
     };
     let measured = palette
         .content
@@ -4253,6 +4255,8 @@ mod tests {
             stack: false,
             row_grouped: false,
             requires: None,
+            marker_color: None,
+            marker_glyph: None,
             fields: Vec::new(),
             span: None,
         }
