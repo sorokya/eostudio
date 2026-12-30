@@ -13,13 +13,12 @@ You can now change everything about your server's data in the schema editor, inc
 - **Arenas:** see waiting tiles and arena tiles on the map and move them with the mouse. Import and build arenas for the original server, EOSERV and REOSERV.
 - **REOSERV:** a new build target with the folders REOSERV expects.
 - **File pickers:** opening, saving and choosing folders uses the picker of your system.
-- **Import:** sounds, music and other files are kept in the project and written back when you build.
 - **Command line:** every command has `--help`, wrong folders are explained, and capital letters in file names don't matter.
 
 ### Security
 
 - A project from someone else could write files outside its own folder when you built it, or start a program named in its Git settings when you opened it. EO Studio now asks before it builds outside the project, never writes into Git folders, doesn't follow links that lead out of the project, and doesn't start such programs. Until you have updated, don't open or build projects from people you don't trust.
-- Importing a server folder with `eostudio-cli` also copied files it doesn't know into the project, including account databases, settings with passwords and `.git`. Such files are now left out. If you imported a server with version 0.1.0 of the command line program, look into the `passthrough` folder of your project before you share it. **Problems** lists what it finds.
+- Import now takes only the files that EO Studio can read. Before, `eostudio-cli` also copied everything else in the folder into the project, including account databases, settings with passwords and `.git`. If you imported a server with version 0.1.0 of the command line program, look into the `passthrough` folder of your project before you share it. **Problems** shows if there is something in it.
 
 ### Fixed
 
@@ -32,7 +31,7 @@ You can now change everything about your server's data in the schema editor, inc
 
 ### Good to know
 
-- Projects made with 0.1.0 open and build as before.
+- Projects made with 0.1.0 open as before. Builds no longer contain files that EO Studio doesn't edit, such as sounds. Copy a client build over a complete client.
 - Clients and servers read changed data files only if their own code knows the changes.
 
 ## 0.1.0 - 2026-12-30
