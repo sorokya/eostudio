@@ -987,6 +987,91 @@ fn search_map(
             }
         }
     }
+
+    // Extra header fields and custom object layers are searchable too.
+    if let Some(map_schema) = &schema.map {
+        for field in &schema.fields {
+            if Some(&field.name) == name_field.map(|field| &field.name) {
+                continue;
+            }
+            if !matches!(field.ty, FieldType::String { .. }) {
+                continue;
+            }
+            if let Some(Value::Str(text)) = map.header.get(&field.name) {
+                push_text(
+                    out,
+                    matcher,
+                    SearchLocation::Map {
+                        key: key.clone(),
+                        x: None,
+                        y: None,
+                        field: field.name.clone(),
+                    },
+                    format!("{map_name} \u{2014} {}", search_field_label(field)),
+                    text,
+                );
+            }
+        }
+        for layer in &map_schema.entity_layers {
+            if layer.role.is_some() {
+                continue;
+            }
+            let label = layer.label.trim();
+            let label = if label.is_empty() {
+                layer.key.as_str()
+            } else {
+                label
+            };
+            for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+                let Some((x, y)) = entity_coord(&layer.fields, record) else {
+                    continue;
+                };
+                for field in &layer.fields {
+                    if field.roles.iter().any(|role| {
+                        matches!(role, Role::CoordX(_) | Role::CoordY(_) | Role::CoordMap(_))
+                    }) {
+                        continue;
+                    }
+                    let Some(value) = record.get(&field.name) else {
+                        continue;
+                    };
+                    let text = match value {
+                        Value::Str(text) => Some(text.clone()),
+                        Value::Int(number) => Some(number.to_string()),
+                        Value::Bool(flag) => Some(if *flag { "Yes" } else { "No" }.to_owned()),
+                        Value::Enum(variant) => Some(variant.clone()),
+                        _ => None,
+                    };
+                    let Some(text) = text else {
+                        continue;
+                    };
+                    push_text(
+                        out,
+                        matcher,
+                        SearchLocation::Map {
+                            key: key.clone(),
+                            x: Some(x),
+                            y: Some(y),
+                            field: format!("{}[{index}].{}", layer.key, field.name),
+                        },
+                        format!(
+                            "{map_name} \u{2014} {label} at ({x}, {y}) \u{2014} {}",
+                            search_field_label(field)
+                        ),
+                        &text,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn search_field_label(field: &Field) -> String {
+    field
+        .hints
+        .label
+        .clone()
+        .unwrap_or_else(|| field.name.replace('_', " "))
 }
 
 fn push_text(
@@ -1246,6 +1331,105 @@ mod tests {
             search(&project, &SearchQuery::new("Needle", scope))
                 .iter()
                 .all(|found| !matches!(found.location, SearchLocation::Quest { .. }))
+        );
+    }
+}
+
+#[cfg(test)]
+mod r12_map_search_tests {
+    use super::*;
+    use crate::index::RefIndex;
+    use crate::map_model::entity_record;
+    use crate::schema::{DefaultValue, EditorHints, Field, FieldType};
+    use crate::schema_edit::{SchemaCommand, default_entity_layer, default_graphic_layer};
+
+    #[test]
+    fn r12_search_finds_custom_object_fields_and_extra_map_header_fields() {
+        let mut project = Project::from_preset("0.3.x", "Map Search").unwrap();
+        let mut refs = RefIndex::build(&project);
+        let schema = project.schema("maps").unwrap().clone();
+        let weather = Field {
+            name: "weather".into(),
+            ty: FieldType::String { max_length: 24 },
+            reserved: false,
+            roles: Vec::new(),
+            reference: None,
+            element_reference: None,
+            hints: EditorHints {
+                label: Some("Weather".into()),
+                ..Default::default()
+            },
+            default: Some(DefaultValue::String("Foggy".into())),
+            span: None,
+        };
+        let add_header = SchemaCommand::add_field_with_layout(
+            &project,
+            "maps",
+            "",
+            schema.fields.len(),
+            weather,
+            None,
+            Some("emf".into()),
+        )
+        .unwrap();
+        add_header.apply(&mut project, &mut refs).unwrap();
+        let aura = default_graphic_layer("aura".into(), "Aura".into(), "gfx003".into());
+        SchemaCommand::add_graphic_layer(&project, aura, Some("emf".into()))
+            .unwrap()
+            .apply(&mut project, &mut refs)
+            .unwrap();
+        let mut lights = default_entity_layer("lights".into(), "Lights".into());
+        lights.fields.push(Field {
+            name: "label".into(),
+            ty: FieldType::String { max_length: 30 },
+            reserved: false,
+            roles: Vec::new(),
+            reference: None,
+            element_reference: None,
+            hints: EditorHints {
+                label: Some("Label".into()),
+                ..Default::default()
+            },
+            default: Some(DefaultValue::String("Amber".into())),
+            span: None,
+        });
+        SchemaCommand::add_entity_layer(&project, lights, Some("emf".into()))
+            .unwrap()
+            .apply(&mut project, &mut refs)
+            .unwrap();
+        let schema = project.schema("maps").unwrap().clone();
+        let mut map = MapDocument::empty(&schema);
+        map.header
+            .insert("name".into(), Value::Str("Lantern Hill".into()));
+        map.header
+            .insert("weather".into(), Value::Str("Moonlit".into()));
+        let record = entity_record(
+            &schema,
+            "lights",
+            &[
+                ("x", Value::Int(4)),
+                ("y", Value::Int(5)),
+                ("label", Value::Str("Torch of Dawn".into())),
+            ],
+        );
+        map.entity_layers.get_mut("lights").unwrap().push(record);
+        project.insert_map_document(Key::new("lantern_hill").unwrap(), map);
+
+        let found = search(
+            &project,
+            &SearchQuery::new("Moonlit", SearchScope::all(&project)),
+        );
+        assert!(
+            found.iter().any(|hit| matches!(&hit.location, SearchLocation::Map { field, .. } if field == "weather")),
+            "extra header field searchable: {found:?}"
+        );
+        let found = search(
+            &project,
+            &SearchQuery::new("Torch of Dawn", SearchScope::all(&project)),
+        );
+        assert!(
+            found.iter().any(|hit| matches!(&hit.location, SearchLocation::Map { x: Some(4), y: Some(5), field, .. } if field == "lights[0].label")),
+            "custom object field searchable: {found:?}"
         );
     }
 }

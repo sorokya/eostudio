@@ -49,6 +49,10 @@ pub struct TargetsDialog {
     #[allow(dead_code)] // kept for tests and dialog focus
     pub ok: Handle<Button<Msg>>,
     pub pending: BTreeMap<String, Target>,
+    pub original_outputs: BTreeMap<String, String>,
+    pub project_root: String,
+    pub protected_dirs: Vec<String>,
+    pub protected_files: Vec<String>,
     pub names: Vec<String>,
     pub selected: Option<String>,
     pub output: String,
@@ -71,6 +75,9 @@ pub fn show_targets_dialog(
     owner: FormId,
     targets: &BTreeMap<String, Target>,
     game_version: &str,
+    project_root: &str,
+    protected_dirs: &[String],
+    protected_files: &[String],
 ) -> TargetsDialog {
     let width = 900;
     let list_width = width - 24 - 24;
@@ -253,6 +260,13 @@ pub fn show_targets_dialog(
         restore_button,
         ok,
         pending: targets.clone(),
+        original_outputs: targets
+            .iter()
+            .map(|(name, target)| (name.clone(), target.output.clone()))
+            .collect(),
+        project_root: project_root.to_owned(),
+        protected_dirs: protected_dirs.to_vec(),
+        protected_files: protected_files.to_vec(),
         names: Vec::new(),
         selected: None,
         output: String::new(),
@@ -309,6 +323,14 @@ fn validate_fields(dialog: &TargetsDialog) -> Result<Target, String> {
         .ok_or_else(|| "Choose a target to edit.".to_owned())?;
     if dialog.output.trim().is_empty() {
         return Err("Enter an output folder (relative to the project or absolute).".to_owned());
+    }
+    if let Err(refusal) = eostudio_core::project::check_output_target(
+        &dialog.project_root,
+        &dialog.output,
+        &dialog.protected_dirs,
+        &dialog.protected_files,
+    ) {
+        return Err(refusal.message().to_owned());
     }
     let id_policy = if dialog.id_policy_index == 0 {
         IdPolicy::Stable
@@ -621,8 +643,21 @@ impl App {
                 ));
                 return;
             }
+            if let Err(refusal) = eostudio_core::project::check_output_target(
+                &dialog.project_root,
+                &target.output,
+                &dialog.protected_dirs,
+                &dialog.protected_files,
+            ) {
+                ui[dialog.validation].set_caption(refusal.message().to_owned());
+                return;
+            }
         }
         let pending = dialog.pending.clone();
+        let original_outputs = dialog.original_outputs.clone();
+        let project_root = dialog.project_root.clone();
+        let protected_dirs = dialog.protected_dirs.clone();
+        let protected_files = dialog.protected_files.clone();
         let dialog = self.targets_dialog.take();
         if let Some(dialog) = dialog {
             ui.close(dialog.form);
@@ -631,10 +666,36 @@ impl App {
         if let Some(build) = reopen_build.as_ref() {
             ui.close(build.form);
         }
+        let project_consent = self
+            .open
+            .as_ref()
+            .map(|open| crate::settings::Settings::project_key(&open.path));
         self.edit_project(|project, _| {
-            project.manifest.targets = pending;
+            project.manifest.targets = pending.clone();
             project.mark_manifest_dirty();
         });
+        if let Some(project_key) = project_consent {
+            let mut changed = false;
+            for (name, target) in &pending {
+                if original_outputs.get(name) == Some(&target.output) {
+                    continue;
+                }
+                if let Ok(Some(folder)) = eostudio_core::project::check_output_target(
+                    &project_root,
+                    &target.output,
+                    &protected_dirs,
+                    &protected_files,
+                ) {
+                    changed |= self.settings.allow_build_output(
+                        &project_key,
+                        &eostudio_core::project::output_folder_key(&folder.path),
+                    );
+                }
+            }
+            if changed {
+                self.save_settings(ui);
+            }
+        }
         self.log_output(
             ui,
             format!("Updated build targets ({})", self.targets_summary()),
@@ -677,12 +738,23 @@ impl App {
         };
         let targets = open.project.manifest.targets.clone();
         let version = open.project.manifest.target_game_version().to_owned();
+        let project_root = open.path.to_string_lossy().into_owned();
+        let (protected_dirs, protected_files) =
+            eostudio_core::project::project_protected_paths(&open.project);
         let owner = self
             .build_dialog
             .as_ref()
             .map(|build| build.form)
             .unwrap_or(self.form);
-        let dialog = show_targets_dialog(ui, owner, &targets, &version);
+        let dialog = show_targets_dialog(
+            ui,
+            owner,
+            &targets,
+            &version,
+            &project_root,
+            &protected_dirs,
+            &protected_files,
+        );
         self.targets_dialog = Some(dialog);
     }
 }

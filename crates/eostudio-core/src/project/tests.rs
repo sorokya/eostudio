@@ -2109,3 +2109,65 @@ fn background_save_records_seen_content_before_each_write_and_restores_failures(
     );
     let _ = report;
 }
+
+#[test]
+fn two_tables_may_not_share_a_file_or_split_part() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Clash").unwrap();
+    for (table, file) in [("pets", "pub/dpt001.epf"), ("mounts", "pub/dpt002.epf")] {
+        let source = format!(
+            "table = \"{table}\"\n[[fields]]\nname = \"name\"\ntype = \"string\"\nmax_length = 8\n[layouts.vanilla]\nfile = \"{file}\"\nsplit = 900\n"
+        );
+        let schema = crate::schema::Schema::parse(
+            &format!("schema/{table}.toml"),
+            &source,
+            &["pets", "mounts"],
+        )
+        .expect("single schema is valid");
+        project.set_schema(table, schema, source.into_bytes());
+    }
+    project.save(&fs, "proj").unwrap();
+    let error = Project::load(&fs, "proj").unwrap_err().to_string();
+    assert!(
+        error.contains("schema/pets.toml:") || error.contains("schema/mounts.toml:"),
+        "{error}"
+    );
+    assert!(error.contains("clashes"), "{error}");
+    assert!(
+        error.contains("pets") && error.contains("mounts"),
+        "{error}"
+    );
+}
+
+#[test]
+fn release_0_1_0_schemas_open_unchanged_without_a_schema_update_suggestion() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Old Project").unwrap();
+    // Release 0.1.0 schemas are exactly the preset sources: no table label,
+    // singular, icon, file, split or builds keys.
+    for schema in project.schemas.values() {
+        assert!(schema.label.is_none() && schema.singular.is_none() && schema.icon.is_none());
+        for layout in schema.layouts.values() {
+            assert!(layout.file.is_none());
+            assert!(layout.split.is_none());
+            assert!(layout.builds.is_none());
+        }
+    }
+    project.save(&fs, "proj").unwrap();
+    let loaded = Project::load(&fs, "proj").expect("old project opens");
+    assert!(
+        crate::schema_update::plan(&loaded, "0.3.x")
+            .expect("plan")
+            .is_empty(),
+        "no schema changes are suggested for an unchanged release 0.1.0 project"
+    );
+    let map = crate::schema::FileMap::for_project(&loaded);
+    let shop = map
+        .entry_for("shops", crate::schema::BuildKind::Deep)
+        .expect("legacy deep shop file");
+    assert_eq!(shop.file, "pub/serv_shops.epf");
+    let drops = map
+        .entry_for("drops", crate::schema::BuildKind::Server)
+        .expect("legacy attached table file");
+    assert_eq!(drops.file, "pub/dtd001.edf");
+}

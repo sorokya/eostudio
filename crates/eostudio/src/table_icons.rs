@@ -4,6 +4,8 @@
 //! and panel icons share one palette and one classic Windows style.
 
 use bevel::Image;
+use eostudio_core::project::Project;
+use eostudio_core::schema::ICON_NAMES;
 
 use crate::icons::{self, Icon};
 
@@ -36,9 +38,38 @@ pub fn table_icon_kind(table: &str) -> Icon {
     }
 }
 
+/// Returns the app icon named in a schema's `icon` key.
+pub fn icon_for_name(name: &str) -> Option<Icon> {
+    let canonical = match name {
+        "gfx" => "graphics",
+        "client_strings" => "strings",
+        "schema" => "schemas",
+        "formula" => "formulas",
+        other => other,
+    };
+    ICON_NAMES
+        .iter()
+        .position(|candidate| *candidate == canonical)
+        .and_then(|index| Icon::ALL.get(index).copied())
+}
+
+/// The generic icon for a table, using the project schema's `icon` when set.
+pub fn table_icon_kind_in(project: Option<&Project>, table: &str) -> Icon {
+    project
+        .and_then(|project| project.schema(table))
+        .and_then(|schema| schema.icon.as_deref())
+        .and_then(icon_for_name)
+        .unwrap_or_else(|| table_icon_kind(table))
+}
+
 /// Returns the 16×16 generic icon for `table`.
 pub fn table_icon(table: &str) -> Image {
     icons::image(table_icon_kind(table))
+}
+
+/// Returns the 16×16 icon for `table` in the open project.
+pub fn table_icon_in(project: Option<&Project>, table: &str) -> Image {
+    icons::image(table_icon_kind_in(project, table))
 }
 
 #[cfg(test)]

@@ -30,11 +30,15 @@ the built-in presets are the reference copy). Schema commands are wrapped in `ed
 project undo stack with record/map commands.
 
 The schema editor edits every documented schema part: top-level `description`,
-field types/bounds/roles/refs/applies/cases/defaults (scalar, list and struct
+`label`, `singular` and `icon`, field
+types/bounds/roles/refs/applies/cases/defaults (scalar, list and struct
 defaults as TOML text), `reserved`, hints (`label`, `group`, `tab`, `help`,
 `order`, `unit`, `short_label`, `columns`, `labels`, `tooltip`, `widget`),
 groups, enums with flags and attributes, layout encodings and item bindings,
-and layout headers (magic and header items).
+layout file settings (`file`, `split`, `builds`) and layout headers (magic and
+header items). The map schema adds a **Layers** page after Fields for picture
+layers, tile types and object layers; see
+[Editing maps in the Schema editor](#editing-maps-in-the-schema-editor).
 
 ## File structure
 
@@ -44,6 +48,9 @@ A schema file is TOML with these top-level keys:
 |---|---|
 | `table` | Table name, e.g. `"shops"`. Required. |
 | `description` | Optional free-form description. |
+| `label` | Optional plural display name, e.g. `"Pets"`. Built-in tables may set it too; the project tree, dialogs, Find and documents use it instead of the built-in name. |
+| `singular` | Optional singular display name, e.g. `"Pet"`, used by New and Add commands and in messages. |
+| `icon` | Optional app icon name from `eostudio_core::schema::ICON_NAMES` (for example `"npcs"` or `"items"`), shown in the project tree, pickers and Find. |
 | `attach_to` | Optional owning table name. Records are stored inside the owning table's records, e.g. drops attached to `npcs`. |
 | `owner_field` | Field in this attached schema holding the owning record's numeric id (e.g. `npc_id`). Required when `attach_to` is set unless a field has the `owner` role. Must be an `int` field. |
 | `[enums.<Name>]` | Enum definition: variant name to integer value, e.g. `Shop = 6`. |
@@ -474,8 +481,51 @@ targets to be known.
 
 ## Layouts
 
-A `[layouts.<format>]` table has:
+A `[layouts.<format>]` table describes one file format for the table's records.
+The built-in tables keep their historical file names, split sizes and builds
+when the file keys below are absent, so projects made with release 0.1.0 open
+unchanged. A custom record type sets its own file:
 
+```toml
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+roles = ["name"]
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 900
+builds = ["server", "client", "eoserv", "deep"]
+
+[layouts.vanilla.header]
+magic = "EPT"
+```
+
+- `file` — optional project-relative data file path, e.g. `"pub/dpt001.epf"`.
+  It must be a safe relative path: no `..` parts, no absolute or drive paths
+  and no Windows device names (`CON`, `NUL`, `COM1`, ...). It may not clash
+  with another table's file or split part, with `maps/` or `quests/` files, or
+  with any built-in data file. Table names may not clash with project folders
+  (`schema`, `quests`, `gfx`, `client`, `passthrough`, ...).
+- `split` — optional positive number of records per file. When set, a new
+  numbered part starts after that many records (`pub/dpt001.epf`,
+  `pub/dpt002.epf`, ...). Missing means one file. The Vanilla and client
+  builds split tables; EOSERV and Deep always write one file per table.
+- `builds` — optional list of builds that contain this file:
+  `"server"`, `"client"`, `"eoserv"` and/or `"deep"`. When omitted, a built-in
+  table keeps its known builds; a custom file belongs to all four builds (a
+  `deep` layout belongs to the Deep build). A custom table with no file for a
+  build is named in that build's loss report.
+- `eof` — optional boolean (default `false`). When true, import treats the
+  final record named `eof` as an export artifact and export appends one. Only
+  the built-in `items`, `npcs`, `spells` and `classes` Vanilla layouts use it
+  by default; other built-in tables and the Deep `serv_*.epf` files do not.
 - `header` — optional file header table:
   - `magic` — literal magic bytes as a string (`"EIF"`, `"ESF"`, ...).
   - `items` — ordered array of header items:
@@ -485,6 +535,12 @@ A `[layouts.<format>]` table has:
     item records are read until end of file. A pub header may have only
     `magic` (for example eo-protocol's `ShopFile` has `ESF` then records).
 - `items` — ordered array of encoding items for one record body.
+
+Both numbering schemes work for custom tables: positional tables number
+records by their position in the file, while a table with a field carrying the
+`id` role stores the number in each record. Attached tables (`attach_to`) may
+have their own file too; its records are flattened with the owner id on export
+and attached back to their owner records on import.
 
 ### Encoding items
 
@@ -592,6 +648,12 @@ values as `level-above-cap`.
   (`invalid_case_bounds`: not an int field, empty range, or outside the
   encoding capacity) and malformed layout constructs (`invalid_layout`,
   `unknown_encoding`, `unknown_prefix`, `unknown_header_role`);
+- map layer errors (`invalid_map_layer`, `duplicate_map_layer`,
+  `unknown_map_layer_role`): `marker_color` must look like `#rrggbb` and
+  `marker_glyph` must be one character or a symbol name. Older `color`/`glyph`
+  enum attributes and layer keys that release 0.1.0 accepted are kept unchanged
+  and fall back to the renderer defaults instead of stopping the project from
+  loading;
 - TOML syntax/type errors (`toml`), located using `toml::de::Error::span`.
 
 ## Map schemas
@@ -601,7 +663,9 @@ the same fields, enums, enum attributes, groups and layouts as record schemas,
 with four map-specific extensions. Header fields are ordinary top-level
 `[[fields]]`; each layer below is keyed by a unique name that is also its
 map-TOML section name and its synthetic field name in the single-document
-layout.
+layout. The schema editor creates lowercase slug keys, `#rrggbb` colors and
+one-character or built-in symbol glyphs; odd keys and `color`/`glyph` values
+from older projects stay in the file unchanged.
 
 ### Graphic layers
 
@@ -666,7 +730,11 @@ layers), `stack = true|false` (several records allowed on one tile) and
 `coord_y` field, as EMF does for warps). An optional `requires` rule points at a
 grid layer and an enum flag: every record of the layer must sit on a tile whose
 grid value belongs to that flag (for example an item spawn on a Chest spec).
-Its fields use the full field syntax:
+Custom layers can set `marker_color = "#rrggbb"` and `marker_glyph = "L"` (a
+built-in map symbol name such as `chest`, or a letter) for their map marker; a
+layer without a built-in role draws that marker at every record's tile
+(default `#e0a030`, first letter of the label). Its fields use the full field
+syntax:
 
 ```toml
 [[map.entity_layers]]
@@ -707,6 +775,68 @@ the vanilla preset flags the Chest
 spec with `[enum_flags.TileSpec] chest = ["chest"]` and puts
 `requires = { grid = "specs", flag = "chest" }` on the item-spawn layer. Doors
 and chests do not require keys; their key fields default to 0.
+
+### Editing maps in the Schema editor
+
+**Schema: Maps** has a **Layers** page after **Fields**. It edits the same
+`schema/maps.toml` data described above, in plain language, and keeps the EMF
+layout and every map document in step:
+
+- The left list shows every layer in drawing order with its kind: **Picture**,
+  **Tile Types** and **Objects**. Picture layers are listed by pass
+  (`Ground`, `Shadow`, `Behind and in front of characters`, `Above
+  everything`) and order inside the pass.
+- **Add Picture Layer** asks only for a name and a graphics file (chosen from
+  the app's named graphics libraries) and appends a counted-rows layout item at
+  the end of the map file. The settings are name, graphics file, **Drawn**
+  (`Ground`, `Shadow`, `Behind and in front of characters`, `Above
+  everything`), **Position on tile** (`Top Left`, `Bottom Center`, `Bottom
+  Left`), offset, opacity percent (100% is solid, lower values blend), and
+  animation (`None`, `Tile`, `Wall`). The separate **Advanced** group holds the
+  layer key, draw order in the pass, graphic and row offsets, frame width and
+  frames, fill field, palette icon (chosen with the graphic picker),
+  hide-on-trap switch and **Store in file** (`Map (EMF)` or **Not exported**),
+  each with a one-line help tooltip. A live sample renders the first graphic of
+  the layer on a few iso tiles with the map renderer.
+- **Add Objects** asks only for a name and creates an object layer with `x`
+  and `y` position fields (`coord_x` / `coord_y` roles), a counted-list layout
+  item at the end of the file and a default marker. Its settings are name,
+  several on one tile (`stack`), a marker color swatch and symbol picker
+  (built-in map symbol pictures or a letter), needs a tile type (`requires`, a
+  grid layer and enum flag such as the Chest flag), and its fields in the same
+  grid and **Add Field** dialog as record fields (type, limits, default,
+  reference, choices, group, help, and **Store in File**). Layout entries can
+  be moved in **File Layouts**.
+- **Add Tile Type** (the top-left button) adds an enum value to the grid
+  layer's enum (normally `TileSpec`) with a name, number (the next free number
+  is suggested), a color swatch and symbol picker, stored as the same enum
+  value and `label`, `color` and `glyph` attributes. The **Tile Types** table
+  shows each type's color swatch and the map's drawn symbol; click either cell
+  to change it. When the **Enums** page shows the map's tile-type list, a link
+  at the top opens the **Layers** page on its **Tile Types** view; the rest of
+  the **Enums** page stays the same.
+- **Up** and **Down** reorder picture or object layers; **Remove** removes the
+  selected picture or object layer and its layout entry. For a selected tile
+  type these buttons are disabled with a tooltip explaining why. Removing a
+  layer that maps use asks first and names how many maps hold data in it; undo
+  restores all of that data. Renaming a layer key rewrites every map so the old
+  section is not left behind. Built-in layers can be edited, renamed or
+  removed; code features that need a role (warps, NPC spawns, signs, …) switch
+  off when that role is gone.
+- The **Layers** page fits 900×700 and 1024×768 without sideways scrolling;
+  fields shrink to the pane width.
+- A layer or object field set to **Not exported** stays in the project and map
+  TOML but has no layout item; build reports it as `map-layer-not-exported` or
+  `map-field-not-exported` in the loss report. Adding a layer does not rewrite
+  unchanged map files; map data changes are written only for maps whose data
+  actually changed.
+- Every edit is one undoable schema command; the map editor follows open maps
+  at once (new layers appear in the layer list and palette, tile types in the
+  Specs palette and marker overlays, custom objects with their marker). The
+  extra header fields are edited on **Fields**; storing one in `Map (EMF)` adds
+  it to the map header. **Sample Record** encodes a real map document (its
+  header and body bytes) and **File Layouts** shows field-bound header rows and
+  any named encodings.
 
 ### Single-document layouts and named encodings
 

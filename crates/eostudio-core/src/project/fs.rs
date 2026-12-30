@@ -15,6 +15,16 @@ use thiserror::Error;
 pub struct DirEntry {
     pub name: String,
     pub is_dir: bool,
+    /// Whether the entry itself is a symbolic link or Windows junction.
+    pub is_link: bool,
+}
+
+/// Where a symbolic link or Windows junction points relative to a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkStatus {
+    NotLink,
+    Inside,
+    Outside,
 }
 
 /// An error from an [`Fs`] operation.
@@ -108,6 +118,76 @@ pub trait Fs: Send + Sync {
         } else {
             Ok(false)
         }
+    }
+
+    /// Returns whether `path` is a link and whether it leads outside `root`.
+    /// The default (in-memory) filesystem has no links.
+    fn link_status(&self, root: &str, path: &str) -> Result<LinkStatus, FsError> {
+        let _ = (root, path);
+        Ok(LinkStatus::NotLink)
+    }
+
+    /// Whether `path`, including any link in its parent folders, leads outside
+    /// `root`. The default (in-memory) filesystem has no links.
+    fn path_outside_root(&self, root: &str, path: &str) -> Result<bool, FsError> {
+        let _ = (root, path);
+        Ok(false)
+    }
+
+    /// Checks the output folder itself (after resolving links) for a reserved
+    /// folder part such as `.git`. The default has no links.
+    fn check_output_root(&self, root: &str) -> Result<(), FsError> {
+        let _ = root;
+        Ok(())
+    }
+
+    /// Checks that writing `relative` below `root` does not follow a link
+    /// leading outside `root`. The default (in-memory) filesystem has no links.
+    fn check_output_path(&self, root: &str, relative: &str) -> Result<(), FsError> {
+        let _ = (root, relative);
+        Ok(())
+    }
+
+    /// Creates an output folder below `root` without following a link outside
+    /// it. The default joins the paths and calls [`Self::create_dir_all`].
+    fn create_output_dir_all(&self, root: &str, relative: &str) -> Result<(), FsError> {
+        let path = join_output_path(root, relative);
+        self.create_dir_all(&path)
+    }
+
+    /// Reads an existing output file for comparison. The default joins the
+    /// paths and calls [`Self::read`].
+    fn read_output(&self, root: &str, relative: &str) -> Result<Vec<u8>, FsError> {
+        let path = join_output_path(root, relative);
+        self.read(&path)
+    }
+
+    /// Writes one build/export output file below `root` without following a
+    /// link outside it. The default joins the paths and calls
+    /// [`Self::write_bulk`].
+    fn write_output_bulk(&self, root: &str, relative: &str, bytes: &[u8]) -> Result<(), FsError> {
+        let path = join_output_path(root, relative);
+        self.write_bulk(&path, bytes)
+    }
+}
+
+/// Joins a checked relative output path to its output folder using forward
+/// slashes, matching the path style used by the project and formats.
+pub(crate) fn join_output_path(root: &str, relative: &str) -> String {
+    let root = root.trim();
+    if relative.is_empty() {
+        return if root.is_empty() {
+            ".".to_owned()
+        } else {
+            root.to_owned()
+        };
+    }
+    if root.is_empty() {
+        relative.to_owned()
+    } else if root.ends_with(['/', '\\']) {
+        format!("{root}{relative}")
+    } else {
+        format!("{root}/{relative}")
     }
 }
 
@@ -283,7 +363,11 @@ impl Fs for MemoryFs {
         }
         Ok(children
             .into_iter()
-            .map(|(name, is_dir)| DirEntry { name, is_dir })
+            .map(|(name, is_dir)| DirEntry {
+                name,
+                is_dir,
+                is_link: false,
+            })
             .collect())
     }
 
@@ -331,11 +415,13 @@ mod tests {
             vec![
                 DirEntry {
                     name: "b".to_owned(),
-                    is_dir: true
+                    is_dir: true,
+                    is_link: false,
                 },
                 DirEntry {
                     name: "top.txt".to_owned(),
-                    is_dir: false
+                    is_dir: false,
+                    is_link: false,
                 },
             ]
         );
@@ -343,7 +429,8 @@ mod tests {
             fs.list_dir("a/b").unwrap(),
             vec![DirEntry {
                 name: "file.txt".to_owned(),
-                is_dir: false
+                is_dir: false,
+                is_link: false,
             }]
         );
 

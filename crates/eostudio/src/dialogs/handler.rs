@@ -79,6 +79,10 @@ impl App {
             | WorkMsg::BuildFinished { .. }
             | WorkMsg::BuildOverrideResult(_)
             | WorkMsg::BuildShowProblems => self.handle_build_message(ui, message),
+            WorkMsg::BuildOutsideResult(result) => {
+                let result = *result;
+                self.handle_output_consent_message(ui, result);
+            }
             WorkMsg::TargetsSelect(_)
             | WorkMsg::TargetsRemove
             | WorkMsg::TargetsOutput(_)

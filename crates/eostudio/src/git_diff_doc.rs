@@ -95,8 +95,8 @@ pub(crate) fn record_path(table: &str, key: &Key) -> String {
 }
 
 /// Human-readable title for a record table name.
-pub(crate) fn table_title(table: &str) -> String {
-    crate::display::table_title(table)
+pub(crate) fn table_title(project: Option<&Project>, table: &str) -> String {
+    crate::display::table_title_in(project, table)
 }
 
 fn edit_status_label(status: EditStatus) -> &'static str {
@@ -511,7 +511,7 @@ fn build_record_diff(
     from: Option<&str>,
     to: Option<&str>,
 ) -> GitDoc {
-    let table_label = table_title(&diff.table);
+    let table_label = table_title(Some(project), &diff.table);
     let detail = format!(
         "{} \u{00b7} {} \u{00b7} {} field{} changed \u{00b7} {}",
         table_label,
@@ -748,7 +748,7 @@ fn read_record_side(
 ) -> Option<Record> {
     let bytes = match revision {
         Some(revision) => repo.bytes_at(revision, path).ok().flatten()?,
-        None => std::fs::read(repo_root.join(path)).ok()?,
+        None => eostudio_git::safety::read_worktree_file(repo_root, path).ok()??,
     };
     let text = std::str::from_utf8(&bytes).ok()?;
     let (record, _attached) =
@@ -1224,7 +1224,7 @@ fn read_map_side(
 ) -> Option<CoreMapDocument> {
     let bytes = match revision {
         Some(revision) => repo.bytes_at(revision, path).ok().flatten()?,
-        None => std::fs::read(root.join(path)).ok()?,
+        None => eostudio_git::safety::read_worktree_file(root, path).ok()??,
     };
     let text = String::from_utf8_lossy(&bytes);
     CoreMapDocument::from_toml(schema, &text).ok()

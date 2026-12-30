@@ -21,7 +21,9 @@ use crate::gfx_paint::PaintKey;
 use crate::gfx_sheet;
 
 use super::fs::{Fs, is_temp_file_name};
-use super::{GFX_DIR, Project, ProjectError, hash_bytes, join};
+use super::{
+    GFX_DIR, OUTSIDE_LINK_MESSAGE, Project, ProjectError, hash_bytes, join, link_is_outside,
+};
 
 /// One bitmap in a gfx file: its DIB format and, if added/replaced in memory,
 /// the pending encoded PNG bytes waiting to be saved.
@@ -230,16 +232,28 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, P
     let mut meta_files = std::collections::BTreeMap::new();
     let mut broken: Vec<(String, String)> = Vec::new();
     let mut temp_removed = 0usize;
+    if link_is_outside(fs, root, &gfx_dir) {
+        broken.push((GFX_DIR.to_owned(), OUTSIDE_LINK_MESSAGE.to_owned()));
+        return Ok((store, meta_files, broken, temp_removed));
+    }
     if !fs.exists(&gfx_dir)? {
         return Ok((store, meta_files, broken, temp_removed));
     }
     let mut entries = fs.list_dir(&gfx_dir)?;
     entries.sort_by(|left, right| left.name.cmp(&right.name));
     for entry in entries {
+        let entry_path = join(&gfx_dir, &entry.name);
+        if entry.is_link && link_is_outside(fs, root, &entry_path) {
+            broken.push((
+                format!("{GFX_DIR}/{}", entry.name),
+                OUTSIDE_LINK_MESSAGE.to_owned(),
+            ));
+            continue;
+        }
         if !entry.is_dir {
             if is_temp_file_name(&entry.name)
                 && fs
-                    .remove_temp_if_stale(&join(&gfx_dir, &entry.name), super::STALE_TEMP_AGE)
+                    .remove_temp_if_stale(&entry_path, super::STALE_TEMP_AGE)
                     .unwrap_or(false)
             {
                 temp_removed += 1;
@@ -250,7 +264,7 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, P
             continue;
         }
         let file = entry.name;
-        let dir_path = join(&gfx_dir, &file);
+        let dir_path = entry_path;
         let children = match fs.list_dir(&dir_path) {
             Ok(children) => children,
             Err(error) => {
@@ -264,9 +278,17 @@ pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<LoadedGraphics, P
         let mut ids = Vec::new();
         let mut bad_name = false;
         for child in children {
+            let child_path = join(&dir_path, &child.name);
+            if child.is_link && link_is_outside(fs, root, &child_path) {
+                broken.push((
+                    format!("{GFX_DIR}/{file}/{}", child.name),
+                    OUTSIDE_LINK_MESSAGE.to_owned(),
+                ));
+                continue;
+            }
             if !child.is_dir && is_temp_file_name(&child.name) {
                 if fs
-                    .remove_temp_if_stale(&join(&dir_path, &child.name), super::STALE_TEMP_AGE)
+                    .remove_temp_if_stale(&child_path, super::STALE_TEMP_AGE)
                     .unwrap_or(false)
                 {
                     temp_removed += 1;
@@ -422,6 +444,9 @@ impl Project {
         }
         let relative = format!("{GFX_DIR}/{file}/{id}.png");
         let path = join(&join(&join(root, GFX_DIR), file), &format!("{id}.png"));
+        if link_is_outside(fs, root, &path) {
+            return Err(ProjectError::Fs(super::outside_link_error(&relative)));
+        }
         let bytes = fs.read(&path)?;
         self.seen_content.record(&relative, &bytes);
         Ok(bytes)
@@ -947,10 +972,13 @@ pub(crate) fn load_gfx_layers(
     };
     let mut file_set: BTreeSet<String> = graphics.files.keys().cloned().collect();
     let gfx_full = join(root, GFX_DIR);
-    if fs.exists(&gfx_full)? {
+    if !link_is_outside(fs, root, &gfx_full) && fs.exists(&gfx_full)? {
         for entry in fs.list_dir(&gfx_full)? {
             if entry.is_dir && !is_temp_file_name(&entry.name) {
-                file_set.insert(entry.name);
+                let path = join(&gfx_full, &entry.name);
+                if !(entry.is_link && link_is_outside(fs, root, &path)) {
+                    file_set.insert(entry.name);
+                }
             }
         }
     }
@@ -960,10 +988,24 @@ pub(crate) fn load_gfx_layers(
     for file in files {
         let layers_dir = format!("{GFX_DIR}/{file}/layers");
         let layers_full = join(root, &layers_dir);
+        if link_is_outside(fs, root, &layers_full) {
+            loaded
+                .broken
+                .push((layers_dir, OUTSIDE_LINK_MESSAGE.to_owned()));
+            continue;
+        }
         if !fs.exists(&layers_full)? {
             continue;
         }
         for entry in fs.list_dir(&layers_full)? {
+            let entry_path = join(&layers_full, &entry.name);
+            if entry.is_link && link_is_outside(fs, root, &entry_path) {
+                loaded.broken.push((
+                    format!("{layers_dir}/{}", entry.name),
+                    OUTSIDE_LINK_MESSAGE.to_owned(),
+                ));
+                continue;
+            }
             if !entry.is_dir || is_temp_file_name(&entry.name) {
                 continue;
             }
@@ -976,6 +1018,14 @@ pub(crate) fn load_gfx_layers(
                 continue;
             };
             for child in children {
+                let child_path = join(&entry_full, &child.name);
+                if child.is_link && link_is_outside(fs, root, &child_path) {
+                    loaded.broken.push((
+                        format!("{entry_dir}/{}", child.name),
+                        OUTSIDE_LINK_MESSAGE.to_owned(),
+                    ));
+                    continue;
+                }
                 if child.is_dir || is_temp_file_name(&child.name) {
                     continue;
                 }

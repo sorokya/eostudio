@@ -274,19 +274,41 @@ fn table_label_from_key(table: &str) -> TableLabel {
 /// label when it matches the table name, falling back to the key made readable.
 pub fn table_labels(project: &Project, table: &str) -> TableLabel {
     let key_label = humanize_words(table);
-    if let Some(description) = project
-        .schema(table)
-        .and_then(|schema| schema.description.as_deref())
-    {
-        let candidate = description
-            .split_once(':')
-            .map(|(head, _)| head)
-            .unwrap_or_else(|| description.split_whitespace().next().unwrap_or(""))
-            .trim();
-        if !candidate.is_empty() && candidate.to_lowercase() == key_label {
-            let plural = sentence_case_label(candidate);
-            let singular = singularize_label(&plural);
-            return TableLabel { singular, plural };
+    if let Some(schema) = project.schema(table) {
+        if let Some(label) = schema.label.as_deref() {
+            let plural = label.trim().to_owned();
+            if !plural.is_empty() {
+                let singular = schema
+                    .singular
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| singularize_label(&plural));
+                return TableLabel { singular, plural };
+            }
+        }
+        if let Some(singular) = schema.singular.as_deref() {
+            let singular = singular.trim();
+            if !singular.is_empty() {
+                let plural = table_label_from_key(table).plural;
+                return TableLabel {
+                    singular: singular.to_owned(),
+                    plural,
+                };
+            }
+        }
+        if let Some(description) = schema.description.as_deref() {
+            let candidate = description
+                .split_once(':')
+                .map(|(head, _)| head)
+                .unwrap_or_else(|| description.split_whitespace().next().unwrap_or(""))
+                .trim();
+            if !candidate.is_empty() && candidate.to_lowercase() == key_label {
+                let plural = sentence_case_label(candidate);
+                let singular = singularize_label(&plural);
+                return TableLabel { singular, plural };
+            }
         }
     }
     table_label_from_key(table)

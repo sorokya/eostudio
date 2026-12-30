@@ -70,6 +70,7 @@ struct BuildKey {
     stamp_len: usize,
     stamp_selected: usize,
     editing: bool,
+    schema_revision: u64,
 }
 
 #[derive(Debug)]
@@ -462,6 +463,7 @@ pub fn refresh(
         stamp_len: stamp_info.0,
         stamp_selected: stamp_info.1,
         editing: edit.editing.is_some(),
+        schema_revision: project.schema_revision(),
     };
     let measured = palette
         .content
@@ -2045,7 +2047,7 @@ fn lookup_icon(
     table: &str,
     key: Option<&Key>,
 ) -> (Image, Option<ThumbKey>) {
-    let fallback = eostudio::table_icons::table_icon(table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), table);
     let icon_key = key.and_then(|key| {
         let record = project.tables.get(table)?.get(key)?;
         eostudio::thumbs::record_icon(project, table, record)
@@ -2588,9 +2590,9 @@ fn build_stack_list(
     let mut stamp_rows = Vec::with_capacity(rows_records.len());
     for (index, record) in rows_records.iter().enumerate() {
         let (caption, icon_key, table) = stamp_entry(def, record, project, index);
-        let fallback_image = *table_fallbacks
-            .entry(table.clone())
-            .or_insert_with(|| images.push(eostudio::table_icons::table_icon(&table)));
+        let fallback_image = *table_fallbacks.entry(table.clone()).or_insert_with(|| {
+            images.push(eostudio::table_icons::table_icon_in(Some(project), &table))
+        });
         if let Some(key) = &icon_key
             && !palette.thumb_indices.contains_key(key)
             && let Some(thumbs) = thumbs
@@ -4253,6 +4255,8 @@ mod tests {
             stack: false,
             row_grouped: false,
             requires: None,
+            marker_color: None,
+            marker_glyph: None,
             fields: Vec::new(),
             span: None,
         }

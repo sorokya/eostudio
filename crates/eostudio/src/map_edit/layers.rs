@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use bevel::{Align, Bevel, Canvas, Handle, Label, Panel, TrackBar, Ui};
+use bevel::{Align, Bevel, Canvas, Handle, Label, Panel, Point, ScrollBox, TrackBar, Ui};
 
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_layer_by_role, entity_layer_records,
@@ -94,8 +94,10 @@ pub fn layer_entries(schema: &Schema, map: Option<&CoreMapDocument>) -> Vec<Laye
     out
 }
 
-/// Width of the compact layer column.
-pub const LAYERS_WIDTH: i32 = 120;
+/// Width of the compact layer column, including the scroll bar and border.
+pub const LAYERS_WIDTH: i32 = 134;
+/// Width of the scrolling content inside the layer column.
+pub const LAYERS_CONTENT_WIDTH: i32 = 114;
 /// Height of the header line above the rows.
 pub const HEADER_HEIGHT: i32 = 20;
 /// Height of one layer row.
@@ -111,11 +113,6 @@ pub const OPACITY_ROW_HEIGHT: i32 = 22;
 /// Vertical gap between the last layer row and the opacity controls.
 const OPACITY_TOP_GAP: i32 = 4;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LayerRow {
-    pub id: LayerId,
-}
-
 #[derive(Debug, Clone, Default)]
 struct CanvasState {
     rows: Vec<(LayerId, String)>,
@@ -125,14 +122,15 @@ struct CanvasState {
 
 #[derive(Debug)]
 pub struct LayerListUi {
-    #[allow(dead_code)]
-    pub panel: Handle<Panel>,
+    pub scroll: Handle<ScrollBox>,
+    body: Handle<Panel>,
     pub canvas: Handle<Canvas<Msg>>,
+    spec_label: Handle<Label>,
     pub spec_slider: Handle<TrackBar<Msg>>,
+    spec_value: Handle<Label>,
+    marker_label: Handle<Label>,
     pub marker_slider: Handle<TrackBar<Msg>>,
-    pub spec_value: Handle<Label>,
-    pub marker_value: Handle<Label>,
-    pub rows: Vec<LayerRow>,
+    marker_value: Handle<Label>,
     state: Arc<Mutex<CanvasState>>,
 }
 
@@ -145,6 +143,24 @@ impl LayerListUi {
             .unwrap_or_else(|error| error.into_inner())
             .active
             .clone()
+    }
+
+    /// The row labels and ids currently drawn in the panel.
+    #[cfg(test)]
+    pub fn row_names(&self) -> Vec<(LayerId, String)> {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .rows
+            .clone()
+    }
+
+    /// The active row index in the current panel order.
+    #[cfg(test)]
+    pub fn active_row_index(&self) -> Option<usize> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let active = state.active.as_ref()?;
+        state.rows.iter().position(|(id, _)| id == active)
     }
 
     /// Whether row `index`'s visibility checkbox is currently on.
@@ -202,6 +218,18 @@ pub fn build(
             .align(Align::Left)
             .bounds(0, 0, LAYERS_WIDTH, 0),
     );
+    let list_scroll = ui.add(
+        panel,
+        ScrollBox::new()
+            .align(Align::Client)
+            .bounds(0, 0, LAYERS_WIDTH, 0),
+    );
+    let body = ui.add(
+        list_scroll,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, LAYERS_CONTENT_WIDTH, 1),
+    );
     let state = Arc::new(Mutex::new(CanvasState {
         rows: entries
             .iter()
@@ -219,13 +247,13 @@ pub fn build(
     let key_doc = doc_key.clone();
     let list_height = entries.len() as i32 * ROW_HEIGHT + HEADER_HEIGHT;
     let canvas = ui.add(
-        panel,
+        body,
         Canvas::new()
             .focusable(true)
             .accessible_name("Layers")
             .accessible_description("Layers: Up and Down choose the active layer; Space shows or hides it. The active layer is always drawn.")
             .align(Align::Top)
-            .bounds(0, 0, LAYERS_WIDTH, list_height)
+            .bounds(0, 0, LAYERS_CONTENT_WIDTH, list_height)
             .on_key(move |event| {
                 if !event.pressed {
                     return None;
@@ -326,14 +354,14 @@ pub fn build(
     ));
     let spec_doc = doc_key.clone();
     let marker_doc = doc_key.clone();
-    ui.add(
-        panel,
+    let spec_label = ui.add(
+        body,
         Label::new("Specs")
             .show_accel_char(false)
             .bounds(4, spec_row + 2, 40, 14),
     );
     let spec_slider = ui.add(
-        panel,
+        body,
         TrackBar::horizontal()
             .compact()
             .range(
@@ -359,19 +387,19 @@ pub fn build(
             }),
     );
     let spec_value = ui.add(
-        panel,
+        body,
         Label::new(format!("{spec_initial}%"))
             .show_accel_char(false)
             .bounds(94, spec_row + 2, 26, 14),
     );
-    ui.add(
-        panel,
+    let marker_label = ui.add(
+        body,
         Label::new("Markers")
             .show_accel_char(false)
             .bounds(4, marker_row + 2, 42, 14),
     );
     let marker_slider = ui.add(
-        panel,
+        body,
         TrackBar::horizontal()
             .compact()
             .range(
@@ -397,29 +425,80 @@ pub fn build(
             }),
     );
     let marker_value = ui.add(
-        panel,
+        body,
         Label::new(format!("{marker_initial}%"))
             .show_accel_char(false)
             .bounds(94, marker_row + 2, 26, 14),
     );
-    let rows = entries
-        .iter()
-        .map(|entry| LayerRow {
-            id: entry.id.clone(),
-        })
-        .collect();
     let list = LayerListUi {
-        panel,
+        scroll: list_scroll,
+        body,
         canvas,
+        spec_label,
         spec_slider,
-        marker_slider,
         spec_value,
+        marker_label,
+        marker_slider,
         marker_value,
-        rows,
         state,
     };
+    layout_layers(ui, &list, entries.len());
     draw_canvas(ui, &list);
     list
+}
+
+/// Total height of the scrolling layer column: rows, gap and both sliders.
+fn layer_list_content_height(row_count: usize) -> i32 {
+    let list_height = HEADER_HEIGHT + row_count as i32 * ROW_HEIGHT;
+    list_height + OPACITY_TOP_GAP + 2 * OPACITY_ROW_HEIGHT + 4
+}
+
+/// Places the canvas, rows and opacity controls after the layer count changes.
+fn layout_layers(ui: &mut Ui<Msg>, list: &LayerListUi, row_count: usize) {
+    let list_height = HEADER_HEIGHT + row_count as i32 * ROW_HEIGHT;
+    let spec_row = list_height + OPACITY_TOP_GAP;
+    let marker_row = spec_row + OPACITY_ROW_HEIGHT;
+    let content_height = layer_list_content_height(row_count);
+    ui[list.body].set_bounds(0, 0, LAYERS_CONTENT_WIDTH, content_height);
+    ui[list.canvas].set_bounds(0, 0, LAYERS_CONTENT_WIDTH, list_height);
+    ui[list.spec_label].set_bounds(4, spec_row + 2, 40, 14);
+    ui[list.spec_slider].set_bounds(44, spec_row + 1, 48, 16);
+    ui[list.spec_value].set_bounds(94, spec_row + 2, 26, 14);
+    ui[list.marker_label].set_bounds(4, marker_row + 2, 42, 14);
+    ui[list.marker_slider].set_bounds(44, marker_row + 1, 48, 16);
+    ui[list.marker_value].set_bounds(94, marker_row + 2, 26, 14);
+}
+
+/// Scrolls the active row into the layer column's viewport.
+fn ensure_active_visible(ui: &mut Ui<Msg>, list: &LayerListUi) {
+    let Some(rect) = ui.widget_rect(list.scroll) else {
+        return;
+    };
+    let state = list.state.lock().unwrap_or_else(|error| error.into_inner());
+    let Some(active) = state.active.as_ref() else {
+        return;
+    };
+    let Some(index) = state.rows.iter().position(|(id, _)| id == active) else {
+        return;
+    };
+    let row_count = state.rows.len();
+    drop(state);
+    let view_height = (rect.height - 4).max(1);
+    let max_scroll = (layer_list_content_height(row_count) - view_height).max(0);
+    let top = HEADER_HEIGHT + index as i32 * ROW_HEIGHT;
+    let bottom = top + ROW_HEIGHT;
+    let current = ui[list.scroll].position().y;
+    let next = if top < current {
+        top
+    } else if bottom > current + view_height {
+        bottom - view_height
+    } else {
+        current
+    }
+    .clamp(0, max_scroll);
+    if next != current {
+        ui[list.scroll].scroll_to(Point::new(0, next));
+    }
 }
 
 fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
@@ -443,7 +522,7 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
             bevel::Rect::new(
                 0,
                 0,
-                LAYERS_WIDTH,
+                LAYERS_CONTENT_WIDTH,
                 HEADER_HEIGHT + state.rows.len() as i32 * ROW_HEIGHT,
             ),
             face,
@@ -451,14 +530,17 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
         d.bold_text(bevel::Point::new(6, 4), "Layers", text);
         d.line(
             bevel::Point::new(0, HEADER_HEIGHT - 1),
-            bevel::Point::new(LAYERS_WIDTH, HEADER_HEIGHT - 1),
+            bevel::Point::new(LAYERS_CONTENT_WIDTH, HEADER_HEIGHT - 1),
             line,
         );
         for (index, (id, label)) in state.rows.iter().enumerate() {
             let y = HEADER_HEIGHT + index as i32 * ROW_HEIGHT;
             let active = state.active.as_ref() == Some(id);
             if active {
-                d.fill_rect(bevel::Rect::new(0, y, LAYERS_WIDTH, ROW_HEIGHT), highlight);
+                d.fill_rect(
+                    bevel::Rect::new(0, y, LAYERS_CONTENT_WIDTH, ROW_HEIGHT),
+                    highlight,
+                );
             }
             let visible = state.visible.get(index).copied().unwrap_or(true);
             let active_hidden = active && !visible;
@@ -515,12 +597,15 @@ pub fn refresh_rows(ui: &mut Ui<Msg>, doc: &MapDocument) {
     let Some(list) = doc.layers_ui.as_ref() else {
         return;
     };
+    let row_count = rows.len();
     {
         let mut state = list.state.lock().unwrap_or_else(|error| error.into_inner());
         state.rows = rows;
         state.visible = visible;
         state.active = Some(active);
     }
+    layout_layers(ui, list, row_count);
+    ensure_active_visible(ui, list);
     draw_canvas(ui, list);
 }
 
@@ -587,20 +672,30 @@ pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
     let Some(list) = &doc.layers_ui else {
         return;
     };
-    {
+    let active_changed = {
         let mut state = list.state.lock().unwrap_or_else(|error| error.into_inner());
-        if state.rows.len() != list.rows.len() {
+        if state.rows.is_empty() {
             return;
         }
-        for (index, row) in list.rows.iter().enumerate() {
-            let visible = is_visible(doc, &row.id);
+        let row_len = state.rows.len();
+        if state.visible.len() != row_len {
+            state.visible.resize(row_len, true);
+        }
+        let rows: Vec<LayerId> = state.rows.iter().map(|(id, _)| id.clone()).collect();
+        for (index, id) in rows.iter().enumerate() {
+            let visible = is_visible(doc, id);
             if let Some(slot) = state.visible.get_mut(index) {
                 *slot = visible;
             }
         }
-        if state.active.as_ref() != Some(&doc.edit.active_layer) {
+        let changed = state.active.as_ref() != Some(&doc.edit.active_layer);
+        if changed {
             state.active = Some(doc.edit.active_layer.clone());
         }
+        changed
+    };
+    if active_changed {
+        ensure_active_visible(ui, list);
     }
     let spec = i32::from(doc.spec_opacity.clamp(
         eostudio_render::map::OPACITY_MIN,
@@ -627,6 +722,47 @@ pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
     draw_canvas(ui, list);
 }
 
+/// Follows a layer from the previous schema to the new one across key renames.
+fn follow_layer(
+    old_entries: &[LayerEntry],
+    new_entries: &[LayerEntry],
+    old_id: &LayerId,
+) -> Option<LayerId> {
+    if new_entries.iter().any(|entry| &entry.id == old_id) {
+        return Some(old_id.clone());
+    }
+    let old = old_entries.iter().find(|entry| &entry.id == old_id)?;
+    new_entries
+        .iter()
+        .find(|entry| entry.kind == old.kind && entry.label == old.label)
+        .or_else(|| {
+            new_entries.iter().find(|entry| {
+                entry.kind == old.kind
+                    && entry.index == old.index
+                    && !old_entries.iter().any(|known| known.id == entry.id)
+            })
+        })
+        .map(|entry| entry.id.clone())
+}
+
+fn transfer_layer_key(
+    map: &mut std::collections::HashMap<String, bool>,
+    old_entries: &[LayerEntry],
+    new_entries: &[LayerEntry],
+) {
+    for old in old_entries {
+        let Some(new_id) = follow_layer(old_entries, new_entries, &old.id) else {
+            continue;
+        };
+        if new_id == old.id || map.contains_key(new_id.key()) {
+            continue;
+        }
+        if let Some(value) = map.remove(old.id.key()) {
+            map.insert(new_id.key().to_owned(), value);
+        }
+    }
+}
+
 /// Syncs visibility keys after the entity-layer definitions are known.
 pub fn ensure_state(
     doc: &mut MapDocument,
@@ -634,42 +770,86 @@ pub fn ensure_state(
     view: &crate::map_doc::MapViewState,
     map: Option<&CoreMapDocument>,
 ) {
+    let old_entries = doc.layer_entries.clone();
+    let old_active = doc.edit.active_layer.clone();
     let entries = layer_entries(schema, map);
+    let initial = doc.edit.graphic_hidden.is_empty()
+        && doc.edit.grid_visible.is_empty()
+        && doc.edit.entity_visible.is_empty();
+    transfer_layer_key(&mut doc.edit.graphic_hidden, &old_entries, &entries);
+    transfer_layer_key(&mut doc.edit.grid_visible, &old_entries, &entries);
+    transfer_layer_key(&mut doc.edit.entity_visible, &old_entries, &entries);
     doc.layer_entries = entries.clone();
-    let Some(map) = &schema.map else {
+    let Some(map_schema) = &schema.map else {
         return;
     };
-    if doc.layers.len() < map.graphic_layers.len() {
-        doc.layers.resize(map.graphic_layers.len(), true);
+    let mut graphic_visible = Vec::with_capacity(map_schema.graphic_layers.len());
+    for (index, def) in map_schema.graphic_layers.iter().enumerate() {
+        let visible = match doc.edit.graphic_hidden.get(&def.key) {
+            Some(hidden) => !*hidden,
+            None => {
+                let visible = if initial {
+                    view.layer_visible(index)
+                } else {
+                    true
+                };
+                doc.edit.graphic_hidden.insert(def.key.clone(), !visible);
+                visible
+            }
+        };
+        graphic_visible.push(visible);
     }
-    for (index, def) in map.graphic_layers.iter().enumerate() {
-        doc.edit
-            .graphic_hidden
-            .entry(def.key.clone())
-            .or_insert(!view.layer_visible(index));
-    }
-    for (index, def) in map.grid_layers.iter().enumerate() {
+    doc.layers = graphic_visible;
+    for (index, def) in map_schema.grid_layers.iter().enumerate() {
+        if doc.edit.grid_visible.contains_key(&def.key) {
+            continue;
+        }
         let visible = if def.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC) {
-            view.show_specs
-        } else {
+            if initial {
+                view.show_specs
+            } else {
+                doc.show_specs
+            }
+        } else if initial {
             view.grid_layer_visible(index)
+        } else {
+            true
         };
         doc.edit.grid_visible.insert(def.key.clone(), visible);
     }
-    for (index, def) in map.entity_layers.iter().enumerate() {
+    for (index, def) in map_schema.entity_layers.iter().enumerate() {
+        if doc.edit.entity_visible.contains_key(&def.key) {
+            continue;
+        }
         let visible = match def.role.as_deref() {
-            Some("npc_spawn") => view.show_npcs,
-            Some("item_spawn") => view.show_items,
-            _ => view.entity_layer_visible(index),
+            Some("npc_spawn") => {
+                if initial {
+                    view.show_npcs
+                } else {
+                    doc.show_npcs
+                }
+            }
+            Some("item_spawn") => {
+                if initial {
+                    view.show_items
+                } else {
+                    doc.show_items
+                }
+            }
+            _ if initial => view.entity_layer_visible(index),
+            _ => true,
         };
         doc.edit.entity_visible.insert(def.key.clone(), visible);
     }
-    if entries
+    if let Some(active) = follow_layer(&old_entries, &entries, &old_active)
+        && entries.iter().any(|entry| entry.id == active)
+    {
+        doc.edit.active_layer = active;
+    } else if !entries
         .iter()
         .any(|entry| entry.id == doc.edit.active_layer)
+        && let Some(first) = entries.first()
     {
-        // keep the current active layer
-    } else if let Some(first) = entries.first() {
         doc.edit.active_layer = first.id.clone();
     }
 }

@@ -112,7 +112,128 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
         let spec = (r.id - SPEC_MARKER_BASE) as i32;
         return Some(Arc::new(spec_art(spec, map_schema)));
     }
+    if r.id >= eostudio_render::map::ENTITY_MARKER_BASE
+        && r.id <= eostudio_render::map::ENTITY_MARKER_BASE + 255
+    {
+        let index = (r.id - eostudio_render::map::ENTITY_MARKER_BASE) as usize;
+        let schema = map_schema.cloned().or_else(|| {
+            eostudio_core::schema::presets::load_table(
+                eostudio_core::schema::presets::DEFAULT_PRESET,
+                "maps",
+            )
+        })?;
+        let layer = schema.map.as_ref()?.entity_layers.get(index)?;
+        let color = layer
+            .marker_color
+            .as_deref()
+            .and_then(parse_hex_rgb)
+            .unwrap_or([0xe0, 0xa0, 0x30]);
+        let glyph = layer
+            .marker_glyph
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                layer
+                    .label
+                    .chars()
+                    .find(|ch| ch.is_ascii_alphanumeric())
+                    .unwrap_or('?')
+                    .to_string()
+            });
+        return Some(Arc::new(entity_marker_art(color, &glyph)));
+    }
     None
+}
+
+/// Preview picture for one object marker, matching the marker drawn on the map.
+pub(crate) fn entity_marker_image(color: &str, glyph: &str) -> Option<bevel::Image> {
+    let color = parse_hex_rgb(color).unwrap_or([0xe0, 0xa0, 0x30]);
+    let mut art = entity_marker_art(color, glyph);
+    for pixel in art.pixels.as_chunks_mut::<4>().0 {
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            pixel[3] = 0;
+        }
+    }
+    bevel::Image::from_rgba(art.width, art.height, art.pixels).ok()
+}
+
+fn parse_hex_rgb(text: &str) -> Option<[u8; 3]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&hex[0..2], 16).ok()?,
+        u8::from_str_radix(&hex[2..4], 16).ok()?,
+        u8::from_str_radix(&hex[4..6], 16).ok()?,
+    ])
+}
+
+fn scale_rgba_nearest(source: &Rgba8, width: u32, height: u32) -> Rgba8 {
+    let mut out = Rgba8::filled(width, height, [0, 0, 0, 255]);
+    if source.width == 0 || source.height == 0 {
+        return out;
+    }
+    for y in 0..height {
+        let sy = (u64::from(y) * u64::from(source.height) / u64::from(height)) as u32;
+        for x in 0..width {
+            let sx = (u64::from(x) * u64::from(source.width) / u64::from(width)) as u32;
+            if let Some(pixel) = source.pixel(sx, sy) {
+                out.set_pixel(x, y, pixel);
+            }
+        }
+    }
+    out
+}
+
+/// A coloured diamond marker with the layer's letter, or a built-in map glyph
+/// scaled to a marker-sized tile.
+fn entity_marker_art(color: [u8; 3], glyph: &str) -> Rgba8 {
+    if eostudio_render::map::is_builtin_symbol(glyph) {
+        let source = eostudio_render::map::symbol_bitmap(color, glyph);
+        return scale_rgba_nearest(&source, 32, 16);
+    }
+    let glyph = glyph.chars().next().unwrap_or('?');
+    let mut image = Rgba8::filled(24, 20, [0, 0, 0, 255]);
+    for y in 0..20i32 {
+        for x in 0..24i32 {
+            let dx = ((2 * x + 1) - 24).abs();
+            let dy = ((2 * y + 1) - 20).abs();
+            let metric = dx + 3 * dy;
+            if metric > 42 {
+                continue;
+            }
+            let pixel = if metric >= 35 {
+                [
+                    color[0].saturating_sub(60),
+                    color[1].saturating_sub(60),
+                    color[2].saturating_sub(60),
+                ]
+            } else {
+                color
+            };
+            image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    let rows = glyph_rows(glyph);
+    for (row_index, row) in rows.iter().enumerate() {
+        for (col_index, bit) in row.bytes().enumerate() {
+            if bit != b'1' {
+                continue;
+            }
+            for sy in 0..2 {
+                for sx in 0..2 {
+                    let x = 9 + col_index as i32 * 2 + sx;
+                    let y = 4 + row_index as i32 * 2 + sy;
+                    if (0..24).contains(&x) && (0..20).contains(&y) {
+                        image.set_pixel(x as u32, y as u32, [255, 255, 255, 255]);
+                    }
+                }
+            }
+        }
+    }
+    image
 }
 
 /// 64x32 isometric tile diamond filled with one overlay colour (drawn with an

@@ -82,6 +82,18 @@ impl MusicNames {
     /// default `Track N` names.
     pub fn load(project_root: &Path) -> Result<Self, String> {
         let path = project_root.join(MUSIC_FILE);
+        let root_text = project_root.to_string_lossy();
+        let path_text = path.to_string_lossy();
+        if eostudio_core::project::path_is_outside(
+            &eostudio_core::project::NativeFs,
+            &root_text,
+            &path_text,
+        ) {
+            return Err(format!(
+                "{MUSIC_FILE}: {}",
+                eostudio_core::project::OUTSIDE_LINK_MESSAGE
+            ));
+        }
         match std::fs::read_to_string(&path) {
             Ok(text) => Self::parse(&text).map_err(|error| format!("{MUSIC_FILE}: {error}")),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -404,7 +416,7 @@ pub fn collect_leads(
                     continue;
                 }
                 records.push(LeadEntry {
-                    kind: crate::display::table_title(table),
+                    kind: crate::display::table_title_in(Some(project), table),
                     name: crate::display::record_name_opt(Some(project), table, key),
                     tile,
                     target: LeadTarget::Record {

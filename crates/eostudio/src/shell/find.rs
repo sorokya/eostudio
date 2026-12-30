@@ -10,6 +10,8 @@ use bevel::{
     Align, Anchors, Bevel, Canvas, CheckBox, Column, Edit, Handle, Image, ImageList, Label,
     ListGroup, ListItem, ListView, ListViewStyle, Panel, TimerId, Ui,
 };
+use eostudio::icons::Icon;
+use eostudio::table_icons::table_icon_kind_in;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbReady, ThumbService, record_icon};
 use eostudio_core::edit::FieldPath;
 use eostudio_core::project::{Fs, NativeFs, Project};
@@ -41,90 +43,23 @@ pub struct FindWidgets {
     pub list: Handle<ListView<Msg>>,
 }
 
-/// Generic table icons always present at the start of the results image list.
+/// The base image list holds every application icon in `Icon::ALL` order.
 #[derive(Clone, Copy)]
-struct GenericIcons {
-    items: usize,
-    npcs: usize,
-    spells: usize,
-    classes: usize,
-    shops: usize,
-    inns: usize,
-    skill_masters: usize,
-    drops: usize,
-    talk: usize,
-    maps: usize,
-    quests: usize,
-    graphics: usize,
-    strings: usize,
-    help: usize,
-    schemas: usize,
-    default: usize,
-}
+struct GenericIcons;
 
 impl GenericIcons {
-    fn index(self, table: &str) -> usize {
-        match table {
-            "items" => self.items,
-            "npcs" => self.npcs,
-            "spells" => self.spells,
-            "classes" => self.classes,
-            "shops" => self.shops,
-            "inns" => self.inns,
-            "skill_masters" => self.skill_masters,
-            "drops" => self.drops,
-            "talk" => self.talk,
-            "maps" => self.maps,
-            "quests" => self.quests,
-            "graphics" | "gfx" => self.graphics,
-            "strings" | "client_strings" => self.strings,
-            "help" | "help_pages" => self.help,
-            "schemas" | "schema" => self.schemas,
-            _ => self.default,
-        }
+    fn index(self, icon: Icon) -> usize {
+        let _ = self;
+        icon as usize
     }
 }
 
 fn base_images() -> (ImageList, GenericIcons) {
     let mut images = ImageList::new(16, 16);
-    let mut add = |table: &str| images.add(&eostudio::table_icons::table_icon(table));
-    let items = add("items");
-    let npcs = add("npcs");
-    let spells = add("spells");
-    let classes = add("classes");
-    let shops = add("shops");
-    let inns = add("inns");
-    let skill_masters = add("skill_masters");
-    let drops = add("drops");
-    let talk = add("talk");
-    let maps = add("maps");
-    let quests = add("quests");
-    let graphics = add("graphics");
-    let strings = add("strings");
-    let help = add("help");
-    let schemas = add("schemas");
-    let default = add("");
-    (
-        images,
-        GenericIcons {
-            items,
-            npcs,
-            spells,
-            classes,
-            shops,
-            inns,
-            skill_masters,
-            drops,
-            talk,
-            maps,
-            quests,
-            graphics,
-            strings,
-            help,
-            schemas,
-            default,
-        },
-    )
+    for icon in Icon::ALL {
+        images.add(&eostudio::icons::image(*icon));
+    }
+    (images, GenericIcons)
 }
 
 #[derive(Debug, Clone)]
@@ -340,7 +275,8 @@ impl FindState {
                         return index;
                     }
                 }
-                self.generics.index(table)
+                self.generics
+                    .index(table_icon_kind_in(Some(project), table))
             }
             SearchLocation::Attached {
                 table,
@@ -366,12 +302,13 @@ impl FindState {
                         return index;
                     }
                 }
-                self.generics.index(table)
+                self.generics
+                    .index(table_icon_kind_in(Some(project), table))
             }
-            SearchLocation::Map { .. } => self.generics.maps,
-            SearchLocation::ClientText { .. } => self.generics.strings,
-            SearchLocation::HelpPage { .. } => self.generics.help,
-            SearchLocation::Quest { .. } => self.generics.quests,
+            SearchLocation::Map { .. } => self.generics.index(Icon::Maps),
+            SearchLocation::ClientText { .. } => self.generics.index(Icon::Strings),
+            SearchLocation::HelpPage { .. } => self.generics.index(Icon::HelpPages),
+            SearchLocation::Quest { .. } => self.generics.index(Icon::Quests),
         }
     }
 
@@ -430,7 +367,9 @@ impl FindState {
                 });
                 view_rows.push(result_index);
             }
-            groups.push(ListGroup::new(format!("{} ({count})", group_title(&group))).items(count));
+            groups.push(
+                ListGroup::new(format!("{} ({count})", group_title(&group, project))).items(count),
+            );
         }
         self.group_count = groups.len();
         self.view_rows = view_rows;
@@ -600,18 +539,14 @@ fn find_column_widths(usable: i32) -> [i32; 2] {
     [result, matched]
 }
 
-fn group_title(group: &SearchGroup) -> String {
+fn group_title(group: &SearchGroup, project: &Project) -> String {
     match group {
-        SearchGroup::Table(table) => table_title(table),
+        SearchGroup::Table(table) => crate::display::table_title_in(Some(project), table),
         SearchGroup::Map => "Maps".to_owned(),
         SearchGroup::ClientText => "Client Strings".to_owned(),
         SearchGroup::Help => "Help Pages".to_owned(),
         SearchGroup::Quest => "Quests".to_owned(),
     }
-}
-
-fn table_title(table: &str) -> String {
-    crate::display::table_title(table)
 }
 
 /// A short plain-text snippet around the first match (the match is shown as-is;

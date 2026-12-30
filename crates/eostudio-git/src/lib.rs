@@ -7,9 +7,11 @@
 
 pub mod diff;
 pub mod error;
+pub mod lfs;
 pub mod map_diff;
 pub mod project;
 pub mod repo;
+pub mod safety;
 
 pub use diff::{
     DiffSide, EditStatus, FieldChange, FileChange, RecordDiff, SemanticDiff, SemanticFileDiff,

@@ -337,8 +337,8 @@ pub fn survey_server(files: &[InputFile]) -> ServerSurvey {
                 if let Some(table) = vanilla::table_for_path(&path) {
                     server_pubs.push(probe_schema(
                         &path,
-                        format_for_table(table),
-                        table,
+                        format_for_table(&table),
+                        &table,
                         &file.bytes,
                         &schemas,
                     ));
@@ -353,8 +353,8 @@ pub fn survey_server(files: &[InputFile]) -> ServerSurvey {
                 if let Some(table) = vanilla::table_for_path(&path) {
                     pubs.push(probe_schema(
                         &path,
-                        format_for_table(table),
-                        table,
+                        format_for_table(&table),
+                        &table,
                         &file.bytes,
                         &schemas,
                     ));
@@ -565,7 +565,13 @@ pub fn survey_client(client_files: &[InputFile], server_files: &[InputFile]) -> 
                 || is_split_pub(name, "dat", ".ecf")
             {
                 vanilla::table_for_path(&path).map(|table| {
-                    probe_schema(&path, format_for_table(table), table, &file.bytes, &schemas)
+                    probe_schema(
+                        &path,
+                        format_for_table(&table),
+                        &table,
+                        &file.bytes,
+                        &schemas,
+                    )
                 })
             } else {
                 None

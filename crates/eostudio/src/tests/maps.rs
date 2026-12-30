@@ -1566,11 +1566,11 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
         let mapdoc = m47_v1_map_doc(&h, &doc).expect("map document open");
         let layers = mapdoc.layers_ui.as_ref().expect("layer list");
         assert!(
-            layers.rows.len() >= definitions.len(),
+            mapdoc.layer_entries.len() >= definitions.len(),
             "every schema graphic layer has a layer-list row"
         );
         assert_eq!(
-            layers.rows[extra_index].id,
+            mapdoc.layer_entries[extra_index].id,
             LayerId::Graphic("extra".to_owned())
         );
         let rect = h.widget_rect(layers.canvas).expect("layer canvas visible");

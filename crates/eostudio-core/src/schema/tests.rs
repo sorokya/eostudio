@@ -5,7 +5,16 @@ const SCHEMA_DOC: &str = include_str!("../../../../docs/schema.md");
 const KNOWN_TABLES: &[&str] = &["shops", "items", "classes", "spells", "npcs", "maps"];
 
 fn parse(source: &str, known_tables: &[&str]) -> Result<Schema, SchemaErrors> {
-    Schema::parse("test.toml", source, known_tables)
+    let file = toml::from_str::<toml::Value>(source)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("table")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        })
+        .map_or_else(|| "test.toml".to_owned(), |table| format!("{table}.toml"));
+    Schema::parse(&file, source, known_tables)
 }
 
 fn errors(source: &str, known_tables: &[&str]) -> Vec<SchemaError> {
@@ -3619,4 +3628,499 @@ file = "dat005"
     let text = errors.to_string();
     assert!(text.contains("string_groups[0].layout"), "{text}");
     assert!(text.contains("lines or pairs"), "{text}");
+}
+
+#[test]
+fn graphic_role_file_names_must_be_graphics_libraries() {
+    let source = r#"
+table = "pets"
+
+[[fields]]
+name = "picture"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:../gfx021"]
+"#;
+    let errors = Schema::parse("schema/pets.toml", source, &["pets"])
+        .expect_err("path-like graphic file must be rejected");
+    let error = errors
+        .iter()
+        .find(|error| error.kind.name() == "invalid_graphic_file")
+        .expect("invalid graphic file error");
+    assert_eq!(error.path, "fields.picture.roles[0]");
+    assert_eq!(error.line, Some(10));
+    assert!(error.column.is_some(), "{error:?}");
+    assert!(error.to_string().contains("../gfx021"), "{error}");
+
+    let valid = source.replace("../gfx021", "gfx021");
+    Schema::parse("schema/pets.toml", &valid, &["pets"]).expect("gfx021 role parses");
+}
+
+#[test]
+fn schema_rejects_unsafe_table_names_and_file_name_mismatches() {
+    let long = format!("a{}", "b".repeat(64));
+    for table in [
+        "../pets",
+        ".git",
+        "con",
+        "nul",
+        "com1",
+        "lpt9",
+        "Pets",
+        "pet-toys",
+        "1pets",
+        "",
+        long.as_str(),
+    ] {
+        let source = format!("table = {}\n", toml::Value::String(table.to_owned()));
+        let file = format!("schema/{}.toml", table);
+        let errors = Schema::parse(&file, &source, &[table])
+            .expect_err(&format!("table {table:?} must be rejected"));
+        let text = errors.to_string();
+        assert!(
+            text.contains("invalid table name") || text.contains("table name"),
+            "{table:?}: {text}"
+        );
+        assert!(
+            errors.iter().any(|error| error.line.is_some()
+                && error.column.is_some()
+                && error.path == "table"),
+            "{table:?}: {errors:?}"
+        );
+    }
+    let errors = Schema::parse("schema/items.toml", "table = \"pets\"\n", &["pets"])
+        .expect_err("mismatched schema file name");
+    let error = errors
+        .iter()
+        .find(|error| error.kind.name() == "table_file_name_mismatch")
+        .expect("mismatch error");
+    assert_eq!(error.file, "schema/items.toml");
+    assert_eq!(error.line, Some(1));
+    assert!(error.column.is_some(), "{error:?}");
+    assert!(error.to_string().contains("pets"), "{error}");
+    assert!(error.to_string().contains("items"), "{error}");
+
+    let bad_string = r#"
+table = "strings"
+[[string_tables]]
+file = "CON"
+title = "Bad"
+encoding = "plain"
+layout = "lines"
+"#;
+    let errors =
+        Schema::parse("schema/strings.toml", bad_string, &[]).expect_err("bad string file stem");
+    let text = errors.to_string();
+    assert!(text.contains("string_tables[0].file"), "{text}");
+    assert!(text.contains("lowercase"), "{text}");
+}
+
+#[test]
+fn table_labels_icons_files_splits_and_builds_parse_and_round_trip() {
+    let source = r#"
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+description = "Pet records."
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 900
+builds = ["server", "client", "eoserv", "deep"]
+eof = true
+magic = ""
+"#;
+    let source = source.replace("magic = \"\"\n", "");
+    let schema = Schema::parse("schema/pets.toml", &source, &["pets"]).expect("pets schema");
+    assert_eq!(schema.label.as_deref(), Some("Pets"));
+    assert_eq!(schema.singular.as_deref(), Some("Pet"));
+    assert_eq!(schema.icon.as_deref(), Some("npcs"));
+    let layout = schema.layout("vanilla").expect("vanilla layout");
+    assert_eq!(layout.file.as_deref(), Some("pub/dpt001.epf"));
+    assert_eq!(layout.split, Some(900));
+    assert!(layout.eof);
+    assert_eq!(
+        layout.builds.as_deref(),
+        Some(
+            &[
+                super::BuildKind::Server,
+                super::BuildKind::Client,
+                super::BuildKind::Eoserv,
+                super::BuildKind::Deep,
+            ][..]
+        )
+    );
+    let written = schema.to_toml();
+    assert!(written.contains("label = \"Pets\""), "{written}");
+    assert!(written.contains("singular = \"Pet\""), "{written}");
+    assert!(written.contains("icon = \"npcs\""), "{written}");
+    assert!(written.contains("file = \"pub/dpt001.epf\""), "{written}");
+    assert!(written.contains("split = 900"), "{written}");
+    assert!(
+        written.contains("builds = [\"server\", \"client\", \"eoserv\", \"deep\"]"),
+        "{written}"
+    );
+    assert!(written.contains("eof = true"), "{written}");
+    let reparsed = Schema::parse("schema/pets.toml", &written, &["pets"]).expect("reparse");
+    assert_eq!(reparsed.label, schema.label);
+    assert_eq!(reparsed.singular, schema.singular);
+    assert_eq!(reparsed.icon, schema.icon);
+    assert_eq!(reparsed.layout("vanilla").unwrap().file, layout.file);
+    assert_eq!(reparsed.layout("vanilla").unwrap().split, layout.split);
+    assert_eq!(reparsed.layout("vanilla").unwrap().builds, layout.builds);
+    assert!(reparsed.layout("vanilla").unwrap().eof);
+    assert_eq!(reparsed.to_toml(), written);
+}
+
+#[test]
+fn built_in_table_can_be_renamed_on_screen() {
+    let source = r#"
+table = "items"
+label = "Gear"
+singular = "Gear Item"
+icon = "shops"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+
+[layouts.vanilla]
+"#;
+    let schema = Schema::parse("schema/items.toml", source, &["items"]).expect("renamed items");
+    assert_eq!(schema.label.as_deref(), Some("Gear"));
+    assert_eq!(schema.singular.as_deref(), Some("Gear Item"));
+    assert_eq!(schema.icon.as_deref(), Some("shops"));
+    // Missing file/split/builds keep built-in defaults.
+    let entry = super::file_for_build(&schema, super::BuildKind::Server).expect("legacy file");
+    assert_eq!(entry.file, "pub/dat001.eif");
+    assert_eq!(entry.split, Some(900));
+    assert_eq!(entry.part_path(2), "pub/dat002.eif");
+}
+
+#[test]
+fn schema_file_validation_reports_line_column_and_rejects_unsafe_and_built_in_paths() {
+    let base = |file: &str| {
+        let quoted = toml::Value::String(file.to_owned()).to_string();
+        format!(
+            "table = \"pets\"\n\n[[fields]]\nname = \"name\"\ntype = \"string\"\nmax_length = 8\n\n[layouts.vanilla]\nfile = {quoted}\n"
+        )
+    };
+    for (file, needle) in [
+        ("../pets.epf", "`..`"),
+        ("/pub/pets.epf", "absolute"),
+        ("C:/pub/pets.epf", "drive"),
+        ("pub/CON.txt", "Windows device"),
+        ("pub/dat001.eif", "built-in"),
+        ("eostudio.toml", "project file"),
+        ("ids.lock.toml", "project file"),
+        ("maps/00001.emf", "map files"),
+        ("quests/00001.txt", "quest files"),
+    ] {
+        let source = base(file);
+        let errors = Schema::parse("schema/pets.toml", &source, &["pets"])
+            .expect_err(&format!("{file} must be rejected"));
+        let text = errors.to_string();
+        assert!(
+            text.contains("schema/pets.toml:") && text.contains("layouts.vanilla.file"),
+            "{file}: {text}"
+        );
+        assert!(
+            text.to_lowercase().contains(&needle.to_lowercase()),
+            "{file}: {text}"
+        );
+        assert!(
+            errors[0].line.is_some() && errors[0].column.is_some(),
+            "{file}: {text}"
+        );
+    }
+}
+
+#[test]
+fn schema_file_paths_reject_hidden_git_spellings_and_non_printable_names() {
+    let base = |file: &str| {
+        let quoted = toml::Value::String(file.to_owned()).to_string();
+        format!(
+            "table = \"pets\"\n\n[[fields]]\nname = \"name\"\ntype = \"string\"\nmax_length = 8\n\n[layouts.vanilla]\nfile = {quoted}\n"
+        )
+    };
+    for file in [
+        ".git/config",
+        "pub/.git/config",
+        "pub/.hidden.epf",
+        "pub/pets.epf.",
+        "pub/pets.epf ",
+        "pub /pets.epf",
+        "PUB/.GIT/config",
+        "pub/GIT~1/config",
+        "pub/git~1.epf",
+        "pub/.g\u{200b}it/config",
+        "pub/pet\u{1}.epf",
+        "pub/pet\u{7f}.epf",
+        "pub/pet\u{200b}.epf",
+        "pub/pet\u{202e}.epf",
+        "pub/pet\n.epf",
+        "pub/pet\u{e000}.epf",
+    ] {
+        let source = base(file);
+        let errors = Schema::parse("schema/pets.toml", &source, &["pets"])
+            .expect_err(&format!("{file:?} must be rejected"));
+        let text = errors.to_string();
+        assert!(
+            text.contains("schema/pets.toml:") && text.contains("layouts.vanilla.file"),
+            "{file:?}: {text}"
+        );
+        assert!(
+            errors[0].line.is_some() && errors[0].column.is_some(),
+            "{file:?}: {text}"
+        );
+    }
+    for file in ["pub/dpt001.epf", "pub/p\u{eb}ts001.epf"] {
+        let source = base(file);
+        Schema::parse("schema/pets.toml", &source, &["pets"])
+            .unwrap_or_else(|errors| panic!("{file:?} should be accepted: {errors}"));
+    }
+}
+
+#[test]
+fn schema_rejects_unknown_icon_build_split_and_reserved_table_name() {
+    let icon = Schema::parse(
+        "schema/pets.toml",
+        "table = \"pets\"\nicon = \"no_such_icon\"\n",
+        &["pets"],
+    )
+    .expect_err("unknown icon");
+    assert!(
+        icon.to_string().contains("unknown icon `no_such_icon`"),
+        "{icon}"
+    );
+    assert!(icon[0].line.is_some() && icon[0].column.is_some());
+
+    let builds = Schema::parse(
+        "schema/pets.toml",
+        "table = \"pets\"\n[layouts.vanilla]\nfile = \"pub/dpt001.epf\"\nbuilds = [\"server\", \"phone\"]\n",
+        &["pets"],
+    )
+    .expect_err("unknown build");
+    assert!(
+        builds.to_string().contains("unknown build `phone`"),
+        "{builds}"
+    );
+
+    let split = Schema::parse(
+        "schema/pets.toml",
+        "table = \"pets\"\n[layouts.vanilla]\nfile = \"pub/dpt001.epf\"\nsplit = 0\n",
+        &["pets"],
+    )
+    .expect_err("split zero");
+    assert!(
+        split.to_string().contains("invalid split size 0"),
+        "{split}"
+    );
+
+    let table = Schema::parse("schema/gfx.toml", "table = \"gfx\"\n", &["gfx"])
+        .expect_err("reserved folder");
+    assert!(
+        table.to_string().contains("clashes with a project folder"),
+        "{table}"
+    );
+    assert!(table[0].line.is_some() && table[0].column.is_some());
+}
+
+#[test]
+fn file_map_matches_parts_and_keeps_legacy_built_in_files() {
+    let legacy = super::presets::load("0.3.x");
+    let map = super::FileMap::from_schemas(legacy.iter());
+    let items = map
+        .classify_for_build("pub/dat002.eif", super::BuildKind::Server)
+        .expect("split part 2");
+    assert_eq!(items.table, "items");
+    assert_eq!(items.part, 2);
+    assert_eq!(items.path, "pub/dat002.eif");
+    let deep = map
+        .classify_for_build("PUB/SERV_SHOPS.EPF", super::BuildKind::Deep)
+        .expect("deep shops");
+    assert_eq!(deep.table, "shops");
+    assert_eq!(deep.layout, "deep");
+    let shop_vanilla = map
+        .classify_for_build("pub/dts001.esf", super::BuildKind::Server)
+        .expect("vanilla shops");
+    assert_eq!(shop_vanilla.table, "shops");
+    assert_eq!(shop_vanilla.layout, "vanilla");
+
+    let custom = Schema::parse(
+        "schema/pets.toml",
+        r#"
+table = "pets"
+[[fields]]
+name = "name"
+type = "string"
+max_length = 8
+[[fields]]
+name = "owner_id"
+type = "int"
+min = 0
+max = 64008
+roles = ["ref"]
+ref = "npcs"
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 2
+builds = ["server", "client"]
+"#,
+        &["pets", "npcs"],
+    )
+    .expect("custom pets");
+    let map = super::FileMap::from_schemas([&custom]);
+    assert_eq!(
+        map.classify_for_build("pub/dpt001.epf", super::BuildKind::Server)
+            .unwrap()
+            .part,
+        1
+    );
+    let part = map
+        .classify_for_build("pub/dpt002.epf", super::BuildKind::Server)
+        .unwrap();
+    assert_eq!(part.table, "pets");
+    assert_eq!(part.part, 2);
+    assert!(
+        map.classify_for_build("pub/dpt001.epf", super::BuildKind::Deep)
+            .is_none()
+    );
+}
+
+fn odd_maps_source() -> String {
+    let source = super::presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .expect("maps preset")
+        .1;
+    let source = source.replacen("color = \"#8a8f98\"", "color = \"#fff\"", 1);
+    let source = source.replacen("glyph = \"wall\"", "glyph = \"my-wall\"", 1);
+    let source = source.replacen(
+        "[enum_attrs.MusicControl.finish_play_repeat]\nlabel = \"Finish, Repeat\"",
+        "[enum_attrs.MusicControl.finish_play_repeat]\nlabel = \"Finish, Repeat\"\ncolor = \"gray\"\nglyph = \"\"",
+        1,
+    );
+    let source = source.replacen(
+        "# Grid layers: the tile-spec grid.",
+        "[[map.graphic_layers]]\nkey = \"My Picture!\"\nlabel = \"Odd Picture\"\ngfx = \"gfx003\"\npass = \"row\"\nanchor = \"top_left\"\n\n# Grid layers: the tile-spec grid.",
+        1,
+    );
+    let source = source.replacen(
+        "[[map.grid_layers]]\nkey = \"specs\"",
+        "[[map.grid_layers]]\nkey = \"My Grid!\"\nlabel = \"Odd Grid\"\nenum = \"TileSpec\"\nfield = \"odd_tile_spec\"\n\n[[map.grid_layers]]\nkey = \"specs\"",
+        1,
+    );
+    source.replacen(
+        "[[map.entity_layers]]\nkey = \"spawns\"",
+        "[[map.entity_layers]]\nkey = \"My Objects!\"\nlabel = \"Odd Objects\"\nstack = false\nrow_grouped = false\n\n[[map.entity_layers]]\nkey = \"spawns\"",
+        1,
+    )
+}
+
+#[test]
+fn old_odd_map_keys_and_enum_attrs_load_and_round_trip() {
+    let source = odd_maps_source();
+    let schema = Schema::parse("schema/maps.toml", &source, super::presets::TABLE_NAMES)
+        .expect("0.1.0 odd values still load");
+    let map = schema.map.as_ref().expect("map schema");
+    assert!(
+        map.graphic_layers
+            .iter()
+            .any(|layer| layer.key == "My Picture!")
+    );
+    assert!(map.grid_layers.iter().any(|layer| layer.key == "My Grid!"));
+    assert!(
+        map.entity_layers
+            .iter()
+            .any(|layer| layer.key == "My Objects!")
+    );
+    assert_eq!(
+        schema.enum_attr_str("TileSpec", "wall", "color"),
+        Some("#fff")
+    );
+    assert_eq!(
+        schema.enum_attr_str("TileSpec", "wall", "glyph"),
+        Some("my-wall")
+    );
+    assert_eq!(
+        schema.enum_attr_str("MusicControl", "finish_play_repeat", "color"),
+        Some("gray")
+    );
+    assert_eq!(
+        schema.enum_attr_str("MusicControl", "finish_play_repeat", "glyph"),
+        Some("")
+    );
+    let written = schema.to_toml();
+    assert!(written.contains("key = \"My Picture!\""), "{written}");
+    assert!(written.contains("key = \"My Grid!\""), "{written}");
+    assert!(written.contains("key = \"My Objects!\""), "{written}");
+    assert!(written.contains("color = \"#fff\""), "{written}");
+    assert!(written.contains("glyph = \"my-wall\""), "{written}");
+    assert!(written.contains("color = \"gray\""), "{written}");
+    assert!(written.contains("glyph = \"\""), "{written}");
+    let reparsed = Schema::parse("schema/maps.toml", &written, super::presets::TABLE_NAMES)
+        .expect("canonical odd schema reparses");
+    assert_eq!(reparsed.to_toml(), written);
+
+    let long = "a".repeat(65);
+    for bad in ["../x", long.as_str(), ""] {
+        let odd = source.replacen("key = \"My Picture!\"", &format!("key = \"{bad}\""), 1);
+        assert_ne!(odd, source);
+        let schema = Schema::parse("schema/maps.toml", &odd, super::presets::TABLE_NAMES)
+            .unwrap_or_else(|errors| panic!("old layer key {bad:?} loads: {errors}"));
+        assert!(schema.to_toml().contains(&format!("key = \"{bad}\"")));
+    }
+}
+
+#[test]
+fn map_marker_keys_reject_bad_values_with_line_numbers() {
+    let source = super::presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .expect("maps preset")
+        .1;
+    let bad_color = source.replacen(
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"",
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"\nmarker_color = \"not-a-color\"",
+        1,
+    );
+    assert_ne!(bad_color, source);
+    let errors = Schema::parse("schema/maps.toml", &bad_color, super::presets::TABLE_NAMES)
+        .expect_err("bad marker color");
+    let error = errors
+        .iter()
+        .find(|error| error.path.ends_with(".marker_color"))
+        .unwrap_or_else(|| panic!("missing marker_color error: {errors}"));
+    assert!(error.kind.to_string().contains("#rrggbb"), "{error}");
+    assert!(error.line.is_some() && error.column.is_some(), "{error}");
+
+    let bad_glyph = source.replacen(
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"",
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"\nmarker_glyph = \"not a glyph!\"",
+        1,
+    );
+    let errors = Schema::parse("schema/maps.toml", &bad_glyph, super::presets::TABLE_NAMES)
+        .expect_err("bad marker glyph");
+    let error = errors
+        .iter()
+        .find(|error| error.path.ends_with(".marker_glyph"))
+        .unwrap_or_else(|| panic!("missing marker_glyph error: {errors}"));
+    assert!(error.kind.to_string().contains("marker_glyph"), "{error}");
+    assert!(error.line.is_some() && error.column.is_some(), "{error}");
 }

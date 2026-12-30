@@ -1230,7 +1230,10 @@ pub fn palette_specs(
     // Add <record type> for every creatable table, plus maps, quests and help pages.
     for table in project.tables.keys() {
         let mut spec = plain_command(
-            format!("Add {}", crate::display::table_singular_title(table)),
+            format!(
+                "Add {}",
+                crate::display::table_singular_title_in(Some(project), table)
+            ),
             MenuMsg::AddRecord(table.clone()),
         );
         spec.enabled = eostudio_core::edit::create_record_command(project, table).is_ok();
@@ -1238,7 +1241,7 @@ pub fn palette_specs(
         let mut bulk = plain_command(
             format!(
                 "Edit Multiple {}\u{2026}",
-                crate::display::table_title(table)
+                crate::display::table_title_in(Some(project), table)
             ),
             MenuMsg::BulkEdit(table.clone()),
         );
@@ -1247,7 +1250,10 @@ pub fn palette_specs(
     }
     for table in ["maps", "quests", "help"] {
         specs.push(plain_command(
-            format!("Add {}", crate::display::table_singular_title(table)),
+            format!(
+                "Add {}",
+                crate::display::table_singular_title_in(Some(project), table)
+            ),
             MenuMsg::AddRecord(table.to_owned()),
         ));
     }
@@ -1258,7 +1264,10 @@ pub fn palette_specs(
     ));
     for table in project.schemas.keys() {
         specs.push(plain_command(
-            format!("Open {} Schema", crate::display::table_title(table)),
+            format!(
+                "Open {} Schema",
+                crate::display::table_title_in(Some(project), table)
+            ),
             MenuMsg::OpenDocument(DocKey::Schema(table.clone())),
         ));
     }

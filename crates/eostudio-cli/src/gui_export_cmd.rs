@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use eostudio_core::client_tables::ClientTables;
 use eostudio_core::gui::{GuiData, builtin, builtin_for_preset};
-use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::project::{NativeFs, OutputFile, Project, write_output_files};
 use eostudio_egf::bitmap::{Rgba8Image, decode_dib};
 use eostudio_egf::read_egf;
 use eostudio_formats::edf::decode_file;
@@ -130,6 +130,7 @@ pub fn gui_export(args: &[String]) -> Result<()> {
         let root = project_dir.to_string_lossy().into_owned();
         let project = Project::load(&NativeFs, &root)
             .with_context(|| format!("loading project {}", project_dir.display()))?;
+        crate::check_export_folder(&project, project_dir, &out_dir)?;
         let data = project.gui_data();
         let words = project_texts(&project, &data)?;
         let mut needed = sprite_sources(&data, options.all_sprites);
@@ -191,16 +192,14 @@ pub fn gui_export(args: &[String]) -> Result<()> {
 
     let rendered = render_gui_export_with_figures(&data, &words, &images, &figures, &options)
         .map_err(|error| anyhow::anyhow!("{error}"))?;
-    fs::create_dir_all(&out_dir)
-        .with_context(|| format!("creating output folder {}", out_dir.display()))?;
-    for (relative, bytes) in &rendered.files {
-        let path = out_dir.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("creating folder {}", parent.display()))?;
-        }
-        fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
-    }
+    let outputs: Vec<OutputFile<'_>> = rendered
+        .files
+        .iter()
+        .map(|(relative, bytes)| OutputFile::new(relative, bytes))
+        .collect();
+    let out_text = out_dir.to_string_lossy();
+    write_output_files(&NativeFs, &out_text, &outputs)
+        .with_context(|| format!("writing output to {}", out_dir.display()))?;
     let picture_files: Vec<&Vec<u8>> = rendered
         .files
         .iter()

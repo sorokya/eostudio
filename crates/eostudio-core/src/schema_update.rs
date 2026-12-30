@@ -226,6 +226,9 @@ fn without_spans(schema: &Schema) -> Schema {
         }
     }
     for layout in schema.layouts.values_mut() {
+        layout.file_span = None;
+        layout.split_span = None;
+        layout.builds_span = None;
         clear_layout_item_spans(&mut layout.header.fields);
         clear_layout_item_spans(&mut layout.items);
         for encoding in layout.encodings.values_mut() {

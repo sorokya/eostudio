@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use crate::client_tables::ClientTables;
 use crate::formulas::FormulaField;
+use crate::idlock::TableLock;
 pub use crate::index::FieldPath;
 use crate::index::{MapSite, RefIndex, RefSite, Source};
 use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
@@ -28,6 +29,7 @@ use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
 use crate::schema::{EO_CHAR_MAX, Field, FieldRef, FieldType, Role, Schema};
 use crate::schema_edit::SchemaCommand;
+use indexmap::IndexMap;
 
 /// A record addressed by its table and stable key.
 ///
@@ -342,6 +344,21 @@ pub enum Command {
     },
     /// A schema edit (M5 C1); applies/reverts through `SchemaCommand`.
     Schema(Box<SchemaCommand>),
+    /// Create a new record type (schema and empty table), undoable.
+    CreateSchema {
+        table: String,
+        schema: Schema,
+        source: Vec<u8>,
+    },
+    /// Remove a record type, its schema, records and id locks, undoable.
+    DeleteSchema {
+        table: String,
+        schema: Schema,
+        source: Vec<u8>,
+        records: Option<IndexMap<Key, Record>>,
+        attached: Option<IndexMap<Key, Vec<Record>>>,
+        lock: Option<TableLock>,
+    },
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
     /// Wrap an edit with a user-facing undo label while keeping the inner
@@ -419,7 +436,9 @@ impl Command {
             | Self::RenameQuestKey { .. }
             | Self::SetQuestSource { .. }
             | Self::SetQuestMeta { .. }
-            | Self::Schema(_) => None,
+            | Self::Schema(_)
+            | Self::CreateSchema { .. }
+            | Self::DeleteSchema { .. } => None,
             Self::WithLabel { command, .. } => command.target(),
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 commands.iter().find_map(Self::target)
@@ -538,6 +557,24 @@ impl Command {
             Self::SetQuestSource { key, .. } => format!("Translate quest {key}"),
             Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
             Self::Schema(command) => command.label(),
+            Self::CreateSchema { table, schema, .. } => format!(
+                "New record type {}",
+                schema
+                    .label
+                    .as_deref()
+                    .or(schema.singular.as_deref())
+                    .unwrap_or(table.as_str())
+                    .replace('_', " ")
+            ),
+            Self::DeleteSchema { table, schema, .. } => format!(
+                "Remove record type {}",
+                schema
+                    .label
+                    .as_deref()
+                    .or(schema.singular.as_deref())
+                    .unwrap_or(table.as_str())
+                    .replace('_', " ")
+            ),
             Self::WithLabel { label, .. } => label.clone(),
             Self::LinkNumbers { .. } => "Link Records".to_owned(),
             Self::Composite(commands) => commands
@@ -867,6 +904,24 @@ impl Command {
                 }
             }
             Self::Schema(_) => Ok(()),
+            Self::CreateSchema { table, .. } => {
+                if project.schemas.contains_key(table) {
+                    Err(EditError::Schema(format!(
+                        "a schema named `{table}` already exists"
+                    )))
+                } else {
+                    Ok(())
+                }
+            }
+            Self::DeleteSchema { table, .. } => {
+                if project.schemas.contains_key(table) {
+                    Ok(())
+                } else {
+                    Err(EditError::Schema(format!(
+                        "the schema `{table}` does not exist"
+                    )))
+                }
+            }
             Self::WithLabel { command, .. } => command.validate_with(project, extra_attached),
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for command in commands {
@@ -1240,6 +1295,36 @@ impl Command {
                 .apply(project, refs)
                 .map(|_| ())
                 .map_err(|error| EditError::Schema(error.to_string())),
+            Self::CreateSchema {
+                table,
+                schema,
+                source,
+            } => {
+                if project.schemas.contains_key(table) {
+                    return Err(EditError::Schema(format!(
+                        "a schema named `{table}` already exists"
+                    )));
+                }
+                project.set_schema(table, schema.clone(), source.clone());
+                project.ensure_schema_table(table);
+                *refs = RefIndex::build(project);
+                Ok(())
+            }
+            Self::DeleteSchema { table, lock, .. } => {
+                if !project.schemas.contains_key(table) {
+                    return Err(EditError::Schema(format!(
+                        "the schema `{table}` does not exist"
+                    )));
+                }
+                project.remove_schema_table_data(table);
+                project.take_schema(table);
+                if lock.is_some() {
+                    project.lock.remove_table(table);
+                    project.mark_lock_dirty();
+                }
+                *refs = RefIndex::build(project);
+                Ok(())
+            }
             Self::WithLabel { command, .. } => command.apply(project, refs),
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for (index, command) in commands.iter().enumerate() {
@@ -1589,6 +1674,30 @@ impl Command {
             Self::Schema(command) => command
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
+            Self::CreateSchema { table, .. } => {
+                project.remove_schema_table_data(table);
+                project.take_schema(table);
+                *refs = RefIndex::build(project);
+                Ok(())
+            }
+            Self::DeleteSchema {
+                table,
+                schema,
+                source,
+                records,
+                attached,
+                lock,
+            } => {
+                project.set_schema(table, schema.clone(), source.clone());
+                project.ensure_schema_table(table);
+                project.restore_schema_table_data(table, records.clone(), attached.clone());
+                if let Some(lock) = lock {
+                    project.lock.restore_table(table, lock.clone());
+                    project.mark_lock_dirty();
+                }
+                *refs = RefIndex::build(project);
+                Ok(())
+            }
             Self::WithLabel { command, .. } => command.revert(project, refs),
             Self::Composite(commands) | Self::LinkNumbers { changes: commands } => {
                 for (index, command) in commands.iter().rev().enumerate() {
@@ -2449,6 +2558,65 @@ pub fn create_map_command(
 
 /// Builds a command that creates a new empty map with `name` and the header's
 /// stored `width` x `height` (maximum tile coordinates, `0..=252`).
+/// Builds an undoable command that creates a new record type from a
+/// validated schema and its canonical TOML source.
+pub fn create_schema_command(
+    project: &Project,
+    table: &str,
+    schema: Schema,
+    source: Vec<u8>,
+) -> Result<Command, String> {
+    if project.schemas.contains_key(table) {
+        return Err(format!("a schema named `{table}` already exists"));
+    }
+    if schema.table != table {
+        return Err(format!(
+            "the schema names table `{}` instead of `{table}`",
+            schema.table
+        ));
+    }
+    Ok(Command::CreateSchema {
+        table: table.to_owned(),
+        schema,
+        source,
+    })
+}
+
+/// Builds an undoable command that removes a record type, its records and id
+/// locks.
+pub fn delete_schema_command(project: &Project, table: &str) -> Result<Command, String> {
+    let schema = project
+        .schema(table)
+        .cloned()
+        .ok_or_else(|| format!("the schema `{table}` does not exist"))?;
+    if project.schemas.values().any(|candidate| {
+        candidate
+            .attach_to
+            .as_ref()
+            .is_some_and(|a| a.table == table)
+    }) {
+        return Err(format!(
+            "Remove the record types attached to `{table}` first"
+        ));
+    }
+    let source = project
+        .schema_files
+        .get(table)
+        .cloned()
+        .unwrap_or_else(|| schema.to_toml().into_bytes());
+    let records = project.tables.get(table).cloned();
+    let attached = project.attached.get(table).cloned();
+    let lock = project.lock.table(table).cloned();
+    Ok(Command::DeleteSchema {
+        table: table.to_owned(),
+        schema,
+        source,
+        records,
+        attached,
+        lock,
+    })
+}
+
 pub fn create_named_map_command(
     project: &Project,
     name: &str,
@@ -8753,6 +8921,54 @@ mod tests {
         let header = &moved.map_documents[&map_key].header;
         assert_eq!(header.get("relog_x"), Some(&Value::Int(1)));
         assert_eq!(header.get("relog_y"), Some(&Value::Int(1)));
+    }
+
+    #[test]
+    fn deleting_an_attached_schema_clears_owner_files_on_save_and_undo_restores_after_reopen() {
+        let (mut project, mut refs, npc, _item) = setup();
+        let fs = crate::project::MemoryFs::new();
+        project.save(&fs, "proj").unwrap();
+        let npc_text = |fs: &crate::project::MemoryFs| {
+            String::from_utf8(fs.snapshot()["proj/npcs/npc.toml"].clone()).unwrap()
+        };
+        let baseline_npc = npc_text(&fs);
+        assert!(baseline_npc.contains("[drops]"), "{baseline_npc}");
+
+        let command = delete_schema_command(&project, "drops").unwrap();
+        command.validate(&project).unwrap();
+        command.apply(&mut project, &mut refs).unwrap();
+        assert!(project.schema("drops").is_none());
+        assert!(!project.attached.contains_key("drops"));
+        project.save(&fs, "proj").unwrap();
+
+        let saved_npc = npc_text(&fs);
+        assert!(!saved_npc.contains("[drops]"), "{saved_npc}");
+        let mut reopened = Project::load(&fs, "proj").unwrap();
+        assert!(
+            reopened.broken_files.is_empty(),
+            "{:?}",
+            reopened.broken_files
+        );
+        assert!(reopened.schema("drops").is_none());
+        assert!(reopened.tables["npcs"].contains_key(&npc.key));
+
+        let mut reopened_refs = RefIndex::build(&reopened);
+        command.revert(&mut reopened, &mut reopened_refs).unwrap();
+        assert!(reopened.schema("drops").is_some());
+        let attached = &reopened.attached["drops"][&npc.key];
+        assert_eq!(attached.len(), 1);
+        let rows = match attached[0].get("drops") {
+            Some(Value::List(rows)) => rows.len(),
+            other => panic!("drops list: {other:?}"),
+        };
+        assert_eq!(rows, 2);
+        assert_index_consistent(&reopened, &reopened_refs);
+        reopened.save(&fs, "proj").unwrap();
+
+        let after = Project::load(&fs, "proj").unwrap();
+        assert!(after.broken_files.is_empty(), "{:?}", after.broken_files);
+        assert!(after.schema("drops").is_some());
+        assert_eq!(after.attached["drops"][&npc.key].len(), 1);
     }
 
     #[test]

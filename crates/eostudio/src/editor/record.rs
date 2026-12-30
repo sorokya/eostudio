@@ -32,7 +32,6 @@ use bevel::{
     Panel, Parent, Point, Rect, ScrollBox, SpinEdit, TabControl, TabSheet, TextColor, Ui, Widget,
     WidgetId,
 };
-use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, fit_image_height, record_icon};
 use eostudio_core::drops::{self, DropRule, DropSimulation};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
@@ -1012,7 +1011,9 @@ impl RecordEditor {
             }
             preview.layout_violations(ui, margin, &mut violations);
         }
-        if let Some(group_rect) = ui.widget_rect(self.header_layout.group) {
+        if ui[self.header_layout.group].is_visible()
+            && let Some(group_rect) = ui.widget_rect(self.header_layout.group)
+        {
             for (index, cell) in self.header_layout.cells.iter().enumerate() {
                 audit_scalar_cell(
                     ui,
@@ -1920,11 +1921,16 @@ fn hidden_field(field: &Field, attached_owner: bool) -> bool {
 }
 
 fn tab_is_header(field: &Field) -> bool {
+    if let Some(tab) = field.hints.tab.as_deref().filter(|tab| !tab.is_empty()) {
+        return tab.eq_ignore_ascii_case("Header");
+    }
+    // A graphic role field shows its picture in the header even when the
+    // schema does not name the Header tab (built-in tables set it explicitly;
+    // fields added to a custom table need not).
     field
-        .hints
-        .tab
-        .as_deref()
-        .is_some_and(|tab| tab.eq_ignore_ascii_case("Header"))
+        .roles
+        .iter()
+        .any(|role| matches!(role, Role::Graphic(Some(_))))
 }
 
 fn explicit_tab(field: &Field) -> Option<&str> {
@@ -5173,6 +5179,11 @@ pub fn layout_editor_in(
         (0, (width - HEADER_RIGHT_MARGIN).max(1))
     };
     let header_cells = editor.header_layout.cells.clone();
+    let show_record_group = !header_cells.is_empty()
+        || !editor.references.links.is_empty()
+        || editor.references.attach_button.is_some();
+    ui[editor.header_layout.group].set_visible(show_record_group);
+    ui[editor.references.panel].set_visible(show_record_group && !hide_references);
     let header_label_widths: Vec<i32> = header_cells
         .iter()
         .map(|cell| measured_label_width(ui, cell).max(1))
@@ -5373,7 +5384,9 @@ pub fn layout_editor_in(
     // instead of reserving a fixed multi-row block: a record with no or one
     // reference keeps a compact header instead of an empty band.
     let refs_desired_height = references_panel_height(&editor.references);
-    let (identity_height, refs_y_abs) = if hide_references {
+    let (identity_height, refs_y_abs) = if !show_record_group {
+        (0, fields_bottom)
+    } else if hide_references {
         (fields_required_height, fields_bottom)
     } else if references_side {
         let refs_required =
@@ -5387,7 +5400,9 @@ pub fn layout_editor_in(
         let refs_required = refs_top + refs_desired_height + REFERENCES_HEADER_PAD_BOTTOM;
         (fields_required_height.max(refs_required), refs_top)
     };
-    let (header_height, group_y, group_height) = if stacked {
+    let (header_height, group_y, group_height) = if !show_record_group {
+        (preview_h, 0, 0)
+    } else if stacked {
         (preview_h + identity_height, preview_h, identity_height)
     } else if preview_h > 0 && !suppress_preview {
         // The Preview group is inset 2 px inside its scroll box, so ending the
@@ -7687,17 +7702,13 @@ pub(crate) fn build_references_list(
         .into_iter()
         .next();
     let attach_button = attach_spec.map(|spec| {
-        let caption = format!(
-            "Attach to {}\u{2026}",
-            crate::display::table_singular_title(&spec.source_table)
-        );
+        let attach_noun =
+            crate::display::table_singular_title_in(Some(project), &spec.source_table);
+        let caption = format!("Attach to {attach_noun}\u{2026}");
         ui.add(
             panel,
             Button::new(caption)
-                .hint(format!(
-                    "Choose the {} that opens this record",
-                    crate::display::table_singular_title(&spec.source_table)
-                ))
+                .hint(format!("Choose the {attach_noun} that opens this record"))
                 .bounds(240 - 4 - 116, 0, 116, REFERENCES_ATTACH_HEIGHT)
                 .on_click(Msg::Editor(EditorMsg::AttachSource {
                     doc: doc_key.clone(),
@@ -8219,16 +8230,19 @@ pub(crate) fn item_doll_thumbnail_file(record: &Record, project: &Project) -> Op
     eostudio_core::gfx_lib::paperdoll_file(kind, male).map(str::to_owned)
 }
 
-fn records_noun(table: &str) -> &'static str {
+fn records_noun(project: &Project, table: &str) -> String {
     match table {
-        "npcs" => "NPCs",
-        "items" => "items",
-        "spells" => "spells",
-        "classes" => "classes",
-        "shops" => "shops",
-        "inns" => "inns",
-        "skill_masters" => "skill masters",
-        _ => "records",
+        "npcs" => "NPCs".to_owned(),
+        "items" => "items".to_owned(),
+        "spells" => "spells".to_owned(),
+        "classes" => "classes".to_owned(),
+        "shops" => "shops".to_owned(),
+        "inns" => "inns".to_owned(),
+        "skill_masters" => "skill masters".to_owned(),
+        _ => format!(
+            "{}s",
+            crate::display::table_singular_noun_in(Some(project), table)
+        ),
     }
 }
 
@@ -8241,11 +8255,19 @@ fn condition_value_label(record: &Record, field: &str) -> String {
     }
 }
 
-fn not_used_text(record: &Record, condition_field: Option<&str>, owner_table: &str) -> String {
+fn not_used_text(
+    project: &Project,
+    record: &Record,
+    condition_field: Option<&str>,
+    owner_table: &str,
+) -> String {
     let type_label = condition_field
         .map(|field| condition_value_label(record, field))
         .unwrap_or_else(|| "these".to_owned());
-    format!("Not used by {type_label} {}", records_noun(owner_table))
+    format!(
+        "Not used by {type_label} {}",
+        records_noun(project, owner_table)
+    )
 }
 
 fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project) {
@@ -8488,7 +8510,8 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
                 any_active = true;
                 ui[section.collapsed_label].set_visible(false);
             } else {
-                let reason = not_used_text(&record, failed_condition.as_deref(), &owner_table);
+                let reason =
+                    not_used_text(project, &record, failed_condition.as_deref(), &owner_table);
                 if first_reason.is_empty() {
                     first_reason = reason.clone();
                 }
@@ -9400,7 +9423,7 @@ fn refresh_gfx_fields(
     _thumbs: Option<&ThumbService>,
     only: Option<&FieldPath>,
 ) {
-    let fallback = table_icon(&editor.target.table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), &editor.target.table);
     let record = project
         .tables
         .get(&editor.target.table)
@@ -10848,7 +10871,7 @@ fn grid_ref_cell(
     thumbs: Option<&ThumbService>,
     label: Option<String>,
 ) -> GridRefCell {
-    let fallback = table_icon(table.unwrap_or(""));
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), table.unwrap_or(""));
     let value = value.cloned().unwrap_or(Value::Ref(RefValue::None));
     let mut icon_key = None;
     let mut has_record = false;
@@ -11287,7 +11310,7 @@ pub(crate) fn open_ref_list_modal(
         }
     }
     let entries = ref_list_options(project, &table);
-    let fallback = table_icon(&table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), &table);
     let mut list_images = ImageList::new(16, 16);
     let _ = list_images.add(&fallback);
     let mut image_indices: HashMap<ThumbKey, usize> = HashMap::new();
@@ -11327,9 +11350,9 @@ pub(crate) fn open_ref_list_modal(
             }
         });
     let form_id = form.id();
-    let target_title = crate::display::table_title(&table);
+    let target_title = crate::display::table_title_in(Some(project), &table);
     let target_title_lower = target_title.to_lowercase();
-    let target_singular = crate::display::table_singular_title(&table);
+    let target_singular = crate::display::table_singular_title_in(Some(project), &table);
     form.add(
         Label::new(format!(
             "Choose up to {slots} {} a character must already know.",
