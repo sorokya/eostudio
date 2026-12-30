@@ -144,17 +144,13 @@ pub fn template_path(name: &str) -> String {
 ///
 /// Matching ignores ASCII case of folders, file names and extensions.
 pub fn recognizes_data(path: &str) -> bool {
-    let lower = crate::paths::lower_path(path);
-    let pub_path = match lower.strip_prefix("pub/") {
-        Some(rest) => !rest.contains('/'),
-        None => !lower.contains('/'),
-    };
-    if (pub_path && pubs::table_for_path(path).is_some())
+    if pubs::import_table_for_path(path).is_some()
         || maps::classify_etheos_path(path).is_some()
         || quests::classify_eoserv_path(path).is_some()
     {
         return true;
     }
+    let lower = crate::paths::lower_path(path);
     !lower.contains('/') && EOSERV_INI_FILES.contains(&lower.as_str())
 }
 
@@ -273,6 +269,7 @@ pub(crate) fn import_with_policy_mode(
     let mut ini_files: BTreeMap<&'static str, EoservFile> = BTreeMap::new();
     let mut passthrough: Vec<EoservFile> = Vec::new();
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen_data: BTreeMap<String, String> = BTreeMap::new();
     let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), EoservError> {
         match crate::paths::claim_source_path(seen, original) {
             Ok(()) => Ok(()),
@@ -282,13 +279,28 @@ pub(crate) fn import_with_policy_mode(
             )),
         }
     };
+    let claim_data = |seen: &mut BTreeMap<String, String>,
+                      key: &str,
+                      original: &str|
+     -> Result<(), EoservError> {
+        match crate::paths::claim_data_path(seen, key, original) {
+            Ok(()) => Ok(()),
+            Err((first, second)) => Err(EoservError::invalid(
+                &second,
+                crate::paths::same_data_message(&first, &second),
+            )),
+        }
+    };
 
     for mut file in normalized {
         let original = file.path.clone();
         let lower = crate::paths::lower_path(&original);
-        if let Some(table) = pubs::table_for_path(&original) {
-            claim(&mut seen_paths, &original)?;
-            file.path = pubs::pub_path(table).map(str::to_owned).unwrap_or(lower);
+        if let Some(table) = pubs::import_table_for_path(&original) {
+            let canonical = pubs::pub_path(table)
+                .map(str::to_owned)
+                .unwrap_or_else(|| lower.clone());
+            claim_data(&mut seen_data, &canonical, &original)?;
+            file.path = canonical;
             pub_files.push(file);
         } else if let Some(id) = maps::classify_etheos_path(&original) {
             claim(&mut seen_paths, &original)?;
@@ -528,6 +540,7 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
             continue;
         };
         if EOSERV_INI_FILES.contains(&rest)
+            || pubs::import_table_for_path(rest).is_some()
             || maps::classify_etheos_path(rest).is_some()
             || quests::classify_eoserv_path(rest).is_some()
         {

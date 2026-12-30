@@ -175,6 +175,8 @@ pub fn canonical_path(table: &str) -> Option<String> {
 
 /// Classifies a Deep path to its schema table by basename, so a flat
 /// `serv_shops.epf` or a `data/pub/serv_shops.epf` path both work.
+///
+/// The app's Import dialog accepts files from any folder and maps them itself.
 pub fn table_for_path(path: &str) -> Option<&'static str> {
     let normalized = path.replace('\\', "/");
     let name = normalized
@@ -188,16 +190,21 @@ pub fn table_for_path(path: &str) -> Option<&'static str> {
         .map(|(table, _)| *table)
 }
 
+/// Classifies a Deep server path that the folder importer reads: directly in
+/// the source root or directly in `pub/`.
+pub fn import_table_for_path(path: &str) -> Option<&'static str> {
+    if !crate::paths::is_root_or_pub_file(path) {
+        return None;
+    }
+    table_for_path(path)
+}
+
 /// Whether `path` is one of the Deep data files the importer reads.
 ///
 /// Matching ignores ASCII case of folders, file names and extensions.
 pub fn recognizes_data(path: &str) -> bool {
-    let lower = crate::paths::lower_path(path);
-    let root_or_pub = match lower.strip_prefix("pub/") {
-        Some(rest) => !rest.contains('/'),
-        None => !lower.contains('/'),
-    };
-    (root_or_pub && (table_for_path(path).is_some() || eoserv_pubs::table_for_path(path).is_some()))
+    import_table_for_path(path).is_some()
+        || eoserv_pubs::import_table_for_path(path).is_some()
         || maps::classify_path(path).is_some()
         || quests::classify_path(path).is_some()
 }
@@ -300,6 +307,7 @@ pub(crate) fn import_with_policy_mode(
     let mut passthrough: Vec<DeepFile> = Vec::new();
     let mut seen_tables: BTreeSet<&'static str> = BTreeSet::new();
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen_data: BTreeMap<String, String> = BTreeMap::new();
     let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), DeepError> {
         match crate::paths::claim_source_path(seen, original) {
             Ok(()) => Ok(()),
@@ -309,12 +317,22 @@ pub(crate) fn import_with_policy_mode(
             )),
         }
     };
+    let claim_data =
+        |seen: &mut BTreeMap<String, String>, key: &str, original: &str| -> Result<(), DeepError> {
+            match crate::paths::claim_data_path(seen, key, original) {
+                Ok(()) => Ok(()),
+                Err((first, second)) => Err(DeepError::invalid(
+                    &second,
+                    crate::paths::same_data_message(&first, &second),
+                )),
+            }
+        };
 
     for file in &normalized {
         let original = file.path.clone();
         let lower = crate::paths::lower_path(&original);
-        if let Some(table) = table_for_path(&original) {
-            claim(&mut seen_paths, &original)?;
+        if let Some(table) = import_table_for_path(&original) {
+            claim_data(&mut seen_data, &format!("server:{table}"), &original)?;
             if !seen_tables.insert(table) {
                 return Err(DeepError::invalid(
                     &original,
@@ -325,12 +343,13 @@ pub(crate) fn import_with_policy_mode(
                 path: lower,
                 bytes: file.bytes.clone(),
             });
-        } else if let Some(table) = eoserv_pubs::table_for_path(&original) {
-            claim(&mut seen_paths, &original)?;
+        } else if let Some(table) = eoserv_pubs::import_table_for_path(&original) {
+            let canonical = eoserv_pubs::pub_path(table)
+                .map(str::to_owned)
+                .unwrap_or_else(|| lower.clone());
+            claim_data(&mut seen_data, &canonical, &original)?;
             pub_files.push(EoservFile {
-                path: eoserv_pubs::pub_path(table)
-                    .map(str::to_owned)
-                    .unwrap_or(lower),
+                path: canonical,
                 bytes: file.bytes.clone(),
             });
         } else if let Some(id) = maps::classify_path(&original) {
@@ -1076,8 +1095,8 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
         let Some(rest) = relative.strip_prefix("deep/") else {
             continue;
         };
-        if table_for_path(rest).is_some()
-            || eoserv_pubs::table_for_path(rest).is_some()
+        if import_table_for_path(rest).is_some()
+            || eoserv_pubs::import_table_for_path(rest).is_some()
             || maps::classify_path(rest).is_some()
             || quests::classify_path(rest).is_some()
         {
@@ -1112,9 +1131,9 @@ pub fn detect(files: &[DeepFile]) -> Result<DeepDetection, DeepError> {
     let mut failures: Vec<String> = Vec::new();
 
     for file in &normalized {
-        let (table, layout) = if let Some(table) = table_for_path(&file.path) {
+        let (table, layout) = if let Some(table) = import_table_for_path(&file.path) {
             (table.to_owned(), DEEP_LAYOUT)
-        } else if let Some(table) = eoserv_pubs::table_for_path(&file.path) {
+        } else if let Some(table) = eoserv_pubs::import_table_for_path(&file.path) {
             (table.to_owned(), crate::vanilla::VANILLA_LAYOUT)
         } else {
             continue;

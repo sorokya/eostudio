@@ -96,13 +96,13 @@ fn read_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-fn items_pub_bytes() -> Vec<u8> {
+fn items_pub_bytes_named(name: &str) -> Vec<u8> {
     let project = Project::from_preset("0.3.x", "Fixture").expect("project");
     let schema = project.schema("items").expect("items schema");
     let blank = default_record(schema);
     let lookup = |_: &str, _: &Key| None;
     let mut record = refs_to_ids(&blank, schema, &lookup).expect("blank record");
-    record.insert("name".into(), Value::Str("Case Item".into()));
+    record.insert("name".into(), Value::Str(name.into()));
     let header = Header {
         magic: Some("EIF".into()),
         checksums: vec![1, 2],
@@ -110,6 +110,10 @@ fn items_pub_bytes() -> Vec<u8> {
         version: Some(0),
     };
     encode(schema, "vanilla", &header, &[record]).expect("encode items")
+}
+
+fn items_pub_bytes() -> Vec<u8> {
+    items_pub_bytes_named("Case Item")
 }
 
 fn map_bytes() -> Vec<u8> {
@@ -121,12 +125,12 @@ fn map_bytes() -> Vec<u8> {
     encode_map(schema, EMF_LAYOUT, "maps/00005.emf", &map).expect("encode map")
 }
 
-fn deep_shop_bytes() -> Vec<u8> {
+fn deep_shop_bytes_named(name: &str) -> Vec<u8> {
     let project = Project::from_preset("0.3.x", "Fixture").expect("project");
     let schema = project.schema("shops").expect("shops schema").clone();
     let mut record = deep::blank_record(&schema);
     record.insert("behavior_id".into(), Value::Int(3));
-    record.insert("name".into(), Value::Str("Case Shop".into()));
+    record.insert("name".into(), Value::Str(name.into()));
     record.insert("max_level".into(), Value::Int(252));
     let header = Header {
         magic: Some("ESF".into()),
@@ -135,6 +139,10 @@ fn deep_shop_bytes() -> Vec<u8> {
         version: Some(2),
     };
     encode(&schema, "deep", &header, &[record]).expect("encode deep shops")
+}
+
+fn deep_shop_bytes() -> Vec<u8> {
+    deep_shop_bytes_named("Case Shop")
 }
 
 fn egf_bytes() -> Vec<u8> {
@@ -398,6 +406,221 @@ fn deep_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
         "exports must use the standard names: {:?}",
         tree.keys()
     );
+}
+
+#[test]
+fn eoserv_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
+    let temp = TempDir::new("eoserv-copies");
+    let main_items = items_pub_bytes_named("Main Item");
+    let copy_items = items_pub_bytes_named("Copy Item");
+
+    for (label, copy_path) in [
+        ("backup", "backup/dat001.eif"),
+        ("pub-old", "pub/old/dat001.eif"),
+        ("Pub-upper-old", "PUB/old/DAT001.EIF"),
+    ] {
+        let source = temp.path.join(label);
+        write_file(&source, "pub/dat001.eif", &main_items);
+        write_file(&source, copy_path, &copy_items);
+        let project = temp.path.join(format!("{label}-project"));
+        let output = run(&[
+            "import",
+            "eoserv",
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        let out = stdout(&output);
+        assert!(
+            output.status.success(),
+            "{copy_path} failed:\n{out}\n{}",
+            stderr(&output)
+        );
+        assert!(out.contains("items=1"), "{copy_path}: {out}");
+        assert!(
+            out.contains("1 other file kept unchanged"),
+            "{copy_path}: {out}"
+        );
+        assert!(
+            project.join("passthrough/eoserv").join(copy_path).is_file(),
+            "{copy_path}: copy was not kept"
+        );
+        let exported = temp.path.join(format!("{label}-exported"));
+        let output = run(&[
+            "export",
+            "eoserv",
+            &project.to_string_lossy(),
+            &exported.to_string_lossy(),
+        ]);
+        assert!(
+            output.status.success(),
+            "export {copy_path} failed:\n{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        assert_eq!(
+            fs::read(exported.join(copy_path)).expect("exported copy"),
+            copy_items,
+            "{copy_path}: copy bytes changed"
+        );
+    }
+
+    for (label, root_relative, pub_relative) in [
+        ("pub-root", "dat001.eif", "pub/dat001.eif"),
+        ("pub-root-upper", "DAT001.EIF", "PUB/dat001.eif"),
+        ("dst-root", "dtn001.enf", "pub/dtn001.enf"),
+    ] {
+        let source = temp.path.join(label);
+        if label == "dst-root" {
+            let npc = |name: &str| -> Vec<u8> {
+                let project = Project::from_preset("0.3.x", "Fixture").expect("project");
+                let schema = project.schema("npcs").expect("npcs schema");
+                let blank = default_record(schema);
+                let lookup = |_: &str, _: &Key| None;
+                let mut record = refs_to_ids(&blank, schema, &lookup).expect("blank");
+                record.insert("name".into(), Value::Str(name.into()));
+                let header = Header {
+                    magic: Some("ENF".into()),
+                    checksums: vec![1, 2],
+                    record_count: None,
+                    version: Some(0),
+                };
+                encode(schema, "vanilla", &header, &[record]).expect("encode npcs")
+            };
+            write_file(&source, pub_relative, &npc("Main NPC"));
+            write_file(&source, root_relative, &npc("Root NPC"));
+        } else {
+            write_file(&source, pub_relative, &main_items);
+            write_file(&source, root_relative, &copy_items);
+        }
+        let project = temp.path.join(format!("{label}-project"));
+        let output = run(&[
+            "import",
+            "eoserv",
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{label} should fail:\n{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        let message = stderr(&output);
+        assert!(message.contains(pub_relative), "{label}: {message}");
+        assert!(
+            message.contains(&format!("`{root_relative}`")),
+            "{label}: {message}"
+        );
+        assert!(!project.exists(), "{label}: project was created");
+    }
+}
+
+#[test]
+fn deep_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
+    let temp = TempDir::new("deep-copies");
+    let main_items = items_pub_bytes_named("Main Item");
+    let copy_items = items_pub_bytes_named("Copy Item");
+    let main_shops = deep_shop_bytes_named("Main Shop");
+    let copy_shops = deep_shop_bytes_named("Copy Shop");
+
+    for (label, copy_dir) in [
+        ("backup", "backup"),
+        ("pub-old", "pub/old"),
+        ("Pub-upper-old", "PUB/old"),
+    ] {
+        let source = temp.path.join(label);
+        write_file(&source, "pub/dat001.eif", &main_items);
+        write_file(&source, "pub/serv_shops.epf", &main_shops);
+        let item_copy = format!("{copy_dir}/dat001.eif");
+        let shop_copy = format!("{copy_dir}/serv_shops.epf");
+        write_file(&source, &item_copy, &copy_items);
+        write_file(&source, &shop_copy, &copy_shops);
+        let project = temp.path.join(format!("{label}-project"));
+        let output = run(&[
+            "import",
+            "deep",
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        let out = stdout(&output);
+        assert!(
+            output.status.success(),
+            "{copy_dir} failed:\n{out}\n{}",
+            stderr(&output)
+        );
+        assert!(out.contains("items=1"), "{copy_dir}: {out}");
+        assert!(out.contains("shops=1"), "{copy_dir}: {out}");
+        assert!(
+            out.contains("2 other files kept unchanged"),
+            "{copy_dir}: {out}"
+        );
+        let exported = temp.path.join(format!("{label}-exported"));
+        let output = run(&[
+            "export",
+            "deep",
+            &project.to_string_lossy(),
+            &exported.to_string_lossy(),
+        ]);
+        assert!(
+            output.status.success(),
+            "export {copy_dir} failed:\n{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        assert_eq!(
+            fs::read(exported.join(&item_copy)).expect("exported item copy"),
+            copy_items,
+            "{item_copy}: copy bytes changed"
+        );
+        assert_eq!(
+            fs::read(exported.join(&shop_copy)).expect("exported shop copy"),
+            copy_shops,
+            "{shop_copy}: copy bytes changed"
+        );
+    }
+
+    for (label, relative, pub_relative, bytes, pub_bytes) in [
+        (
+            "deep-pub-root",
+            "dat001.eif",
+            "pub/dat001.eif",
+            copy_items.clone(),
+            main_items.clone(),
+        ),
+        (
+            "deep-server-root",
+            "serv_shops.epf",
+            "pub/serv_shops.epf",
+            copy_shops.clone(),
+            main_shops.clone(),
+        ),
+    ] {
+        let source = temp.path.join(label);
+        write_file(&source, pub_relative, &pub_bytes);
+        write_file(&source, relative, &bytes);
+        let project = temp.path.join(format!("{label}-project"));
+        let output = run(&[
+            "import",
+            "deep",
+            &source.to_string_lossy(),
+            &project.to_string_lossy(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{label} should fail:\n{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        let message = stderr(&output);
+        assert!(message.contains(pub_relative), "{label}: {message}");
+        assert!(
+            message.contains(&format!("`{relative}`")),
+            "{label}: {message}"
+        );
+        assert!(!project.exists(), "{label}: project was created");
+    }
 }
 
 #[test]
