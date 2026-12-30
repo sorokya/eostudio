@@ -31,20 +31,6 @@ pub(crate) fn case_conflict_message(first: &str, second: &str) -> String {
     format!("`{first}` and `{second}` are the same data file; their names differ only in case")
 }
 
-/// Whether `path` sits directly in the source root or directly in `pub/`.
-///
-/// EOSERV/etheos and Deep load their shared files only from the folder root
-/// (`shops.ini`, `serv_shops.epf`) or from `pub/` (`../etheos/src/eodata.cpp`,
-/// `../reoserv/src/utils/load_shop_file.rs:81`); copies in any other folder
-/// are ordinary files.
-pub(crate) fn is_root_or_pub_file(path: &str) -> bool {
-    let lower = lower_path(path);
-    match lower.strip_prefix("pub/") {
-        Some(rest) => !rest.contains('/'),
-        None => !lower.contains('/'),
-    }
-}
-
 /// Records a logical data target for recognised files; returns both original
 /// paths when two source files provide the same data (for example `pub/X` and
 /// a root `X`).

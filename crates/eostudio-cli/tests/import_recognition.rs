@@ -1204,3 +1204,231 @@ fn roundtrip_with_no_recognized_data_reports_the_same_error() {
         assert!(!loss.exists(), "{format}: loss file was written");
     }
 }
+
+fn custom_project_with_pets(path: &Path) {
+    use eostudio_core::project::NativeFs;
+    use eostudio_core::schema::Schema;
+    let source = r#"
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+default = ""
+roles = ["name"]
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 900
+builds = ["server", "client", "eoserv", "deep"]
+
+[layouts.vanilla.header]
+magic = "EPT"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+"#;
+    let mut project = Project::from_preset("0.3.x", "Pets Project").expect("preset");
+    let mut known: Vec<String> = project.schemas.keys().cloned().collect();
+    known.push("pets".to_owned());
+    let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+    let schema = Schema::parse("schema/pets.toml", source, &known_refs).expect("pets schema");
+    project.set_schema("pets", schema, source.as_bytes().to_vec());
+    let root = path.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save project");
+}
+
+fn custom_pet_bytes(name: &str, graphic: i64) -> Vec<u8> {
+    use eostudio_core::schema::Schema;
+    let source = r#"
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+default = ""
+roles = ["name"]
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 900
+builds = ["server", "client", "eoserv", "deep"]
+
+[layouts.vanilla.header]
+magic = "EPT"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+"#;
+    let mut known: Vec<String> = Project::from_preset("0.3.x", "Fixture")
+        .expect("preset")
+        .schemas
+        .keys()
+        .cloned()
+        .collect();
+    known.push("pets".to_owned());
+    let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+    let schema = Schema::parse("schema/pets.toml", source, &known_refs).expect("schema");
+    let record = default_record(&schema);
+    let mut record = refs_to_ids(&record, &schema, &|_, _| None).expect("blank");
+    record.insert("name".into(), Value::Str(name.into()));
+    record.insert("graphic_id".into(), Value::Int(graphic));
+    let header = Header {
+        magic: Some("EPT".into()),
+        checksums: vec![44, 55],
+        record_count: None,
+        version: Some(3),
+    };
+    encode(&schema, "vanilla", &header, &[record]).expect("encode pet")
+}
+
+#[test]
+fn cli_imports_and_exports_a_custom_table_into_two_projects_with_same_bytes() {
+    let temp = TempDir::new("custom-table");
+    let project1 = temp.path.join("project1");
+    custom_project_with_pets(&project1);
+    let source = temp.path.join("source");
+    write_file(&source, "pub/dpt001.epf", &custom_pet_bytes("Rex", 10));
+    let output = run(&[
+        "import",
+        "vanilla",
+        &source.to_string_lossy(),
+        &project1.to_string_lossy(),
+    ]);
+    let out = stdout(&output);
+    assert!(
+        output.status.success(),
+        "custom import failed:\n{out}\n{}",
+        stderr(&output)
+    );
+    assert!(out.contains("pets=1"), "{out}");
+
+    let exported1 = temp.path.join("exported1");
+    let output = run(&[
+        "export",
+        "vanilla",
+        &project1.to_string_lossy(),
+        &exported1.to_string_lossy(),
+    ]);
+    assert!(
+        output.status.success(),
+        "custom export failed:\n{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let first = read_tree(&exported1);
+    let pet_bytes = first.get("pub/dpt001.epf").expect("exported custom file");
+    assert_eq!(pet_bytes, &custom_pet_bytes("Rex", 10));
+
+    let project2 = temp.path.join("project2");
+    custom_project_with_pets(&project2);
+    let output = run(&[
+        "import",
+        "vanilla",
+        &exported1.to_string_lossy(),
+        &project2.to_string_lossy(),
+    ]);
+    assert!(
+        output.status.success(),
+        "second custom import failed:\n{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let exported2 = temp.path.join("exported2");
+    let output = run(&[
+        "export",
+        "vanilla",
+        &project2.to_string_lossy(),
+        &exported2.to_string_lossy(),
+    ]);
+    assert!(
+        output.status.success(),
+        "second custom export failed:\n{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let second = read_tree(&exported2);
+    assert_eq!(second.get("pub/dpt001.epf"), Some(pet_bytes));
+}
