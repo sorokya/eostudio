@@ -3631,6 +3631,34 @@ file = "dat005"
 }
 
 #[test]
+fn graphic_role_file_names_must_be_graphics_libraries() {
+    let source = r#"
+table = "pets"
+
+[[fields]]
+name = "picture"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:../gfx021"]
+"#;
+    let errors = Schema::parse("schema/pets.toml", source, &["pets"])
+        .expect_err("path-like graphic file must be rejected");
+    let error = errors
+        .iter()
+        .find(|error| error.kind.name() == "invalid_graphic_file")
+        .expect("invalid graphic file error");
+    assert_eq!(error.path, "fields.picture.roles[0]");
+    assert_eq!(error.line, Some(10));
+    assert!(error.column.is_some(), "{error:?}");
+    assert!(error.to_string().contains("../gfx021"), "{error}");
+
+    let valid = source.replace("../gfx021", "gfx021");
+    Schema::parse("schema/pets.toml", &valid, &["pets"]).expect("gfx021 role parses");
+}
+
+#[test]
 fn schema_rejects_unsafe_table_names_and_file_name_mismatches() {
     let long = format!("a{}", "b".repeat(64));
     for table in [

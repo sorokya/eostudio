@@ -128,6 +128,8 @@ pub enum SchemaErrorKind {
     DuplicateField { name: String },
     #[error("unknown role `{role}`")]
     UnknownRole { role: String },
+    #[error("graphic field file `{file}` must be a graphics library name like `gfx021`")]
+    InvalidGraphicFile { file: String },
     #[error("unknown table `{table}`")]
     UnknownTable { table: String },
     #[error("unknown enum `{name}`")]
@@ -307,6 +309,7 @@ impl SchemaErrorKind {
             Self::Toml { .. } => "toml",
             Self::DuplicateField { .. } => "duplicate_field",
             Self::UnknownRole { .. } => "unknown_role",
+            Self::InvalidGraphicFile { .. } => "invalid_graphic_file",
             Self::UnknownTable { .. } => "unknown_table",
             Self::UnknownEnum { .. } => "unknown_enum",
             Self::RefByNotEnum { .. } => "ref_by_not_enum",

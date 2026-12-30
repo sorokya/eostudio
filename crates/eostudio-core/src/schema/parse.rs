@@ -2133,6 +2133,15 @@ impl<'a> Validator<'a> {
             let mut roles = Vec::new();
             for (index, role_span) in raw.roles.iter().enumerate() {
                 match Role::parse(role_span.get_ref()) {
+                    Some(Role::Graphic(Some(file)))
+                        if crate::gfx_lib::library_number(&file).is_none() =>
+                    {
+                        self.error(
+                            role_span.span(),
+                            format!("{field_path}.roles[{index}]"),
+                            SchemaErrorKind::InvalidGraphicFile { file },
+                        );
+                    }
                     Some(role) => roles.push(role),
                     None => self.error(
                         role_span.span(),
@@ -2263,6 +2272,15 @@ impl<'a> Validator<'a> {
                 if let Some(role) = &raw_case.role {
                     has_case_roles = true;
                     match Role::parse(role.get_ref()) {
+                        Some(Role::Graphic(Some(file)))
+                            if crate::gfx_lib::library_number(&file).is_none() =>
+                        {
+                            self.error(
+                                role.span(),
+                                format!("{case_path}.role"),
+                                SchemaErrorKind::InvalidGraphicFile { file },
+                            );
+                        }
                         Some(role) => case_roles.push(role),
                         None => self.error(
                             role.span(),
@@ -2276,6 +2294,15 @@ impl<'a> Validator<'a> {
                 for (role_index, role_span) in raw_case.roles.iter().enumerate() {
                     has_case_roles = true;
                     match Role::parse(role_span.get_ref()) {
+                        Some(Role::Graphic(Some(file)))
+                            if crate::gfx_lib::library_number(&file).is_none() =>
+                        {
+                            self.error(
+                                role_span.span(),
+                                format!("{case_path}.roles[{role_index}]"),
+                                SchemaErrorKind::InvalidGraphicFile { file },
+                            );
+                        }
                         Some(role) => case_roles.push(role),
                         None => self.error(
                             role_span.span(),
