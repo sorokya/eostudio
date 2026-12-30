@@ -14,8 +14,8 @@ use bevel::{
 use eostudio_core::project::Project;
 use eostudio_core::schema::presets;
 use eostudio_formats::import_flow::{
-    DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
-    dataset_exists_in_project, detect_file, discover,
+    DataSetId, DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
+    classify_other_files, dataset_exists_in_project, detect_file, discover,
 };
 
 use crate::app::App;
@@ -592,7 +592,9 @@ fn rebuild_rows(dialog: &mut ImportDialog, project: Option<&Project>) {
         .selected_row
         .and_then(|index| old_rows.get(index))
         .map(|row| row.info.id.clone());
-    let discovery = discover(&dialog.detected_files);
+    let mut detected = dialog.detected_files.clone();
+    classify_other_files(&mut detected);
+    let discovery = discover(&detected);
     let mut rows = Vec::with_capacity(discovery.rows.len());
     for info in discovery.rows {
         let exists = project
@@ -763,6 +765,13 @@ fn validation_message(dialog: &ImportDialog) -> Result<(), String> {
     Err("Choose at least one data set to import.".to_owned())
 }
 
+fn other_kind_description(id: &DataSetId) -> &'static str {
+    match id {
+        DataSetId::OtherFiles(kind) => kind.description(),
+        _ => "",
+    }
+}
+
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
     let empty = dialog.rows.is_empty();
     ui[dialog.empty_drop].set_visible(empty);
@@ -867,9 +876,14 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
                         candidate.display_source(),
                         candidate.format.label()
                     );
-                    for file in &candidate.files {
+                    if candidate.other_folder.is_some() {
                         text.push('\n');
-                        text.push_str(&file.source_path);
+                        text.push_str(other_kind_description(&row.info.id));
+                    } else {
+                        for file in &candidate.files {
+                            text.push('\n');
+                            text.push_str(&file.source_path);
+                        }
                     }
                     text
                 })
@@ -890,6 +904,19 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
             .skipped_reason
             .clone()
             .unwrap_or_else(|| "This file is skipped.".to_owned()),
+        Some(row) if matches!(row.info.id, DataSetId::OtherFiles(_)) => {
+            let copies = row.info.candidates.len();
+            let mut text = other_kind_description(&row.info.id).to_owned();
+            if row.info.identical && copies > 1 {
+                text.push_str(" The sources are byte-identical.");
+            } else if row.info.is_conflict() {
+                text.push_str(" Choose the source to use.");
+            }
+            if row.exists_in_project {
+                text.push_str(" The project already has files of this kind.");
+            }
+            text
+        }
         Some(row) => {
             let chosen = row.chosen.min(row.info.candidates.len().saturating_sub(1));
             let copies = row.info.candidates.len();

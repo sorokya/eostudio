@@ -750,6 +750,9 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         let config = temp.path.join("config");
         fs::create_dir_all(&config).expect("config dir");
         let target = temp.path.join("imported");
+        let bad_dir = temp.path.join("bad_data");
+        fs::create_dir_all(bad_dir.join("pub")).expect("create bad pub folder");
+        fs::write(bad_dir.join("pub/dat001.eif"), [0u8, 1, 2, 3, 4, 5]).expect("write damaged pub");
         let _hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         h.send(Msg::Menu(MenuMsg::ImportProject));
@@ -768,7 +771,10 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
             crate::dialogs::messages::WorkMsg::ImportProjectName("Imported World".to_owned()),
         ));
         h.send(Msg::Work(
-            crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![server.clone()]),
+            crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![
+                server.clone(),
+                bad_dir.clone(),
+            ]),
         ));
         h.paint();
         h.click_widget(ok);
@@ -896,7 +902,7 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         // Skipped files are a list to expand, with plain reasons.
         assert!(
             !summary.skipped.is_empty(),
-            "server folder has skipped files"
+            "damaged data file is listed as skipped"
         );
         assert!(!h.ui()[skipped_panel].is_visible());
         let caption = h.ui()[skipped_link].caption().replace('&', "");
