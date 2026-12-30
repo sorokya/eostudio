@@ -391,3 +391,75 @@ fn build_outside_question_screenshots_classic_and_dark_1024x768() {
         drop(hooks);
     }
 }
+
+fn try_symlink_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        false
+    }
+}
+
+#[test]
+fn music_file_link_outside_project_is_not_read() {
+    let temp = TempDir::new("r12-music-link");
+    let project = temp.path.join("project");
+    empty_project(&project, &[("vanilla", "build/vanilla")]);
+    let outside = temp.path.join("outside-music.toml");
+    fs::write(&outside, "[tracks]\n1 = \"Secret Track\"\n").expect("outside music");
+    if !try_symlink_file(&outside, &project.join("music.toml")) {
+        eprintln!("skipping music link test: symbolic links are not permitted here");
+        return;
+    }
+    let (mut h, hooks) = open_app(&temp, "music", &project);
+    assert_eq!(h.app().music_names.label(1), "Track 1");
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("leads outside the project and was not read")),
+        "the link is reported in Output: {:?}",
+        h.app().output_lines
+    );
+    drop(h);
+    drop(hooks);
+}
+
+#[test]
+fn opening_a_link_outside_the_project_is_refused() {
+    let temp = TempDir::new("r12-open-link");
+    let project = temp.path.join("project");
+    empty_project(&project, &[("vanilla", "build/vanilla")]);
+    let help = project.join("client/help");
+    fs::create_dir_all(&help).expect("help dir");
+    let outside = temp.path.join("outside.txt");
+    fs::write(&outside, b"secret").expect("outside file");
+    let link = help.join("page.txt");
+    if !try_symlink_file(&outside, &link) {
+        eprintln!("skipping open link test: symbolic links are not permitted here");
+        return;
+    }
+    let (mut h, hooks) = open_app(&temp, "open-link", &project);
+    let path = link.to_string_lossy().into_owned();
+    h.send(Msg::Help(HelpMsg::OpenExternalFile(path)));
+    h.paint();
+    let output = h.app().output_lines.join("\n");
+    assert!(
+        output.contains("leads outside the project and was not read"),
+        "outside link is refused: {output}"
+    );
+    assert!(
+        !output.contains("Open file:"),
+        "the outside file is not opened: {output}"
+    );
+    drop(h);
+    drop(hooks);
+}

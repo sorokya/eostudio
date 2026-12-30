@@ -16,7 +16,7 @@ use eostudio_core::text::decode_cp1252;
 use crate::error::{GitError, Result};
 use crate::map_diff::{MapDiff, diff_maps};
 use crate::project::{PathKind, ProjectPath, map_path};
-use crate::repo::{GitRepo, clean_through_pipeline};
+use crate::repo::clean_through_pipeline;
 
 /// What happened to a project item between two snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +128,7 @@ impl SemanticDiff {
 struct WorktreeFilter<'a> {
     pipeline: gix::filter::Pipeline<'a>,
     index: gix::worktree::IndexPersistedOrInMemory,
+    attributes: Option<gix::AttributeStack<'a>>,
 }
 
 struct Snapshot<'a> {
@@ -158,11 +159,22 @@ impl<'a> Snapshot<'a> {
                 // index and attribute stack, so per-file construction is very
                 // slow for large diffs.
                 let (pipeline, index) = repo.filter_pipeline(None)?;
+                let state: &gix::index::State = &index;
+                let attributes = repo
+                    .attributes_only(
+                        state,
+                        gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+                    )
+                    .ok();
                 Ok(Self {
                     repo,
                     root,
                     tree: None,
-                    filter: Some(WorktreeFilter { pipeline, index }),
+                    filter: Some(WorktreeFilter {
+                        pipeline,
+                        index,
+                        attributes,
+                    }),
                 })
             }
         }
@@ -198,6 +210,26 @@ impl<'a> Snapshot<'a> {
                 let Some(filter) = self.filter.as_mut() else {
                     return Ok(Some(bytes));
                 };
+                let mut attr_outcome = gix::attrs::search::Outcome::default();
+                attr_outcome.initialize_with_selection(
+                    &Default::default(),
+                    [
+                        "crlf",
+                        "ident",
+                        "filter",
+                        "eol",
+                        "text",
+                        "working-tree-encoding",
+                    ],
+                );
+                if !crate::repo::diff_filter_is_safe(
+                    &mut filter.attributes,
+                    &mut attr_outcome,
+                    path,
+                    gix::index::entry::Mode::FILE,
+                ) {
+                    return Ok(Some(bytes));
+                }
                 let filter_state: &gix::index::State = &filter.index;
                 Ok(Some(clean_through_pipeline(
                     &mut filter.pipeline,
@@ -325,12 +357,13 @@ fn load_schemas(snapshot: &mut Snapshot<'_>) -> Result<BTreeMap<String, Schema>>
 }
 
 pub(crate) fn semantic_diff(
-    git: &GitRepo,
+    repo: &gix::Repository,
+    root: &std::path::Path,
     from: DiffSide<'_>,
     to: DiffSide<'_>,
 ) -> Result<SemanticDiff> {
-    let mut from_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), from)?;
-    let mut to_snapshot = Snapshot::from_repo(git.gix(), git.root().to_path_buf(), to)?;
+    let mut from_snapshot = Snapshot::from_repo(repo, root.to_path_buf(), from)?;
+    let mut to_snapshot = Snapshot::from_repo(repo, root.to_path_buf(), to)?;
 
     let mut schemas = load_schemas(&mut from_snapshot)?;
     for (table, schema) in load_schemas(&mut to_snapshot)? {

@@ -126,3 +126,52 @@ fn semantic_diff_does_not_read_an_outside_link() {
         "outside link contents are not in the diff: {text}"
     );
 }
+
+#[test]
+fn opening_git_views_does_not_start_configured_filter_programs() {
+    let temp = TempDir::new("filter-open");
+    let root = temp.path.join("project");
+    fs::create_dir_all(&root).expect("project");
+    if !git(&root, &["init", "-q"]) {
+        eprintln!("skipping filter view test: git is not on PATH");
+        return;
+    }
+    let _ = git(&root, &["config", "user.name", "Safety Test"]);
+    let _ = git(&root, &["config", "user.email", "safety@example.test"]);
+    fs::write(root.join(".gitattributes"), "tracked.txt filter=danger\n").expect("attributes");
+    fs::write(root.join("tracked.txt"), "one").expect("tracked file");
+    assert!(git(&root, &["add", "."]));
+    assert!(git(&root, &["commit", "-q", "-m", "base"]));
+
+    let marker = temp.path.join("filter-ran.txt");
+    let script = temp.path.join("filter.sh");
+    let marker_text = marker
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', "'\\''");
+    fs::write(&script, format!("cat\ntouch '{marker_text}'\n")).expect("script");
+    let shell = gix::path::env::shell().to_string_lossy().replace('\\', "/");
+    let shell_q = shell.replace('\'', "'\\''");
+    let script_text = script
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', "'\\''");
+    let command = format!("'{shell_q}' '{script_text}' %f");
+    assert!(git(&root, &["config", "filter.danger.clean", &command]));
+    assert!(git(&root, &["config", "filter.danger.required", "true"]));
+    fs::write(root.join("tracked.txt"), "two").expect("modify tracked file");
+
+    let repo = GitRepo::open(&root).expect("open repo");
+    let _ = repo.status().expect("status");
+    assert!(
+        !marker.exists(),
+        "opening the Git panel status does not run a filter program"
+    );
+    let _ = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff");
+    assert!(
+        !marker.exists(),
+        "opening a Git view diff does not run a filter program"
+    );
+}

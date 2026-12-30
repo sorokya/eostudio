@@ -34,6 +34,9 @@ impl OpenPlatform {
 /// in a graphics folder from an untrusted project) is folder-only.
 pub(crate) fn can_open_file(path: &str) -> bool {
     let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    if normalized.split('/').any(|part| part == "..") {
+        return false;
+    }
     let name = normalized.rsplit('/').next().unwrap_or(&normalized);
     let Some((_, extension)) = name.rsplit_once('.') else {
         return false;

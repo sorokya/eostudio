@@ -1740,7 +1740,7 @@ fn worktree_file_writes_update_regular_files_in_place_and_replace_symlinks() {
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(&file).expect("metadata").ino()
     };
-    crate::repo::write_worktree_file(&file, b"two", gix::index::entry::Mode::FILE)
+    crate::repo::write_worktree_file(root, &file, b"two", gix::index::entry::Mode::FILE)
         .expect("update file");
     assert_eq!(std::fs::read(&file).expect("read file"), b"two");
     #[cfg(unix)]
@@ -1759,7 +1759,7 @@ fn worktree_file_writes_update_regular_files_in_place_and_replace_symlinks() {
         std::fs::write(&target, b"keep").expect("write target");
         let link = root.join("link.txt");
         std::os::unix::fs::symlink(&target, &link).expect("symlink");
-        crate::repo::write_worktree_file(&link, b"replaced", gix::index::entry::Mode::FILE)
+        crate::repo::write_worktree_file(root, &link, b"replaced", gix::index::entry::Mode::FILE)
             .expect("replace symlink");
         assert_eq!(
             std::fs::read(&target).expect("read target"),

@@ -125,6 +125,18 @@ order = ["iron_sword", "wooden_sword"]
   game version is always the project's schema preset.
   `build <project> <target>` builds one target, `build <project> --all` builds
   every target in order through `eostudio-formats::build::run`.
+  Output folders inside the project are built without asking. A target whose
+  output folder is outside the project asks the first time per project and
+  folder in the app (choosing the folder in Build Targets counts as consent,
+  and a changed folder asks again), with a stronger warning for the home
+  folder, a drive root or a system folder. The command line `build` stops with
+  exit code 1 and names the folder and `--allow-outside`; `export <project>
+  <out>` takes its folder as consent. Build and export files are written only
+  through checked relative paths below the output folder: absolute paths,
+  `.` and `..`, empty parts, Windows device names, control characters and
+  `.git` in any spelling are refused before anything is written, and links in
+  the output folder that lead outside it are not followed. The output folder
+  itself may be a link the user chose.
   Validation errors block a build unless `--allow-errors` is given. A compact
   build (or `BuildOptions::renumber`) renumbers locked ids densely in key order
   and writes `migrations/id-mapping.json` plus guarded, transactional SQL

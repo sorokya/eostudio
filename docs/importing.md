@@ -4,6 +4,10 @@ This guide shows how to bring an existing Endless Online server or client into E
 files are read, and what is inside them, is described in [File formats](file-formats.md).
 
 Importing only reads your files. Nothing in the folder you import from is changed.
+Links inside an import folder are followed only while they stay inside that folder; a
+link that leads outside it is skipped and not read. In an open project, links that lead
+outside the project folder are not read and appear under **Problems** as "leads outside
+the project and was not read". Links to files inside the project work as usual.
 
 ## Import a server or client
 
