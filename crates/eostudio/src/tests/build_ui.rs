@@ -351,12 +351,17 @@ fn import_flow_server_folder_into_new_project() {
         assert!(dialog.rows.iter().any(|row| row.info.label == "Map 5"));
         assert!(dialog.rows.iter().any(|row| row.info.label == "Quest 1"));
         assert!(dialog.rows.iter().any(|row| row.info.label == "Shops"));
+        let other = dialog
+            .rows
+            .iter()
+            .find(|row| row.info.label == "Other Server Files")
+            .expect("unmatched server files are kept in one row");
+        assert!(other.include, "other server files are checked by default");
+        assert_eq!(other.info.candidates[0].files.len(), 10);
         assert!(
-            dialog
-                .rows
-                .iter()
-                .any(|row| row.info.skipped_reason.is_some()),
-            "unrecognized server files are listed and skipped"
+            other.info.candidates[0]
+                .display_source()
+                .contains("(10 files)")
         );
         assert_eq!(dialog.preset_detection.choices, vec!["0.3.x", "0.0.28"]);
         assert!(dialog.preset_detection.is_ambiguous());
@@ -401,6 +406,71 @@ fn import_flow_server_folder_into_new_project() {
             .any(|note| note.contains("counts:") && note.contains("items=490"))
     );
     h.paint();
+}
+
+#[test]
+fn import_flow_dialog_shows_other_server_and_client_files() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping import_flow_dialog_shows_other_server_and_client_files: server data missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping import_flow_dialog_shows_other_server_and_client_files: client data missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("import-flow-other-files");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+    open_import_dialog(&mut h);
+    add_import_paths(&mut h, &[server, client_dir]);
+    {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        let server_row = dialog
+            .rows
+            .iter()
+            .find(|row| row.info.label == "Other Server Files")
+            .expect("Other Server Files row");
+        assert!(server_row.include);
+        assert_eq!(server_row.info.candidates[0].files.len(), 10);
+        assert!(
+            server_row.info.candidates[0]
+                .display_source()
+                .contains("(10 files)")
+        );
+        let client_row = dialog
+            .rows
+            .iter()
+            .find(|row| row.info.label == "Other Client Files")
+            .expect("Other Client Files row");
+        assert!(client_row.include);
+        assert_eq!(client_row.info.candidates[0].files.len(), 227);
+        assert!(
+            client_row.info.candidates[0]
+                .display_source()
+                .contains("(227 files)")
+        );
+        assert!(
+            server_row
+                .info
+                .tooltip(server_row.chosen)
+                .contains("Sounds, music")
+        );
+    }
+    let client_index = import_row_index(&h, "Other Client Files");
+    select_import_row(&mut h, client_index);
+    {
+        let detail = h.app().import_dialog.as_ref().unwrap().detail;
+        let text = h.ui()[detail].caption().to_owned();
+        assert!(text.contains("Sounds, music"), "{text}");
+        assert!(text.contains("copied on build"), "{text}");
+    }
 }
 
 #[test]
@@ -1452,6 +1522,10 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
         for row in 0..rows {
             let item = h.ui()[list].item(row);
             let source = item.text(1).to_owned();
+            if source.ends_with(" file)") || source.ends_with(" files)") {
+                // "Other ... Files" rows show the folder and its file count.
+                continue;
+            }
             assert!(
                 !source.starts_with('/'),
                 "source path is relative to its added folder: {source:?}"

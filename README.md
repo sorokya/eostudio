@@ -5,14 +5,15 @@ A source-controlled data studio for Endless Online, written in Rust and built on
 
 - [Importing data files](docs/importing.md): bring in an existing server or client
 - [File formats](docs/file-formats.md): the files EO Studio reads and writes, and what is in them
+- [Your own fields](docs/custom-fields.md): add fields, item types and map layers for your server
+- [All documentation](docs/README.md), also about how the game works and how EO Studio is built
 
-See [DESIGN.md](DESIGN.md) for the architecture, project format and roadmap, and
-[docs/milestones](docs/milestones) for the milestone plans.
+Pictures and downloads are on the [website](https://sorokya.github.io/eostudio/).
 
 ## Building
 
-EO Studio needs Rust 1.89 or newer. [bevel](../bevel) is a path dependency beside this
-repository, so clone both side by side:
+EO Studio needs Rust 1.89 or newer. It expects
+[bevel](https://github.com/sorokya/bevel) in a folder next to it, so clone both side by side:
 
 ```sh
 git clone https://github.com/sorokya/bevel

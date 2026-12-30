@@ -6,7 +6,7 @@
 //! keeps decoded [`bevel::Image`]s in a pixel-budgeted LRU cache.
 //!
 //! Workers deliver [`ThumbReady`] messages through a [`bevel::Sender`] from
-//! `Ui::sender()` (bevel background work, docs/bevel-notes.md §14). Requests
+//! `Ui::sender()`. Requests
 //! for the same [`ThumbKey`] while it is pending are deduplicated; a finished
 //! image is inserted into the cache before the message is sent, so the
 //! receiver can call [`ThumbService::get`] immediately.

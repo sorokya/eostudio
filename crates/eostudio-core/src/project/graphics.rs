@@ -6,8 +6,8 @@
 //! overrides); PNG bytes are read and decoded on demand through [`Fs`].
 //!
 //! Only format data is stored. DIB junk side bytes (non-zero row padding, the
-//! unused 16-bpp high bit and trailing bytes) are dropped on import, per the
-//! M2.1 decision in `docs/milestones/M2.md`.
+//! unused 16-bpp high bit and trailing bytes) are dropped on import; see
+//! `docs/egf.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -4,15 +4,15 @@
 //! `BITMAPINFOHEADER` (or a V2/V3/V4/V5 header), optional BI_BITFIELDS masks,
 //! an optional colour table, and pixel rows padded to four bytes. There is no
 //! `BITMAPFILEHEADER`. Reference: Windows `wingdi.h` / `BITMAPINFOHEADER` and
-//! the 0.0.28 EGF survey (`docs/milestones/M0-survey.md`).
+//! `docs/egf.md`.
 //!
 //! Decoding produces an RGBA8 image and a [`BitmapFormat`] that records only
 //! what affects the decoded pixels or the bitmap type: bit depth, compression
 //! and channel masks. Header metadata that no client uses, extended/V4/V5
 //! header tails, palettes for true-colour DIBs, non-zero row padding, unused
 //! pixel bits, trailing bytes, DPI fields and raw `biSizeImage`/`biClr*` values
-//! are normalised on import and written canonically on encode. This follows
-//! the M2.1 decision recorded in `docs/milestones/M2.md` and `docs/egf.md`.
+//! are normalised on import and written canonically on encode. See
+//! `docs/egf.md`.
 
 use serde::{Deserialize, Serialize};
 

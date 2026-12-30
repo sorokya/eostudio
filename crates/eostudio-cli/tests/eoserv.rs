@@ -211,7 +211,11 @@ fn eoserv_maps_and_quests_round_trip_byte_identically() {
     );
     assert!(stdout.contains("maps=1"), "{stdout}");
     assert!(stdout.contains("quests=2"), "{stdout}");
-    assert!(stdout.contains("passthrough files: 0"), "{stdout}");
+    assert!(
+        !stdout.contains("other files kept unchanged"),
+        "no other-file line should be printed when there are none:\n{stdout}"
+    );
+    assert!(!stdout.contains("passthrough files"), "{stdout}");
     assert!(project.join("maps").is_dir());
     assert!(project.join("quests").is_dir());
 

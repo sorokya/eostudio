@@ -1,7 +1,7 @@
 # Release packaging
 
 EO Studio ships from the Cargo workspace as two binaries: the GUI app
-`eostudio` and the headless `eostudio-cli` (DESIGN.md D22). Releases are built and
+`eostudio` and the headless `eostudio-cli`. Releases are built and
 published by [cargo-dist](https://axodotdev.github.io/cargo-dist) 0.30.4, driven by
 `dist-workspace.toml` and `.github/workflows/release.yml`.
 
@@ -164,11 +164,11 @@ runtime; project schemas are copied into each project on creation. The app
 fonts and all UI art are embedded in the binaries too. `LICENSE` and
 `README.md` are included in every archive.
 
-## Performance checks (DESIGN.md §8)
+## Performance checks
 
 `cargo xtask perf` runs the ignored performance tests serially in the release
 profile against the real unpacked test data (`cargo xtask testdata`; tests skip
-with a message when the data is missing). The §8 table is covered by:
+with a message when the data is missing). The measures are:
 
 | Measure | Test | Budget |
 |---|---|---|
