@@ -1882,10 +1882,10 @@ fn schema_uses_tabs(project: &Project, target: &RecordRef, schema: &Schema) -> b
         }
         if matches!(field.ty, FieldType::List { .. }) {
             if has_master_detail_widget(field) {
-                pages.push(field_tab_caption(field));
+                pages.push(field_tab_caption(field, &ordered, false));
             }
         } else {
-            let caption = scalar_tab_caption(field);
+            let caption = scalar_tab_caption(field, &ordered, false);
             if !pages.contains(&caption) {
                 pages.push(caption);
             }
@@ -1896,7 +1896,7 @@ fn schema_uses_tabs(project: &Project, target: &RecordRef, schema: &Schema) -> b
             continue;
         }
         if matches!(field.ty, FieldType::List { .. }) && !has_master_detail_widget(field) {
-            let caption = field_tab_caption(field);
+            let caption = field_tab_caption(field, &ordered, false);
             if !pages.contains(&caption) {
                 pages.push(caption);
             }
@@ -1926,12 +1926,51 @@ fn tab_is_header(field: &Field) -> bool {
         .is_some_and(|tab| tab.eq_ignore_ascii_case("Header"))
 }
 
-fn scalar_tab_caption(field: &Field) -> String {
-    field
-        .hints
-        .tab
-        .clone()
-        .filter(|tab| !tab.is_empty())
+fn explicit_tab(field: &Field) -> Option<&str> {
+    field.hints.tab.as_deref().filter(|tab| !tab.is_empty())
+}
+
+/// The tab where the field's section group already lives, when other visible
+/// fields in the same group name a page tab. Header fields do not count as a
+/// page tab. The most common tab wins; ties keep the first in form order.
+fn group_tab_caption(field: &Field, ordered: &[Field], attached_owner: bool) -> Option<String> {
+    let group = field_section_caption(field);
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for other in ordered {
+        if other.name == field.name || hidden_field(other, attached_owner) {
+            continue;
+        }
+        if field_section_caption(other) != group {
+            continue;
+        }
+        let Some(tab) = explicit_tab(other) else {
+            continue;
+        };
+        if tab.eq_ignore_ascii_case("Header") {
+            continue;
+        }
+        if let Some((_, count)) = counts.iter_mut().find(|(caption, _)| caption == tab) {
+            *count += 1;
+        } else {
+            counts.push((tab.to_owned(), 1));
+        }
+    }
+    let mut best: Option<(String, usize)> = None;
+    for (caption, count) in counts {
+        if best
+            .as_ref()
+            .is_none_or(|(_, best_count)| count > *best_count)
+        {
+            best = Some((caption, count));
+        }
+    }
+    best.map(|(caption, _)| caption)
+}
+
+fn scalar_tab_caption(field: &Field, ordered: &[Field], attached_owner: bool) -> String {
+    explicit_tab(field)
+        .map(str::to_owned)
+        .or_else(|| group_tab_caption(field, ordered, attached_owner))
         .unwrap_or_else(|| "General".to_owned())
 }
 
@@ -1944,12 +1983,10 @@ fn field_section_caption(field: &Field) -> String {
         .unwrap_or_else(|| "General".to_owned())
 }
 
-fn field_tab_caption(field: &Field) -> String {
-    field
-        .hints
-        .tab
-        .clone()
-        .filter(|tab| !tab.is_empty())
+fn field_tab_caption(field: &Field, ordered: &[Field], attached_owner: bool) -> String {
+    explicit_tab(field)
+        .map(str::to_owned)
+        .or_else(|| group_tab_caption(field, ordered, attached_owner))
         .or_else(|| field.hints.group.clone().filter(|group| !group.is_empty()))
         .unwrap_or_else(|| field_label(field))
 }
@@ -4572,7 +4609,7 @@ pub fn build_record_editor(
                     let caption = if table_no_tabs {
                         "General".to_owned()
                     } else {
-                        field_tab_caption(field)
+                        field_tab_caption(field, &ordered, false)
                     };
                     let description = field
                         .hints
@@ -4625,7 +4662,7 @@ pub fn build_record_editor(
                     let caption = if table_no_tabs {
                         "General".to_owned()
                     } else {
-                        scalar_tab_caption(field)
+                        scalar_tab_caption(field, &ordered, false)
                     };
                     let section_caption = field_section_caption(field);
                     ensure_page(&mut scalar_pages, caption.clone());
@@ -4769,11 +4806,12 @@ pub fn build_record_editor(
                 };
                 records.push(default);
             }
-            let list_field = attached_schema.fields.iter().find(|field| {
+            let attached_ordered = ordered_fields(&attached_schema);
+            let list_field = attached_ordered.iter().find(|field| {
                 matches!(field.ty, FieldType::List { .. }) && !hidden_field(field, true)
             });
             let caption = list_field
-                .map(field_tab_caption)
+                .map(|field| field_tab_caption(field, &attached_ordered, true))
                 .unwrap_or_else(|| humanize_name(&attached_schema.table));
             let description = list_field
                 .and_then(|field| field.hints.help.clone())
@@ -11680,6 +11718,278 @@ mod tests {
             },
         );
         project
+    }
+
+    fn layout_test_field(name: &str, group: &str, tab: Option<&str>) -> Field {
+        Field {
+            name: name.to_owned(),
+            ty: FieldType::Int { min: 0, max: 252 },
+            reserved: false,
+            roles: Vec::new(),
+            reference: None,
+            element_reference: None,
+            hints: eostudio_core::schema::EditorHints {
+                label: Some(name.to_owned()),
+                group: Some(group.to_owned()),
+                tab: tab.map(str::to_owned),
+                ..Default::default()
+            },
+            default: None,
+            span: None,
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct LayoutPage {
+        caption: String,
+        sections: Vec<(String, Vec<String>)>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum LayoutMode {
+        Legacy,
+        Current,
+    }
+
+    fn layout_signature(schema: &Schema, mode: LayoutMode) -> Vec<LayoutPage> {
+        let ordered = ordered_fields(schema);
+        let attached = schema.attach_to.is_some();
+        let legacy_scalar = |field: &Field| {
+            explicit_tab(field)
+                .map(str::to_owned)
+                .unwrap_or_else(|| "General".to_owned())
+        };
+        let legacy_list = |field: &Field| {
+            explicit_tab(field)
+                .map(str::to_owned)
+                .or_else(|| field.hints.group.clone().filter(|group| !group.is_empty()))
+                .unwrap_or_else(|| field_label(field))
+        };
+        let scalar_caption = |field: &Field| match mode {
+            LayoutMode::Legacy => legacy_scalar(field),
+            LayoutMode::Current => scalar_tab_caption(field, &ordered, attached),
+        };
+        let list_caption = |field: &Field| match mode {
+            LayoutMode::Legacy => legacy_list(field),
+            LayoutMode::Current => field_tab_caption(field, &ordered, attached),
+        };
+        let mut pages: Vec<String> = Vec::new();
+        for field in &ordered {
+            if hidden_field(field, attached) || tab_is_header(field) {
+                continue;
+            }
+            if matches!(field.ty, FieldType::List { .. }) {
+                if has_master_detail_widget(field) {
+                    pages.push(list_caption(field));
+                }
+            } else {
+                let caption = scalar_caption(field);
+                if !pages.contains(&caption) {
+                    pages.push(caption);
+                }
+            }
+        }
+        for field in &ordered {
+            if hidden_field(field, attached) || tab_is_header(field) {
+                continue;
+            }
+            if matches!(field.ty, FieldType::List { .. }) && !has_master_detail_widget(field) {
+                let caption = list_caption(field);
+                if !pages.contains(&caption) {
+                    pages.push(caption);
+                }
+            }
+        }
+        let table_no_tabs = pages.len() <= 1;
+        let mut scalar_pages: Vec<LayoutPage> = Vec::new();
+        let mut list_pages: Vec<LayoutPage> = Vec::new();
+        let ensure_page = |pages: &mut Vec<LayoutPage>, caption: String| {
+            if !pages.iter().any(|page| page.caption == caption) {
+                pages.push(LayoutPage {
+                    caption,
+                    sections: Vec::new(),
+                });
+            }
+        };
+        let add_section = |page: &mut LayoutPage, section: &str, field: &Field| {
+            if let Some((_, fields)) = page
+                .sections
+                .iter_mut()
+                .find(|(caption, _)| caption == section)
+            {
+                fields.push(field.name.clone());
+            } else {
+                page.sections
+                    .push((section.to_owned(), vec![field.name.clone()]));
+            }
+        };
+        for field in &ordered {
+            if hidden_field(field, attached) || tab_is_header(field) {
+                continue;
+            }
+            if matches!(field.ty, FieldType::List { .. }) {
+                let caption = if table_no_tabs {
+                    "General".to_owned()
+                } else {
+                    list_caption(field)
+                };
+                if has_master_detail_widget(field) {
+                    list_pages.push(LayoutPage {
+                        caption,
+                        sections: Vec::new(),
+                    });
+                    continue;
+                }
+                if table_no_tabs || scalar_pages.iter().any(|page| page.caption == caption) {
+                    ensure_page(&mut scalar_pages, caption.clone());
+                    let page = scalar_pages
+                        .iter_mut()
+                        .find(|page| page.caption == caption)
+                        .expect("ensured page");
+                    add_section(page, &field_section_caption(field), field);
+                } else {
+                    list_pages.push(LayoutPage {
+                        caption: caption.clone(),
+                        sections: vec![(caption, vec![field.name.clone()])],
+                    });
+                }
+            } else {
+                let caption = if table_no_tabs {
+                    "General".to_owned()
+                } else {
+                    scalar_caption(field)
+                };
+                ensure_page(&mut scalar_pages, caption.clone());
+                let page = scalar_pages
+                    .iter_mut()
+                    .find(|page| page.caption == caption)
+                    .expect("ensured page");
+                add_section(page, &field_section_caption(field), field);
+            }
+        }
+        scalar_pages.sort_by_key(|page| tab_rank(&schema.table, &page.caption));
+        for page in &mut scalar_pages {
+            page.sections
+                .sort_by_key(|(caption, _)| if caption == "General" { 0 } else { 1 });
+        }
+        scalar_pages.extend(list_pages);
+        scalar_pages
+    }
+
+    fn page_for<'a>(pages: &'a [LayoutPage], caption: &str) -> &'a LayoutPage {
+        pages
+            .iter()
+            .find(|page| page.caption == caption)
+            .unwrap_or_else(|| panic!("page {caption:?} in {pages:?}"))
+    }
+
+    #[test]
+    fn group_tab_inference_keeps_builtin_form_layouts_unchanged() {
+        for preset in eostudio_core::schema::presets::preset_names() {
+            for schema in eostudio_core::schema::presets::load(preset) {
+                assert_eq!(
+                    layout_signature(&schema, LayoutMode::Legacy),
+                    layout_signature(&schema, LayoutMode::Current),
+                    "{preset} / {} form layout changed",
+                    schema.table
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn field_without_tab_follows_its_group_tab_and_explicit_tab_wins() {
+        let items = eostudio_core::schema::presets::load_table("0.3.x", "items")
+            .expect("items preset schema");
+
+        // A new Stats field joins the existing Stats tab and Stats section.
+        let mut stats_schema = items.clone();
+        stats_schema
+            .fields
+            .push(layout_test_field("mana_regen", "Stats", None));
+        let stats_pages = layout_signature(&stats_schema, LayoutMode::Current);
+        let stats_page = page_for(&stats_pages, "Stats");
+        assert!(
+            stats_page
+                .sections
+                .iter()
+                .any(|(section, fields)| section == "Stats"
+                    && fields.contains(&"mana_regen".to_owned())),
+            "new Stats field sits on the Stats tab with the other stats: {stats_pages:?}"
+        );
+        let general_page = page_for(&stats_pages, "General");
+        assert!(
+            !general_page
+                .sections
+                .iter()
+                .any(|(_, fields)| fields.contains(&"mana_regen".to_owned())),
+            "no second Stats section on General: {general_page:?}"
+        );
+
+        // A new General field stays on the General tab (header fields do not count).
+        let mut general_schema = items.clone();
+        general_schema
+            .fields
+            .push(layout_test_field("mana_bonus", "General", None));
+        let general_pages = layout_signature(&general_schema, LayoutMode::Current);
+        let general_page = page_for(&general_pages, "General");
+        assert!(
+            general_page
+                .sections
+                .iter()
+                .any(|(section, fields)| section == "General"
+                    && fields.contains(&"mana_bonus".to_owned())),
+            "new General field stays on General: {general_pages:?}"
+        );
+
+        // A new group has no tab of its own, so it stays on General as before.
+        let mut new_group_schema = items.clone();
+        new_group_schema
+            .fields
+            .push(layout_test_field("radiance", "Radiance", None));
+        let new_group_pages = layout_signature(&new_group_schema, LayoutMode::Current);
+        let general_page = page_for(&new_group_pages, "General");
+        assert!(
+            general_page
+                .sections
+                .iter()
+                .any(|(section, fields)| section == "Radiance"
+                    && fields.contains(&"radiance".to_owned())),
+            "new group falls back to General: {new_group_pages:?}"
+        );
+        assert!(
+            !new_group_pages
+                .iter()
+                .any(|page| page.caption == "Radiance"),
+            "new group does not invent a tab: {new_group_pages:?}"
+        );
+
+        // A group spread over two tabs uses its most common tab.
+        let mut split_schema = items.clone();
+        split_schema.fields = vec![
+            layout_test_field("alpha_one", "Split", Some("Alpha")),
+            layout_test_field("alpha_two", "Split", Some("Alpha")),
+            layout_test_field("beta_one", "Split", Some("Beta")),
+            layout_test_field("split_extra", "Split", None),
+            layout_test_field("explicit_general", "Split", Some("General")),
+        ];
+        let split_pages = layout_signature(&split_schema, LayoutMode::Current);
+        let alpha = page_for(&split_pages, "Alpha");
+        assert!(
+            alpha
+                .sections
+                .iter()
+                .any(|(_, fields)| fields.contains(&"split_extra".to_owned())),
+            "field follows the most common tab of its group: {split_pages:?}"
+        );
+        let general = page_for(&split_pages, "General");
+        assert!(
+            general
+                .sections
+                .iter()
+                .any(|(_, fields)| fields.contains(&"explicit_general".to_owned())),
+            "an explicit tab always wins: {split_pages:?}"
+        );
     }
 
     #[test]

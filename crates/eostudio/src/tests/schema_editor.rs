@@ -2621,6 +2621,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
         type_combo,
         ok,
         store_warning,
+        error,
         type_options,
         store_options,
         parent_options,
@@ -2685,6 +2686,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
             dialog.type_combo,
             dialog.ok,
             dialog.store_warning,
+            dialog.error,
             dialog.type_options.clone(),
             dialog.store_options.clone(),
             dialog.parent_options.clone(),
@@ -2694,6 +2696,11 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
     assert!(
         !h.ui()[store_warning].is_visible(),
         "no layout warning while Not exported is chosen"
+    );
+    assert_eq!(
+        h.ui()[error].caption(),
+        "",
+        "no validation error before the user types anything"
     );
     assert!(!h.ui()[ok].is_enabled(), "a field needs a label and a name");
     h.focus_widget(label_edit);
