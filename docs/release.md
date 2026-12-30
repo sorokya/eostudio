@@ -31,7 +31,7 @@ eostudio-cli` uses the same optimisations. For profiling with symbols,
 3. Tag the commit with the version, for example `0.1.0`:
 
    ```sh
-   git tag 0.1.0
+   git tag -m "EO Studio 0.1.0" 0.1.0
    git push origin master 0.1.0
    ```
 
