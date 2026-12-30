@@ -26,7 +26,7 @@ fn init_env() {
         // SAFETY: every test calls init_env before spawning git or opening a
         // repository; this process only runs temporary-repository tests.
         unsafe {
-            std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+            std::env::set_var("GIT_CONFIG_GLOBAL", null_config_path());
             std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         }
     });
@@ -61,6 +61,10 @@ impl Drop for TempDir {
     }
 }
 
+fn null_config_path() -> &'static str {
+    if cfg!(windows) { "NUL" } else { "/dev/null" }
+}
+
 fn git_command(dir: Option<&Path>, args: &[&str]) -> std::process::Output {
     init_env();
     let mut command = Command::new("git");
@@ -69,7 +73,7 @@ fn git_command(dir: Option<&Path>, args: &[&str]) -> std::process::Output {
     }
     command
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", null_config_path())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "System Author")
         .env("GIT_AUTHOR_EMAIL", "system-author@example.test")

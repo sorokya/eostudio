@@ -179,9 +179,7 @@ fn session_lock_path(session_dir: &Path) -> Option<PathBuf> {
     Some(parent.join(format!("{name}.lock")))
 }
 
-// The declared workspace MSRV is 1.88, but the project toolchain is Rust 1.100
-// and this desktop-only crate uses the stable file-locking API added in 1.89.
-#[allow(clippy::incompatible_msrv)]
+// `File::try_lock` is stable since Rust 1.89, the workspace MSRV.
 fn acquire_lock(path: &Path) -> Option<File> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).ok()?;

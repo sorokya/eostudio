@@ -1,30 +1,37 @@
 # EO Studio
 
 A source-controlled data studio for Endless Online, written in Rust and built on
-[bevel](../bevel).
+[bevel](https://github.com/sorokya/bevel).
 
 See [DESIGN.md](DESIGN.md) for the architecture, project format and roadmap, and
 [docs/milestones](docs/milestones) for the milestone plans.
 
-## Build and run
+## Building
+
+EO Studio needs Rust 1.89 or newer. [bevel](../bevel) is a path dependency beside this
+repository, so clone both side by side:
 
 ```sh
-cargo xtask testdata
+git clone https://github.com/sorokya/bevel
+git clone https://github.com/sorokya/eostudio
+cd eostudio
+cargo build --release -p eostudio -p eostudio-cli
 cargo run -p eostudio
-cargo xtask check
 ```
 
-## Linux desktop entry and icons
+This works on Windows, macOS and Linux. The release binaries are `target/release/eostudio`
+and `target/release/eostudio-cli` (`eostudio.exe` and `eostudio-cli.exe` on Windows).
+Game data is not included. `cargo xtask testdata` unpacks your own test archives into
+`target/testdata` for the tests that need them; without it those tests skip with a message.
+`cargo xtask check` runs the development checks.
 
-The Linux package from `cargo xtask dist` includes `share/applications/eostudio.desktop`
-and the icons under `share/icons/hicolor/*/apps/eostudio.png`. Run these from the extracted
-package folder to make them available to your user (nothing is installed automatically):
+## Releases
 
-```sh
-mkdir -p ~/.local/share/applications ~/.local/share/icons
-cp share/applications/eostudio.desktop ~/.local/share/applications/
-cp -r share/icons/hicolor ~/.local/share/icons/
-```
+Tagged releases provide prebuilt archives for Linux (x86-64 and arm64), macOS (Intel and
+Apple silicon) and Windows (x86-64) on
+[GitHub Releases](https://github.com/sorokya/eostudio/releases). `eostudio-cli` is a
+separate download from the app in each release.
 
-The entry runs `eostudio`, so the binary must be on your `PATH`. See
-[docs/release.md](docs/release.md) for details.
+The Linux archive includes the desktop entry and hicolor icons under `share/`; copy them
+to `~/.local/share` as described in [docs/release.md](docs/release.md). That file also
+covers the unsigned macOS binary, the Windows zip, and how to make a release.

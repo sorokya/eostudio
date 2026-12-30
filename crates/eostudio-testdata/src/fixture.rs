@@ -51,7 +51,6 @@ impl RootLease {
             .write(true)
             .create_new(true)
             .open(&lease_path)?;
-        #[allow(clippy::incompatible_msrv)]
         if let Err(error) = file.try_lock() {
             return Err(io::Error::other(format!(
                 "could not lock fixture lease {}: {error}",
@@ -85,7 +84,6 @@ fn lock_file_is_free(path: &Path) -> bool {
     let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
         return false;
     };
-    #[allow(clippy::incompatible_msrv)]
     match file.try_lock() {
         Ok(()) => true,
         Err(_) => false,

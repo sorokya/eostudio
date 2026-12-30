@@ -57,6 +57,11 @@ pub(super) use crate::msg::{
 };
 pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
 
+/// Git's null configuration file: `NUL` on Windows, `/dev/null` elsewhere.
+pub(super) fn null_config_path() -> &'static str {
+    if cfg!(windows) { "NUL" } else { "/dev/null" }
+}
+
 /// Reports one performance measurement and checks its budget.
 ///
 /// Budget overruns panic in `cargo xtask perf` and in normal test runs, but
