@@ -475,8 +475,8 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
     settle(&mut h);
     let page = h.app().start_page.clone().expect("start page");
     let build_list = page.build_list;
-    assert_eq!(h.ui()[build_list].len(), 4);
-    for row in 0..4 {
+    assert_eq!(h.ui()[build_list].len(), 5);
+    for row in 0..5 {
         assert_eq!(h.ui()[build_list].item(row).text(1), "Not built yet");
     }
     assert!(h.ui()[page.build_button].is_enabled());

@@ -2291,6 +2291,10 @@ fn role_label(role: &Role) -> String {
         Role::MapRelogY => "map relog Y",
         Role::MapMusic => "map music",
         Role::Direction => "direction",
+        Role::ArenaMap => "arena map",
+        Role::ArenaTime => "time between rounds",
+        Role::ArenaFighters => "fighter count",
+        Role::ArenaPlaces => "places",
     }
     .to_owned()
 }
@@ -3198,6 +3202,7 @@ pub fn target_name(format: TargetFormat) -> &'static str {
         TargetFormat::Vanilla => "Vanilla Server",
         TargetFormat::Eoserv => "EOSERV Server",
         TargetFormat::Deep => "Deep Server",
+        TargetFormat::Reoserv => "REOSERV Server",
     }
 }
 

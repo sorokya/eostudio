@@ -527,6 +527,109 @@ pub fn filter_eaf_records(
     out
 }
 
+/// The five arenas built into the original server (eo-verity
+/// `server/src/arenas/BuiltIn.cpp`): map 46 with 8 places, maps 137 and 138
+/// with 2 places and block 2, maps 183 and 184 with 5 places.
+pub fn builtin_arenas() -> Vec<ArenaSpec> {
+    let place = |(from_x, from_y, to_x, to_y): (i64, i64, i64, i64)| Place {
+        from_x,
+        from_y,
+        to_x,
+        to_y,
+    };
+    let main = vec![
+        place((11, 44, 12, 24)),
+        place((13, 44, 12, 17)),
+        place((15, 44, 12, 10)),
+        place((17, 44, 18, 24)),
+        place((19, 44, 18, 10)),
+        place((21, 44, 24, 24)),
+        place((23, 44, 24, 17)),
+        place((25, 44, 24, 10)),
+    ];
+    let room = vec![place((17, 9, 14, 10)), place((17, 11, 6, 10))];
+    let small = vec![
+        place((18, 39, 16, 12)),
+        place((20, 39, 16, 28)),
+        place((22, 39, 22, 20)),
+        place((24, 39, 28, 28)),
+        place((26, 39, 28, 12)),
+    ];
+    let time = eaf_time_to_ticks(60);
+    vec![
+        ArenaSpec {
+            map_id: 46,
+            enabled: true,
+            time_ticks: time,
+            fighters: 4,
+            places: main,
+        },
+        ArenaSpec {
+            map_id: 137,
+            enabled: true,
+            time_ticks: time,
+            fighters: 2,
+            places: room.clone(),
+        },
+        ArenaSpec {
+            map_id: 138,
+            enabled: true,
+            time_ticks: time,
+            fighters: 2,
+            places: room,
+        },
+        ArenaSpec {
+            map_id: 183,
+            enabled: true,
+            time_ticks: time,
+            fighters: 4,
+            places: small.clone(),
+        },
+        ArenaSpec {
+            map_id: 184,
+            enabled: true,
+            time_ticks: time,
+            fighters: 4,
+            places: small,
+        },
+    ]
+}
+
+/// Imports the original server's built-in arena set into the project.
+pub fn import_builtin_arenas(
+    project: &mut Project,
+    policy: crate::ConflictPolicy,
+    conflicts: &mut crate::ConflictCounts,
+    warnings: &mut Vec<String>,
+    losses: &mut crate::loss::LossReport,
+) -> usize {
+    if project.schema(TABLE).is_none() {
+        return 0;
+    }
+    let existing: Vec<Key> = project
+        .tables
+        .get(TABLE)
+        .map(|records| records.keys().cloned().collect())
+        .unwrap_or_default();
+    let existing_set: std::collections::BTreeSet<Key> = existing.iter().cloned().collect();
+    let mut allocator = eostudio_core::keys::KeyAllocator::new(existing);
+    let imported = builtin_arenas()
+        .into_iter()
+        .map(|spec| (spec.map_id, spec))
+        .collect();
+    apply_arena_import(
+        project,
+        imported,
+        &existing_set,
+        &mut allocator,
+        policy,
+        conflicts,
+        warnings,
+        "original server built-in arenas",
+        losses,
+    )
+}
+
 /// Sorted `(key, map_id, spec)` entries of the project's arenas table.
 pub fn project_arenas(project: &Project) -> Vec<(Key, i64, ArenaSpec)> {
     let Some(schema) = project.schema(TABLE) else {

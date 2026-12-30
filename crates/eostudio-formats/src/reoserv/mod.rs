@@ -552,6 +552,23 @@ fn import_arenas(
     Ok(count)
 }
 
+/// Checks a REOSERV arena config file (`Arenas.ron`, `Arenas.local.ron`,
+/// `arenas.toml` or `Arenas.toml`) syntax without touching a project.
+pub fn validate_arena_file(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let Some(role) = arena_file_role(path) else {
+        return Err("not a REOSERV arena file".to_owned());
+    };
+    if role.starts_with("ron") {
+        parse_ron_file(path, bytes)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    } else {
+        parse_toml_arenas(path, bytes)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+}
+
 /// Imports REOSERV files into `project`.
 pub fn import(
     files: &[ReoservFile],

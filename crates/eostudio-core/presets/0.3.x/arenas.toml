@@ -3,9 +3,6 @@
 # (header "EAF", rid1, rid2, arena count, version; then per arena map, active,
 # spawn_time, min_players, spawns and 4 one-byte tiles per spawn).
 table = "arenas"
-label = "Arenas"
-singular = "Arena"
-icon = "maps"
 description = "Arena maps: the waiting tiles players stand on and the arena tiles they are sent to each round."
 
 [groups.General]
@@ -86,8 +83,6 @@ of = { type = "struct", fields = [
 # original server's 1.5625 real seconds. A canonical time is in 1/16-second
 # ticks, so the stored spawn_time is time / 25.
 [layouts.vanilla]
-file = "pub/dta001.eaf"
-builds = ["server", "deep"]
 eof = false
 
 [layouts.vanilla.header]

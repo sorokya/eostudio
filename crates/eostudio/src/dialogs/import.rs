@@ -623,7 +623,7 @@ fn rebuild_rows(dialog: &mut ImportDialog, project: Option<&Project>) {
             }
         } else {
             ImportRow {
-                include: info.selectable(),
+                include: info.selectable() && !matches!(info.id, DataSetId::BuiltinArenas),
                 chosen: info.default_candidate,
                 replace_existing: false,
                 exists_in_project: exists,

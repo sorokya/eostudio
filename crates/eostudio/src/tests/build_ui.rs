@@ -17,7 +17,7 @@ fn wait_for_open(h: &mut Harness<App>) {
 }
 
 fn wait_until(h: &mut Harness<App>, label: &str, mut done: impl FnMut(&App) -> bool) {
-    // A whole import and four builds: slow when other builds share the machine.
+    // A whole import and five builds: slow when other builds share the machine.
     let deadline = Instant::now() + Duration::from_secs(600);
     while !done(h.app()) {
         assert!(Instant::now() < deadline, "timed out waiting for {label}");
@@ -284,7 +284,7 @@ fn m11_b_new_project_dialog_end_to_end() {
     assert!(project_dir.join(".gitignore").is_file());
     assert!(project_dir.join("schema/items.toml").is_file());
     assert!(project_dir.join("formulas.toml").is_file());
-    for target in ["client", "vanilla", "eoserv", "deep"] {
+    for target in ["client", "vanilla", "eoserv", "deep", "reoserv"] {
         assert!(
             manifest.contains(&format!("[targets.{target}]")),
             "new project has default target {target}: {manifest}"
@@ -890,19 +890,22 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     wait_for_open(&mut h);
     h.paint();
 
-    // Every new project starts with the four fixed targets; edit the Deep
+    // Every new project starts with the five fixed targets; edit the Deep
     // target to compact ids with eo-verity SQLite/MySQL migrations.
     assert_eq!(
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
         ),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
     h.send(Msg::Menu(MenuMsg::ManageTargets));
     h.paint();
     {
         let dialog = h.app().targets_dialog.as_ref().unwrap();
-        assert_eq!(dialog.names, vec!["client", "vanilla", "eoserv", "deep"]);
+        assert_eq!(
+            dialog.names,
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+        );
     }
     assert!(dialog_button(&mut h, "New").is_none(), "New removed");
     assert!(dialog_button(&mut h, "Add Target").is_none(), "Add removed");
@@ -922,14 +925,14 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     let remove = h.app().targets_dialog.as_ref().unwrap().remove_button;
     h.click_widget(remove);
     h.paint();
-    assert_eq!(h.app().targets_dialog.as_ref().unwrap().names.len(), 3);
+    assert_eq!(h.app().targets_dialog.as_ref().unwrap().names.len(), 4);
     let restore = h.app().targets_dialog.as_ref().unwrap().restore_button;
     assert!(h.ui()[restore].is_enabled(), "restore is offered");
     h.click_widget(restore);
     h.paint();
     assert_eq!(
         h.app().targets_dialog.as_ref().unwrap().names,
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
     let cancel = dialog_button(&mut h, "Cancel").expect("Cancel targets dialog");
     h.click_widget(cancel);
@@ -955,7 +958,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         let manifest = &h.app().open.as_ref().unwrap().project.manifest;
         assert_eq!(
             eostudio_core::project::ordered_target_names(&manifest.targets),
-            vec!["client", "vanilla", "eoserv", "deep"]
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
         );
         let target = &manifest.targets["deep"];
         assert_eq!(target.format, TargetFormat::Deep);
@@ -992,7 +995,10 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     assert!(h.app().build_dialog.is_some(), "Build dialog opens");
     {
         let dialog = h.app().build_dialog.as_ref().unwrap();
-        assert_eq!(dialog.names, vec!["client", "vanilla", "eoserv", "deep"]);
+        assert_eq!(
+            dialog.names,
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+        );
     }
     let deep_row = h
         .app()
@@ -1086,7 +1092,7 @@ fn m11_b_build_without_validation_errors() {
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
         ),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
     h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
     wait_until(&mut h, "clean build to finish", |app| {
@@ -1161,14 +1167,14 @@ fn m11_b_build_without_validation_errors() {
             .contains("Build Vanilla Server")
     );
 
-    // Build All runs all four default targets through the same background path.
+    // Build All runs all five default targets through the same background path.
     h.send(Msg::Menu(MenuMsg::BuildAll));
     wait_until(&mut h, "build all to finish", |app| {
         app.build_state.active_token.is_none()
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
     });
     h.paint();
     for label in ["Client", "Vanilla Server", "EOSERV Server", "Deep Server"] {
@@ -1222,12 +1228,12 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         assert_eq!(open.path, target);
         assert_eq!(
             eostudio_core::project::ordered_target_names(&open.project.manifest.targets),
-            vec!["client", "vanilla", "eoserv", "deep"]
+            vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
         );
     }
     {
         let manifest = fs::read_to_string(target.join("eostudio.toml")).expect("manifest");
-        for key in ["client", "vanilla", "eoserv", "deep"] {
+        for key in ["client", "vanilla", "eoserv", "deep", "reoserv"] {
             assert!(manifest.contains(&format!("[targets.{key}]")), "{manifest}");
         }
         assert!(!manifest.contains("target_game_version"), "{manifest}");
@@ -1242,7 +1248,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
         ),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
 
     h.send(Msg::Menu(MenuMsg::BuildProject));
@@ -1251,7 +1257,10 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         let dialog = h.app().build_dialog.as_ref().expect("Build dialog opens");
         (dialog.all, dialog.names.clone())
     };
-    assert_eq!(names, vec!["client", "vanilla", "eoserv", "deep"]);
+    assert_eq!(
+        names,
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+    );
     h.click_widget(all);
     h.paint();
     if let Some(yes) = dialog_button(&mut h, "Build Anyway") {
@@ -1263,7 +1272,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
                 && h.app()
                     .output_lines
                     .iter()
-                    .any(|line| line.contains("Built 4 targets"))
+                    .any(|line| line.contains("Built 5 targets"))
             {
                 break;
             }
@@ -1278,7 +1287,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
             && app
                 .documents
                 .iter()
@@ -1959,7 +1968,7 @@ fn ux_dialogs_screenshot_tour() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
         h.paint();
 
-        // Manage Targets, Build dialog and validation prompt (four defaults).
+        // Manage Targets, Build dialog and validation prompt (five defaults).
         h.send(Msg::Menu(MenuMsg::ManageTargets));
         h.paint();
         shot(&mut h, "targets");
@@ -2371,7 +2380,7 @@ fn ux_import_build_targets_settings_copy_and_states() {
     };
     assert!(
         h.form_rect(form).is_some_and(|rect| rect.height < 330),
-        "Build dialog is compact for the four default targets"
+        "Build dialog is compact for the five default targets"
     );
     let summary_text = h.ui()[summary].caption().to_owned();
     assert!(
@@ -2469,7 +2478,7 @@ fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
     h.paint();
     let build = h.app().build_dialog.as_ref().expect("Build dialog opens");
     let (build_list, build_count) = (build.list, build.targets.len());
-    assert_eq!(build_count, 4, "a new project has four build targets");
+    assert_eq!(build_count, 5, "a new project has five build targets");
     check_list(&mut h, "Build", build_list, build_count);
     h.press_key(InputKey::Escape, Modifiers::NONE);
     h.paint();
@@ -2482,7 +2491,7 @@ fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
         .as_ref()
         .expect("Manage Targets dialog opens");
     let (targets_list, targets_count) = (targets.list, targets.names.len());
-    assert_eq!(targets_count, 4, "a new project has four targets");
+    assert_eq!(targets_count, 5, "a new project has five targets");
     check_list(&mut h, "Manage Targets", targets_list, targets_count);
     h.press_key(InputKey::Escape, Modifiers::NONE);
 }
@@ -2906,7 +2915,7 @@ fn r2_files_edit_during_build_is_kept_and_build_does_not_save_unsaved_edits() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
     });
     h.paint();
     let item_name = |h: &Harness<App>| {
@@ -2983,7 +2992,7 @@ fn r2_files_save_during_build_is_not_overwritten_by_build() {
             && app
                 .output_lines
                 .iter()
-                .any(|line| line.contains("Built 4 targets"))
+                .any(|line| line.contains("Built 5 targets"))
     });
     h.paint();
     let open = h.app().open.as_ref().expect("project still open");
@@ -3075,7 +3084,7 @@ fn r2_files_switch_project_during_build_drops_the_result() {
         h.app()
             .output_lines
             .iter()
-            .all(|line| !line.contains("Built 4 targets")),
+            .all(|line| !line.contains("Built 5 targets")),
         "old build completion is ignored after the switch"
     );
 }

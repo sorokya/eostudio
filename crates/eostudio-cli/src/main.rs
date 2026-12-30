@@ -27,6 +27,7 @@ use eostudio_formats::emf::normalize_name_padding;
 use eostudio_formats::eoserv::{self, EoservFile};
 use eostudio_formats::loss::LossReport;
 use eostudio_formats::migrate;
+use eostudio_formats::reoserv::{self, ReoservFile};
 use eostudio_formats::survey::{
     AudioDirSurvey, ClientSurvey, EhfSurvey, FileSurvey, FirstDiff, InputFile, ServerSurvey,
     TextFileSummary, survey_client, survey_server,
@@ -228,7 +229,12 @@ fn run() -> Result<()> {
             if format.starts_with('-') {
                 return unknown_option("import", &format);
             }
-            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
+            if format != "vanilla"
+                && format != "client"
+                && format != "eoserv"
+                && format != "deep"
+                && format != "reoserv"
+            {
                 return usage_error("import", format!("unknown import format `{format}`"));
             }
             let command = format!("import {format}");
@@ -240,6 +246,7 @@ fn run() -> Result<()> {
             )?;
             let mut preset = None;
             let mut detect = false;
+            let mut builtin_arenas = false;
             let mut loss_json = None;
             let mut conflicts = ConflictPolicy::Skip;
             while let Some(arg) = args.next() {
@@ -260,6 +267,7 @@ fn run() -> Result<()> {
                         };
                     }
                     "--detect" if format == "vanilla" || format == "deep" => detect = true,
+                    "--builtin-arenas" if format == "vanilla" => builtin_arenas = true,
                     "--loss-json" => {
                         loss_json = Some(PathBuf::from(next_path_option(
                             &mut args,
@@ -284,6 +292,7 @@ fn run() -> Result<()> {
                     Path::new(&project),
                     preset.as_deref(),
                     detect,
+                    builtin_arenas,
                     conflicts,
                 ),
                 Some(ImportFormat::Client) => import_client(
@@ -307,6 +316,13 @@ fn run() -> Result<()> {
                     loss_json.as_deref(),
                     conflicts,
                 ),
+                Some(ImportFormat::Reoserv) => import_reoserv(
+                    Path::new(&src),
+                    Path::new(&project),
+                    preset.as_deref(),
+                    loss_json.as_deref(),
+                    conflicts,
+                ),
                 None => unreachable!(),
             }
         }
@@ -325,6 +341,7 @@ fn run() -> Result<()> {
                 && format != "client"
                 && format != "eoserv"
                 && format != "deep"
+                && format != "reoserv"
                 && !drawing
             {
                 return usage_error("export", format!("unknown export format `{format}`"));
@@ -435,6 +452,12 @@ fn run() -> Result<()> {
                     loss_json.as_deref(),
                     allow_errors,
                 ),
+                "reoserv" => export_reoserv(
+                    Path::new(&project),
+                    Path::new(&out),
+                    loss_json.as_deref(),
+                    allow_errors,
+                ),
                 _ => unreachable!(),
             }
         }
@@ -445,7 +468,12 @@ fn run() -> Result<()> {
             if format.starts_with('-') {
                 return unknown_option("roundtrip", &format);
             }
-            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
+            if format != "vanilla"
+                && format != "client"
+                && format != "eoserv"
+                && format != "deep"
+                && format != "reoserv"
+            {
                 return usage_error("roundtrip", format!("unknown roundtrip format `{format}`"));
             }
             let command = format!("roundtrip {format}");
@@ -468,6 +496,7 @@ fn run() -> Result<()> {
                 "client" => roundtrip_client(Path::new(&src)),
                 "eoserv" => roundtrip_eoserv(Path::new(&src), loss_json.as_deref()),
                 "deep" => roundtrip_deep(Path::new(&src), loss_json.as_deref()),
+                "reoserv" => roundtrip_reoserv(Path::new(&src), loss_json.as_deref()),
                 _ => unreachable!(),
             }
         }
@@ -706,13 +735,15 @@ enum ImportFormat {
     Client,
     Eoserv,
     Deep,
+    Reoserv,
 }
 
-const IMPORT_FORMATS: [ImportFormat; 4] = [
+const IMPORT_FORMATS: [ImportFormat; 5] = [
     ImportFormat::Vanilla,
     ImportFormat::Client,
     ImportFormat::Eoserv,
     ImportFormat::Deep,
+    ImportFormat::Reoserv,
 ];
 
 impl ImportFormat {
@@ -722,6 +753,7 @@ impl ImportFormat {
             "client" => Some(Self::Client),
             "eoserv" => Some(Self::Eoserv),
             "deep" => Some(Self::Deep),
+            "reoserv" => Some(Self::Reoserv),
             _ => None,
         }
     }
@@ -732,6 +764,7 @@ impl ImportFormat {
             Self::Client => "client",
             Self::Eoserv => "eoserv",
             Self::Deep => "deep",
+            Self::Reoserv => "reoserv",
         }
     }
 
@@ -741,6 +774,7 @@ impl ImportFormat {
             Self::Client => "client",
             Self::Eoserv => "EOSERV",
             Self::Deep => "Deep",
+            Self::Reoserv => "REOSERV",
         }
     }
 
@@ -758,6 +792,9 @@ impl ImportFormat {
             Self::Deep => {
                 "expected a data folder with pub/dat001.eif, maps/00001.emf, quests/00001.eqf or pub/serv_shops.epf"
             }
+            Self::Reoserv => {
+                "expected a REOSERV folder with data/pub, data/maps, data/quests or config/Arenas.ron, or Arenas.ron/arenas.toml"
+            }
         }
     }
 
@@ -767,6 +804,7 @@ impl ImportFormat {
             Self::Client => "a client folder",
             Self::Eoserv => "an EOSERV data folder",
             Self::Deep => "a Deep data folder",
+            Self::Reoserv => "a REOSERV folder",
         }
     }
 
@@ -787,6 +825,10 @@ impl ImportFormat {
             Self::Deep => match project {
                 Some(project) => deep::recognizes_data_in(project, path),
                 None => deep::recognizes_data(path),
+            },
+            Self::Reoserv => match project {
+                Some(project) => reoserv::recognizes_data_in(project, path),
+                None => reoserv::recognizes_data(path),
             },
         }
     }
@@ -1085,6 +1127,7 @@ fn import_vanilla(
     project_dir: &Path,
     preset_option: Option<&str>,
     detect: bool,
+    builtin_arenas: bool,
     policy: ConflictPolicy,
 ) -> Result<()> {
     let files = read_directory(src_dir)
@@ -1109,8 +1152,19 @@ fn import_vanilla(
         })
         .collect();
     let start = Instant::now();
-    let report = vanilla::import_with_policy(&vanilla_files, &mut target.project, policy)
+    let mut report = vanilla::import_with_policy(&vanilla_files, &mut target.project, policy)
         .with_context(|| format!("importing {}", src_dir.display()))?;
+    if builtin_arenas {
+        let mut losses = LossReport::new("import", "builtin arenas", "project");
+        let count = eostudio_formats::arenas::import_builtin_arenas(
+            &mut target.project,
+            policy,
+            &mut report.conflicts,
+            &mut report.warnings,
+            &mut losses,
+        );
+        report.counts.insert("arenas".to_owned(), count);
+    }
     let import_time = start.elapsed();
     let save_start = Instant::now();
     save_imported_project(&mut target, project_dir, &preset)?;
@@ -1570,7 +1624,7 @@ impl Drop for TempRoot {
 
 fn normalized_for_compare(path: &str, bytes: &[u8]) -> Vec<u8> {
     let mut out = bytes.to_vec();
-    if path.starts_with("maps/") && path.ends_with(".emf") {
+    if path.ends_with(".emf") && (path.starts_with("maps/") || path.contains("/maps/")) {
         normalize_name_padding(&mut out);
     }
     out
@@ -2146,6 +2200,257 @@ fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
         .into_iter()
         .map(|file| (file.path, file.bytes))
         .collect();
+    let mut paths: BTreeSet<String> = source_map.keys().cloned().collect();
+    paths.extend(exported_map.keys().cloned());
+
+    println!("| File | Status |");
+    println!("|---|---|");
+    let mut identical = 0usize;
+    let mut bad = 0usize;
+    for path in &paths {
+        let status = match (source_map.get(path), exported_map.get(path)) {
+            (Some(source), Some(exported)) => {
+                let left = normalized_for_compare(path, source);
+                let right = normalized_for_compare(path, exported);
+                match first_diff_offset(&left, &right) {
+                    None => {
+                        identical += 1;
+                        "identical".to_owned()
+                    }
+                    Some(offset) => {
+                        bad += 1;
+                        format!("differs at 0x{offset:x}")
+                    }
+                }
+            }
+            (Some(_), None) => {
+                bad += 1;
+                "missing".to_owned()
+            }
+            (None, Some(_)) => {
+                bad += 1;
+                "extra".to_owned()
+            }
+            (None, None) => continue,
+        };
+        println!("| {path} | {status} |");
+    }
+    println!();
+    println!(
+        "files: {} total, {identical} identical, {bad} differing/missing/extra; imported counts: {}",
+        paths.len(),
+        report
+            .counts
+            .iter()
+            .map(|(table, count)| format!("{table}={count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms, load {:.1} ms, export {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0,
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    print_loss_report(&combined);
+    if let Some(path) = loss_json {
+        write_loss_json(path, &combined)?;
+    }
+    if bad > 0 {
+        bail!("roundtrip failed: {bad} file(s) differ, are missing or are extra");
+    }
+    Ok(())
+}
+
+fn read_source_tree(root: &Path) -> Result<Vec<InputFile>> {
+    if root.is_file() {
+        let bytes = std::fs::read(root).with_context(|| format!("reading {}", root.display()))?;
+        let relative = root
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_owned());
+        return Ok(vec![InputFile {
+            path: relative,
+            bytes,
+        }]);
+    }
+    read_directory(root)
+}
+
+fn write_reoserv_tree(root: &Path, files: &[ReoservFile]) -> Result<()> {
+    std::fs::create_dir_all(root)
+        .with_context(|| format!("creating directory {}", root.display()))?;
+    for file in files {
+        let path = root.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating directory {}", parent.display()))?;
+        }
+        std::fs::write(&path, &file.bytes)
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn print_reoserv_import_report(report: &reoserv::ReoservImportReport) {
+    print_import_link(&report.link);
+    print_import_counts(&report.counts);
+    print_other_files(&report.passthrough);
+    println!("warnings: {}", report.warnings.len());
+    for warning in &report.warnings {
+        println!("  warning: {warning}");
+    }
+    print_loss_report(&report.losses);
+}
+
+fn import_reoserv(
+    src_dir: &Path,
+    project_dir: &Path,
+    preset_option: Option<&str>,
+    loss_json: Option<&Path>,
+    policy: ConflictPolicy,
+) -> Result<()> {
+    let files = read_source_tree(src_dir)?;
+    let reoserv_files: Vec<ReoservFile> = files
+        .iter()
+        .map(|file| ReoservFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+    let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
+    let mut target = prepare_import_target(project_dir, &preset)?;
+    ensure_recognized(
+        ImportFormat::Reoserv,
+        &files,
+        src_dir,
+        Some(&target.project),
+    )?;
+    let start = Instant::now();
+    let report = reoserv::import_with_policy(&reoserv_files, &mut target.project, policy)
+        .with_context(|| format!("importing REOSERV data {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+    let save_start = Instant::now();
+    save_imported_project(&mut target, project_dir, &preset)?;
+    let save_time = save_start.elapsed();
+    println!(
+        "imported {} files from {} into {} (preset {preset})",
+        files.len(),
+        src_dir.display(),
+        project_dir.display()
+    );
+    print_reoserv_import_report(&report);
+    if let Some(path) = loss_json {
+        write_loss_json(path, &report.losses)?;
+    }
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn export_reoserv(
+    project_dir: &Path,
+    out_dir: &Path,
+    loss_json: Option<&Path>,
+    allow_errors: bool,
+) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let load_start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    let load_time = load_start.elapsed();
+    let export_start = Instant::now();
+    let export = reoserv::export(&mut project)
+        .with_context(|| format!("exporting REOSERV data from {}", project_dir.display()))?;
+    write_reoserv_tree(out_dir, &export.files)?;
+    let export_time = export_start.elapsed();
+    println!(
+        "exported {} files from {} into {}",
+        export.files.len(),
+        project_dir.display(),
+        out_dir.display()
+    );
+    print_loss_report(&export.losses);
+    if let Some(path) = loss_json {
+        write_loss_json(path, &export.losses)?;
+    }
+    println!(
+        "timings: load {:.1} ms, export {:.1} ms",
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    report_left_out_records(&project, allow_errors)?;
+    Ok(())
+}
+
+fn roundtrip_reoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
+    let source_files = read_source_tree(src_dir)?;
+    ensure_recognized(ImportFormat::Reoserv, &source_files, src_dir, None)?;
+    let temp = TempRoot::new("roundtrip-reoserv")?;
+    let project_dir = temp.path.join("project");
+    let out_dir = temp.path.join("out");
+    let root = project_dir.to_string_lossy().into_owned();
+    let preset = presets::DEFAULT_PRESET;
+    let mut project = Project::from_preset(preset, "roundtrip").context("creating temp project")?;
+    let reoserv_files: Vec<ReoservFile> = source_files
+        .iter()
+        .map(|file| ReoservFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+    let start = Instant::now();
+    let report = reoserv::import(&reoserv_files, &mut project)
+        .with_context(|| format!("importing REOSERV data {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+    let start = Instant::now();
+    project
+        .save(&NativeFs, &root)
+        .context("saving temp project")?;
+    let save_time = start.elapsed();
+    let start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root).context("loading temp project")?;
+    let load_time = start.elapsed();
+    let start = Instant::now();
+    let export = reoserv::export(&mut project).context("exporting temp REOSERV project")?;
+    write_reoserv_tree(&out_dir, &export.files)?;
+    let export_time = start.elapsed();
+
+    let mut combined = report.losses.clone();
+    combined.mode = "roundtrip".to_owned();
+    combined.source = src_dir.display().to_string();
+    combined.target = "reoserv".to_owned();
+    combined.extend(export.losses);
+
+    let exported_files = read_directory(&out_dir)?;
+    let single_arena = src_dir.is_file()
+        && source_files.len() == 1
+        && source_files[0]
+            .path
+            .to_ascii_lowercase()
+            .ends_with("arenas.ron");
+    let source_map: BTreeMap<String, Vec<u8>> = source_files
+        .into_iter()
+        .map(|file| {
+            let path = if single_arena {
+                eostudio_formats::arenas::REOSERV_FILE.to_owned()
+            } else {
+                file.path
+            };
+            (path, file.bytes)
+        })
+        .collect();
+    let mut exported_map: BTreeMap<String, Vec<u8>> = exported_files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect();
+    if single_arena {
+        exported_map.retain(|path, _| path == eostudio_formats::arenas::REOSERV_FILE);
+    }
     let mut paths: BTreeSet<String> = source_map.keys().cloned().collect();
     paths.extend(exported_map.keys().cloned());
 

@@ -316,7 +316,7 @@ pub struct SchemaDoc {
     pub layout_split_label: Handle<Label>,
     pub layout_split_edit: Handle<Edit<Msg>>,
     pub layout_builds_label: Handle<Label>,
-    pub layout_builds_checks: [Handle<bevel::CheckBox<Msg>>; 4],
+    pub layout_builds_checks: [Handle<bevel::CheckBox<Msg>>; 5],
     pub layout_header_add_btn: Handle<Button<Msg>>,
     pub layout_header_remove_btn: Handle<Button<Msg>>,
     pub layout_header_grid: Handle<Grid<Msg>>,
@@ -1293,7 +1293,7 @@ pub(crate) fn field_store_options(project: &Project, schema: &Schema) -> Vec<(St
             continue;
         };
         let layout = match target.format {
-            TargetFormat::Vanilla | TargetFormat::Eoserv => "vanilla",
+            TargetFormat::Vanilla | TargetFormat::Eoserv | TargetFormat::Reoserv => "vanilla",
             TargetFormat::Deep => "deep",
             TargetFormat::Client => continue,
         };

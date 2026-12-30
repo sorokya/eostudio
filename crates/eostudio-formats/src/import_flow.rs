@@ -52,6 +52,8 @@ pub enum DetectedFormat {
     ClientConfig,
     EoservData,
     DeepServer,
+    ReoservData,
+    BuiltinArenas,
     Other(OtherFileKind),
     NotRecognised,
 }
@@ -70,6 +72,8 @@ impl DetectedFormat {
             Self::ClientConfig => "Client configuration",
             Self::EoservData => "EOSERV data",
             Self::DeepServer => "Deep (EoPub)",
+            Self::ReoservData => "REOSERV arena settings",
+            Self::BuiltinArenas => "Built-in arenas",
             Self::Other(kind) => kind.format_label(),
             Self::NotRecognised => "Not recognized",
         }
@@ -146,6 +150,8 @@ pub enum DataSetId {
     ClientText(String),
     /// One EHF help page, by its source stem.
     ClientHelp(String),
+    /// A REOSERV `config/Arenas.ron` (or `Arenas.local.ron` / `arenas.toml`).
+    BuiltinArenas,
     /// The combat formulas (`formulas.ini`).
     Formulas,
     /// A per-user client configuration file (always skipped).
@@ -555,6 +561,7 @@ fn dataset_label(
             format!("Client Text: {title}")
         }
         DataSetId::ClientHelp(stem) => format!("Help: {stem}"),
+        DataSetId::BuiltinArenas => "Arenas built into the original server".to_owned(),
         DataSetId::Formulas => "Combat Formulas".to_owned(),
         DataSetId::OtherFiles(kind) => kind.label().to_owned(),
         DataSetId::Config(_) => "Client Configuration".to_owned(),
@@ -587,6 +594,14 @@ fn row_sort_key(id: &DataSetId) -> (u8, u32, String) {
             (4, number, stem.clone())
         }
         DataSetId::ClientHelp(stem) => (5, 0, stem.to_ascii_lowercase()),
+        DataSetId::BuiltinArenas => {
+            let order = presets::TABLE_NAMES
+                .iter()
+                .position(|name| *name == "arenas")
+                .map(|index| index as u32 + 4)
+                .unwrap_or(99);
+            (0, order + 1, String::new())
+        }
         DataSetId::Formulas => (6, 0, String::new()),
         DataSetId::OtherFiles(kind) => (7, kind.order(), String::new()),
         DataSetId::Config(path) => (8, 0, path.clone()),
@@ -1161,6 +1176,38 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
         }
     }
 
+    // REOSERV arena settings (`config/Arenas.ron`, `Arenas.local.ron`,
+    // `arenas.toml` / `Arenas.toml`).
+    if let Some(canonical) = reoserv_arena_import_path(&relative) {
+        match crate::reoserv::validate_arena_file(&relative, &input.bytes) {
+            Ok(()) => {
+                return DetectedFile {
+                    source_path: input.path.clone(),
+                    relative,
+                    origin: input.origin.clone(),
+                    import_path: canonical,
+                    dataset: DataSetId::Table("arenas".to_owned()),
+                    format: DetectedFormat::ReoservData,
+                    modified: input.modified,
+                    content_hash,
+                    preset_candidates: Vec::new(),
+                    skipped_reason: None,
+                    can_be_passthrough: false,
+                    other_folder: None,
+                };
+            }
+            Err(error) => {
+                return not_recognised(
+                    input,
+                    format!(
+                        "Could not read {} as REOSERV arena settings: {error}",
+                        input.path
+                    ),
+                );
+            }
+        }
+    }
+
     // EOSERV / etheos INI data files.
     if let Some(table) = eoserv_table_for_ini(&lower) {
         let name = lower.as_str();
@@ -1236,6 +1283,18 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
     };
     file.can_be_passthrough = !matches!(lower.rsplit('.').next(), Some("egf" | "edf" | "ehf"));
     file
+}
+
+fn reoserv_arena_import_path(relative: &str) -> Option<String> {
+    let lower = crate::paths::lower_path(relative);
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    match base {
+        "arenas.ron" => Some("config/Arenas.ron".to_owned()),
+        "arenas.local.ron" => Some("config/Arenas.local.ron".to_owned()),
+        "arenas.toml" => Some("config/Arenas.toml".to_owned()),
+        "arenas.local.toml" => Some("config/Arenas.local.toml".to_owned()),
+        _ => None,
+    }
 }
 
 fn eoserv_table_for_ini(name: &str) -> Option<Option<&'static str>> {
@@ -1657,7 +1716,69 @@ pub fn detect_with(input: &[InputFile], project: Option<&Project>) -> Discovery 
         .map(|file| detect_file_with(file, project))
         .collect();
     classify_other_files(&mut files);
-    discover_with(&files, project)
+    let mut discovery = discover_with(&files, project);
+    add_builtin_arenas_row(&mut discovery, &files);
+    discovery
+}
+
+/// Offers the original server's five built-in arenas as one row, unchecked by
+/// default, when a vanilla server folder has no arena file of its own.
+fn add_builtin_arenas_row(discovery: &mut Discovery, files: &[DetectedFile]) {
+    if discovery.rows.iter().any(|row| {
+        row.id == DataSetId::Table("arenas".to_owned()) || row.id == DataSetId::BuiltinArenas
+    }) {
+        return;
+    }
+    let mut vanilla_server = false;
+    for file in files {
+        match file.format {
+            DetectedFormat::Map | DetectedFormat::QuestOriginal => vanilla_server = true,
+            DetectedFormat::VanillaPub => {
+                if let DataSetId::Table(table) = &file.dataset
+                    && matches!(
+                        table.as_str(),
+                        "shops" | "skill_masters" | "drops" | "inns" | "talk"
+                    )
+                {
+                    vanilla_server = true;
+                }
+                if file.import_path.starts_with("pub/")
+                    && matches!(file.dataset, DataSetId::Table(_))
+                {
+                    vanilla_server = true;
+                }
+            }
+            DetectedFormat::EoservData
+            | DetectedFormat::DeepServer
+            | DetectedFormat::ReoservData
+            | DetectedFormat::QuestEoplus => return,
+            _ => {}
+        }
+    }
+    if !vanilla_server {
+        return;
+    }
+    discovery.rows.push(DiscoveryRow {
+        id: DataSetId::BuiltinArenas,
+        label: "Arenas built into the original server".to_owned(),
+        candidates: vec![SourceCandidate {
+            format: DetectedFormat::BuiltinArenas,
+            origin: "Original server".to_owned(),
+            files: Vec::new(),
+            modified: None,
+            content_hash: "builtin-arenas".to_owned(),
+            other_folder: None,
+        }],
+        default_candidate: 0,
+        identical: false,
+        format: DetectedFormat::BuiltinArenas,
+        source_path: None,
+        source_relative: None,
+        skipped_reason: None,
+    });
+    discovery
+        .rows
+        .sort_by_key(|row| (row.skipped_reason.is_some(), row_sort_key(&row.id)));
 }
 
 /// Detects a batch of files using an open project's schemas.
@@ -1714,6 +1835,10 @@ pub fn dataset_exists_in_project(project: &Project, id: &DataSetId) -> bool {
                 !(*kind == OtherFileKind::Eoserv && eoserv::EOSERV_INI_FILES.contains(&rest))
             })
         }
+        DataSetId::BuiltinArenas => project
+            .tables
+            .get("arenas")
+            .is_some_and(|records| !records.is_empty()),
         DataSetId::Formulas => true,
         DataSetId::Config(_) | DataSetId::Unknown(_) => false,
     }
@@ -1743,6 +1868,7 @@ fn priority(id: &DataSetId, format: DetectedFormat) -> (u8, u32, String) {
             };
             (order, 0, table.clone())
         }
+        DataSetId::BuiltinArenas => (31, 0, String::new()),
         DataSetId::Formulas => (35, 0, String::new()),
         DataSetId::Quest(id) => (40, *id, String::new()),
         DataSetId::Graphics(_) | DataSetId::ClientText(_) | DataSetId::ClientHelp(_) => {
@@ -2034,6 +2160,40 @@ pub fn import_selected(
                 merge_sub_link(&mut report, &eoserv_report.link);
                 report.losses.extend(eoserv_report.losses);
                 report.conflicts.merge(eoserv_report.conflicts);
+            }
+            (DetectedFormat::ReoservData, DataSetId::Table(table)) if table == "arenas" => {
+                let files: Vec<crate::reoserv::ReoservFile> = selection
+                    .files
+                    .iter()
+                    .map(|file| crate::reoserv::ReoservFile {
+                        path: file.import_path.clone(),
+                        bytes: file.bytes.clone(),
+                    })
+                    .collect();
+                let reoserv_report =
+                    crate::reoserv::import_with_policy_mode(&files, project, policy, false)
+                        .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
+                add_counts(&mut report.counts, reoserv_report.counts);
+                extend_import_warnings(&mut report.warnings, &reoserv_report.warnings);
+                merge_sub_link(&mut report, &reoserv_report.link);
+                report.passthrough.extend(reoserv_report.passthrough);
+                report.losses.extend(reoserv_report.losses);
+                report.conflicts.merge(reoserv_report.conflicts);
+            }
+            (DetectedFormat::BuiltinArenas, DataSetId::BuiltinArenas) => {
+                let mut warnings = Vec::new();
+                let count = crate::arenas::import_builtin_arenas(
+                    project,
+                    policy,
+                    &mut report.conflicts,
+                    &mut warnings,
+                    &mut report.losses,
+                );
+                extend_import_warnings(&mut report.warnings, &warnings);
+                add_counts(
+                    &mut report.counts,
+                    std::iter::once(("arenas".to_owned(), count)).collect(),
+                );
             }
             _ => {
                 return Err(FlowError::file(

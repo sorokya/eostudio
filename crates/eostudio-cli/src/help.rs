@@ -77,6 +77,10 @@ const COMMANDS: &[CommandHelp] = &[
                 description: "work out the game version from the files (default: off)",
             },
             COMMON_IMPORT_OPTIONS[1],
+            OptionHelp {
+                flag: "--builtin-arenas",
+                description: "also import the five arenas built into the original server (default: off)",
+            },
         ],
         examples: &[
             "eostudio-cli import vanilla ./server ./my-world",
@@ -129,6 +133,42 @@ const COMMANDS: &[CommandHelp] = &[
         examples: &[
             "eostudio-cli import deep ./data ./my-world --detect",
             "eostudio-cli import deep ./data ./my-world --loss-json loss.json",
+        ],
+    },
+    CommandHelp {
+        name: "import reoserv",
+        usage: "eostudio-cli import reoserv <src_dir_or_file> <project_dir> [options]",
+        summary: "Import a REOSERV folder or Arenas.ron/arenas.toml into a project.",
+        options: &[
+            COMMON_IMPORT_OPTIONS[0],
+            COMMON_IMPORT_OPTIONS[1],
+            OptionHelp {
+                flag: "--loss-json FILE",
+                description: "save the list of things that could not be carried over exactly (default: no file)",
+            },
+        ],
+        examples: &[
+            "eostudio-cli import reoserv ./reoserv ./my-world",
+            "eostudio-cli import reoserv ./config/Arenas.ron ./my-world",
+        ],
+    },
+    CommandHelp {
+        name: "export reoserv",
+        usage: "eostudio-cli export reoserv <project_dir> <out_dir> [options]",
+        summary: "Export a project as a REOSERV folder.",
+        options: &[
+            OptionHelp {
+                flag: "--loss-json FILE",
+                description: "save the list of things that could not be carried over exactly (default: no file)",
+            },
+            OptionHelp {
+                flag: "--allow-errors",
+                description: "write files and exit successfully even when some records can't be read (default: off)",
+            },
+        ],
+        examples: &[
+            "eostudio-cli export reoserv ./my-world ./out",
+            "eostudio-cli export reoserv ./my-world ./out --loss-json loss.json",
         ],
     },
     CommandHelp {
@@ -282,6 +322,19 @@ const COMMANDS: &[CommandHelp] = &[
         examples: &[
             "eostudio-cli roundtrip deep ./data",
             "eostudio-cli roundtrip deep ./data --loss-json loss.json",
+        ],
+    },
+    CommandHelp {
+        name: "roundtrip reoserv",
+        usage: "eostudio-cli roundtrip reoserv <src_dir> [options]",
+        summary: "Import, save, load, export and compare REOSERV files byte for byte.",
+        options: &[OptionHelp {
+            flag: "--loss-json FILE",
+            description: "save the list of things that could not be carried over exactly (default: no file)",
+        }],
+        examples: &[
+            "eostudio-cli roundtrip reoserv ./reoserv",
+            "eostudio-cli roundtrip reoserv ./config/Arenas.ron --loss-json loss.json",
         ],
     },
     CommandHelp {

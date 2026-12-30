@@ -2953,9 +2953,10 @@ impl Project {
                 let server_only = file.path.starts_with(&format!("{PASSTHROUGH_DIR}/server/"));
                 match format {
                     TargetFormat::Client => !server_only,
-                    TargetFormat::Vanilla | TargetFormat::Eoserv | TargetFormat::Deep => {
-                        !client_only
-                    }
+                    TargetFormat::Vanilla
+                    | TargetFormat::Eoserv
+                    | TargetFormat::Deep
+                    | TargetFormat::Reoserv => !client_only,
                 }
             })
             .collect()
@@ -4629,8 +4630,8 @@ pub fn project_gitattributes() -> String {
 
 /// Writes a new project's manifest, schema copy, lock placeholder and git
 /// metadata files into `root` through `fs`. Every new project starts with the
-/// four default build targets (Client, Vanilla Server, EOSERV Server, Deep
-/// Server) unless the supplied manifest already configures them.
+/// five default build targets (Client, Vanilla Server, EOSERV Server, Deep
+/// Server, REOSERV Server) unless the supplied manifest already configures them.
 pub fn create_project_files(
     fs: &dyn Fs,
     root: &str,

@@ -17,6 +17,7 @@ use crate::deep::{self, DeepError};
 use crate::eoserv::{self, EoservError};
 use crate::loss::LossReport;
 use crate::migrate::{self, MigrationScript};
+use crate::reoserv::{self, ReoservError};
 use crate::vanilla::{self, VanillaError};
 
 /// Relative path of the mapping JSON written beside migration scripts.
@@ -132,6 +133,8 @@ pub enum BuildError {
     Eoserv(#[from] Box<EoservError>),
     #[error("Deep export failed: {0}")]
     Deep(#[from] Box<DeepError>),
+    #[error("REOSERV export failed: {0}")]
+    Reoserv(#[from] Box<ReoservError>),
     #[error("saving project after build failed: {0}")]
     Project(#[from] Box<ProjectError>),
 }
@@ -326,6 +329,14 @@ pub fn run_export(
         }
         TargetFormat::Deep => {
             let export = deep::export(project).map_err(Box::new)?;
+            losses = export.losses;
+            files.extend(export.files.into_iter().map(|file| BuildFile {
+                path: file.path,
+                bytes: file.bytes,
+            }));
+        }
+        TargetFormat::Reoserv => {
+            let export = reoserv::export(project).map_err(Box::new)?;
             losses = export.losses;
             files.extend(export.files.into_iter().map(|file| BuildFile {
                 path: file.path,
