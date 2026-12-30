@@ -34,7 +34,9 @@ field types/bounds/roles/refs/applies/cases/defaults (scalar, list and struct
 defaults as TOML text), `reserved`, hints (`label`, `group`, `tab`, `help`,
 `order`, `unit`, `short_label`, `columns`, `labels`, `tooltip`, `widget`),
 groups, enums with flags and attributes, layout encodings and item bindings,
-and layout headers (magic and header items).
+and layout headers (magic and header items). The map schema adds a **Layers**
+page after Fields for picture layers, tile types and object layers; see
+[Editing maps in the Schema editor](#editing-maps-in-the-schema-editor).
 
 ## File structure
 
@@ -666,7 +668,10 @@ layers), `stack = true|false` (several records allowed on one tile) and
 `coord_y` field, as EMF does for warps). An optional `requires` rule points at a
 grid layer and an enum flag: every record of the layer must sit on a tile whose
 grid value belongs to that flag (for example an item spawn on a Chest spec).
-Its fields use the full field syntax:
+Custom layers can set `marker_color = "#rrggbb"` and `marker_glyph = "L"` for
+their map marker; a layer without a built-in role draws that marker at every
+record's tile (default `#e0a030`, first letter of the label). Its fields use
+the full field syntax:
 
 ```toml
 [[map.entity_layers]]
@@ -707,6 +712,59 @@ the vanilla preset flags the Chest
 spec with `[enum_flags.TileSpec] chest = ["chest"]` and puts
 `requires = { grid = "specs", flag = "chest" }` on the item-spawn layer. Doors
 and chests do not require keys; their key fields default to 0.
+
+### Editing maps in the Schema editor
+
+**Schema: Maps** has a **Layers** page after **Fields**. It edits the same
+`schema/maps.toml` data described above, in plain language, and keeps the EMF
+layout and every map document in step:
+
+- The left list shows every layer in drawing order with its kind: **Picture**,
+  **Tile Types** and **Objects**. Picture layers are listed by pass
+  (`Ground`, `Shadow`, `Behind and in front of characters`, `Above
+  everything`) and order inside the pass.
+- **Add Picture Layer** asks only for a name and a graphics file (chosen from
+  the app's named graphics libraries) and appends a counted-rows layout item at
+  the end of the map file. The settings are name, graphics file, draw pass,
+  alignment on the tile (`Top Left`, `Bottom Center`, `Bottom Left`), offset,
+  opacity (0 colour-keyed, 255 solid), animation (`None`, `Tile`, `Wall`) and,
+  in the separate **Advanced** group, the layer key, pass order, graphic and
+  row offsets, frame width and frames, fill field, palette icon, hide-on-trap
+  switch and **Store in file** (`Map (EMF)` or **Not exported**). A live sample
+  renders the first graphic of the layer on a few iso tiles with the map
+  renderer.
+- **Add Objects** asks only for a name and creates an object layer with `x`
+  and `y` position fields (`coord_x` / `coord_y` roles), a counted-list layout
+  item at the end of the file and a default marker. Its settings are name,
+  several on one tile (`stack`), marker colour and symbol, needs a tile type
+  (`requires`, a grid layer and enum flag such as the Chest flag), and its
+  fields in the same grid and **Add Field** dialog as record fields (type,
+  limits, default, reference, choices, group, help, and **Store in File**).
+  Layout entries can be moved in **File Layouts**.
+- **Add Tile Type** adds an enum value to the grid layer's enum (normally
+  `TileSpec`) with a name, number (the next free number is suggested), colour
+  and symbol, stored as the same enum value and `label`, `color` and `glyph`
+  attributes shown on the **Enums** page. Existing tile types can be edited
+  there too.
+- **Up** and **Down** reorder picture or object layers; **Remove** removes the
+  selected picture or object layer and its layout entry. Removing a layer that
+  maps use asks first and names how many maps hold data in it; undo restores
+  all of that data. Renaming a layer key rewrites every map so the old section
+  is not left behind. Built-in layers can be edited, renamed or removed; code
+  features that need a role (warps, NPC spawns, signs, …) switch off when that
+  role is gone.
+- A layer or object field set to **Not exported** stays in the project and map
+  TOML but has no layout item; build reports it as `map-layer-not-exported` or
+  `map-field-not-exported` in the loss report. Adding a layer does not rewrite
+  unchanged map files; map data changes are written only for maps whose data
+  actually changed.
+- Every edit is one undoable schema command; the map editor follows open maps
+  at once (new layers appear in the layer list and palette, tile types in the
+  Specs palette and marker overlays, custom objects with their marker). The
+  extra header fields are edited on **Fields**; storing one in `Map (EMF)` adds
+  it to the map header. **Sample Record** encodes a real map document (its
+  header and body bytes) and **File Layouts** shows field-bound header rows and
+  any named encodings.
 
 ### Single-document layouts and named encodings
 

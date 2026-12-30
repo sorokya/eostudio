@@ -296,11 +296,14 @@ pub fn run_export(
     }
 
     let mut files: Vec<BuildFile> = Vec::new();
-    let losses: LossReport;
+    let mut losses: LossReport;
     match target.format {
         TargetFormat::Vanilla => {
             let exported = vanilla::export(project).map_err(Box::new)?;
             losses = LossReport::new("export", "project", "vanilla");
+            if let Some(schema) = project.schema("maps") {
+                crate::emf::report_unstored_map_data(schema, &mut losses);
+            }
             files.extend(exported.into_iter().map(|file| BuildFile {
                 path: file.path,
                 bytes: file.bytes,

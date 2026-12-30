@@ -16,6 +16,9 @@ use std::fmt;
 use crate::codec;
 use eostudio_core::map_model::MapDocument;
 use eostudio_core::schema::{Encoding, ScalarEncoding, Schema, TextLength, presets};
+use eostudio_core::schema_edit::{entity_field_is_stored, layer_is_stored};
+
+use crate::loss::{LossAction, LossEntry, LossReport};
 
 /// The EMF layout name in the maps schema.
 pub const EMF_LAYOUT: &str = "emf";
@@ -73,6 +76,104 @@ pub fn decode_map(
     let (_header, record) = codec::decode_single(schema, layout_name, bytes)
         .map_err(|error| EmfError::from_codec(file, error))?;
     Ok(MapDocument::from_record(schema, &record))
+}
+
+/// Adds one loss entry for every map picture layer, tile-type grid or object
+/// layer (and object field) that is not bound in the map file layout. These
+/// are the schema editor's "Not exported" settings.
+pub fn report_unstored_map_data(schema: &Schema, losses: &mut LossReport) {
+    let Some(map) = schema.map.as_ref() else {
+        return;
+    };
+    let format = schema
+        .layouts
+        .iter()
+        .find(|(_, layout)| layout.kind == eostudio_core::schema::LayoutKind::Single)
+        .map(|(name, _)| name.as_str())
+        .unwrap_or("emf");
+    let file = format!("map layout {format}");
+    for layer in &map.graphic_layers {
+        if !layer_is_stored(schema, &layer.key) {
+            losses.push(
+                LossEntry::new(
+                    "map-layer-not-exported",
+                    LossAction::Dropped,
+                    file.clone(),
+                    "maps",
+                    "",
+                    &layer.label,
+                    format!(
+                        "Picture layer \"{}\" is set to Not exported and was left out of the map file.",
+                        layer.label
+                    ),
+                )
+                .severity(crate::loss::LossSeverity::Loss),
+            );
+        }
+    }
+    for layer in &map.grid_layers {
+        if !layer_is_stored(schema, &layer.key) {
+            losses.push(
+                LossEntry::new(
+                    "map-layer-not-exported",
+                    LossAction::Dropped,
+                    file.clone(),
+                    "maps",
+                    "",
+                    &layer.label,
+                    format!(
+                        "Tile type layer \"{}\" is set to Not exported and was left out of the map file.",
+                        layer.label
+                    ),
+                )
+                .severity(crate::loss::LossSeverity::Loss),
+            );
+        }
+    }
+    for layer in &map.entity_layers {
+        if !layer_is_stored(schema, &layer.key) {
+            losses.push(
+                LossEntry::new(
+                    "map-layer-not-exported",
+                    LossAction::Dropped,
+                    file.clone(),
+                    "maps",
+                    "",
+                    &layer.label,
+                    format!(
+                        "Objects layer \"{}\" is set to Not exported and was left out of the map file.",
+                        layer.label
+                    ),
+                )
+                .severity(crate::loss::LossSeverity::Loss),
+            );
+            continue;
+        }
+        for field in &layer.fields {
+            if !entity_field_is_stored(schema, &layer.key, &field.name) {
+                let name = field
+                    .hints
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| field.name.clone());
+                losses.push(
+                    LossEntry::new(
+                        "map-field-not-exported",
+                        LossAction::Dropped,
+                        file.clone(),
+                        "maps",
+                        "",
+                        &name,
+                        format!(
+                            "Field \"{name}\" of objects layer \"{}\" is set to Not exported and was left out of the map file.",
+                            layer.label
+                        ),
+                    )
+                    .severity(crate::loss::LossSeverity::Loss),
+                );
+            }
+        }
+    }
 }
 
 /// Encodes a generic map document through the schema's EMF layout.

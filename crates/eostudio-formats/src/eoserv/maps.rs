@@ -162,7 +162,7 @@ fn map_keys_in_order(project: &Project) -> Vec<Key> {
 /// Exports every project map as `maps/%05i.emf`.
 pub(crate) fn export(
     project: &Project,
-    _losses: &mut LossReport,
+    losses: &mut LossReport,
 ) -> Result<Vec<(String, Vec<u8>)>, EoservError> {
     if project.map_documents.is_empty() {
         return Ok(Vec::new());
@@ -173,6 +173,7 @@ pub(crate) fn export(
         .ok_or_else(|| EoservError::MissingSchema {
             table: "maps".to_owned(),
         })?;
+    crate::emf::report_unstored_map_data(&schema, losses);
     let lookup = |table: &str, key: &Key| -> Option<u32> {
         project.lock.table(table).and_then(|lock| lock.id_of(key))
     };
