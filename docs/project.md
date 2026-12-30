@@ -117,9 +117,10 @@ order = ["iron_sword", "wooden_sword"]
   engines = ["sqlite", "mysql"]   # optional migration engines (default both)
   ```
   Every newly created project (New Project, CLI `new`, and imports that create
-  a project) starts with four targets: `client` (Client, `build/client`),
+  a project) starts with five targets: `client` (Client, `build/client`),
   `vanilla` (Vanilla Server, `build/vanilla`), `eoserv` (EOSERV Server,
-  `build/eoserv`) and `deep` (Deep Server, `build/deep`). Their formats are
+  `build/eoserv`), `deep` (Deep Server, `build/deep`) and `reoserv` (REOSERV,
+  `build/reoserv`). Projects made with 0.1.0 have the first four. Their formats are
   fixed; Manage Targets edits their output folder, id policy and SQL migration
   options, and Restore Defaults brings back any removed default target. The
   game version is always the project's schema preset.

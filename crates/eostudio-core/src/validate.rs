@@ -15,7 +15,7 @@ use crate::index::{FieldPath, RefIndex, Source};
 use crate::keys::Key;
 use crate::map_model::{
     MapDocument, entity_coord, entity_coord_triples, entity_layer_records, entity_refs, map_height,
-    map_width,
+    map_width, spec_attr_str, spec_i32_at, spec_variant,
 };
 use crate::project::Project;
 use crate::record::owner_field_name;
@@ -98,6 +98,20 @@ pub const MISSING_GRAPHICS_LIBRARY: &str = "missing-graphics-library";
 pub const COORD_OFF_MAP: &str = "coord-off-map";
 /// The stable code for a map entity whose schema `requires` grid flag is missing.
 pub const ENTITY_REQUIRES: &str = "entity-requires";
+/// Two arena records claim the same map.
+pub const ARENA_MAP_TWICE: &str = "arena-map-twice";
+/// An arena place points outside its map.
+pub const ARENA_PLACE_OFF_MAP: &str = "arena-place-off-map";
+/// An arena place points at a wall tile.
+pub const ARENA_PLACE_ON_WALL: &str = "arena-place-on-wall";
+/// Two arena places share the same waiting tile.
+pub const ARENA_WAITING_TILE_TWICE: &str = "arena-waiting-tile-twice";
+/// An arena has no waiting-to-arena places.
+pub const ARENA_NO_PLACES: &str = "arena-no-places";
+/// A waiting tile is not an Arena tile on the map (information only).
+pub const ARENA_WAITING_TILE_NOT_ARENA: &str = "arena-waiting-tile-not-arena";
+/// An arena holds every round because its fighter count is 0 or below.
+pub const ARENA_FIGHTERS_ZERO: &str = "arena-fighters-zero";
 /// The stable code for a client drawing value outside -512..512.
 pub const CLIENT_DRAWING_RANGE: &str = "client-drawing-range";
 /// The stable code for an enabled effect layer without a bitmap.
@@ -133,6 +147,13 @@ pub const CODE_NAMES: &[&str] = &[
     MISSING_GRAPHICS_LIBRARY,
     COORD_OFF_MAP,
     ENTITY_REQUIRES,
+    ARENA_MAP_TWICE,
+    ARENA_PLACE_OFF_MAP,
+    ARENA_PLACE_ON_WALL,
+    ARENA_WAITING_TILE_TWICE,
+    ARENA_NO_PLACES,
+    ARENA_WAITING_TILE_NOT_ARENA,
+    ARENA_FIGHTERS_ZERO,
     CLIENT_DRAWING_RANGE,
     CLIENT_DRAWING_LAYER,
     CLIENT_DRAWING_FRAMES,
@@ -357,6 +378,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     }
 
     validate_maps(project, &mut problems, &mut missing_libraries);
+    validate_arenas(project, &mut problems);
     validate_unreachable_drops(project, &mut problems);
     validate_orphan_attached(project, &mut problems);
     validate_help_pages(project, &mut problems);
@@ -1964,6 +1986,249 @@ fn validate_type_value(
                     missing_libraries,
                 );
             }
+        }
+    }
+}
+
+fn arena_record_int(record: &Record, field: Option<&Field>) -> Option<i64> {
+    match record.get(&field?.name)? {
+        Value::Int(value) => Some(*value),
+        _ => None,
+    }
+}
+
+fn arena_role<'a>(schema: &'a Schema, role: &Role) -> Option<&'a Field> {
+    schema.fields.iter().find(|field| field.role(role))
+}
+
+fn place_field<'a>(fields: &'a [Field], role: &Role) -> Option<&'a Field> {
+    fields.iter().find(|field| field.role(role))
+}
+
+fn place_int(place: &Record, field: Option<&Field>) -> Option<i64> {
+    match place.get(&field?.name)? {
+        Value::Int(value) => Some(*value),
+        _ => None,
+    }
+}
+
+struct ArenaPlace {
+    from: (i64, i64),
+    to: (i64, i64),
+}
+
+fn arena_places(record: &Record, field: &Field) -> Vec<ArenaPlace> {
+    let Some(Value::List(rows)) = record.get(&field.name) else {
+        return Vec::new();
+    };
+    let FieldType::List { item, .. } = &field.ty else {
+        return Vec::new();
+    };
+    let FieldType::Struct(fields) = item.as_ref() else {
+        return Vec::new();
+    };
+    let from_x = place_field(fields, &Role::CoordX(Some("from".to_owned())));
+    let from_y = place_field(fields, &Role::CoordY(Some("from".to_owned())));
+    let to_x = place_field(fields, &Role::CoordX(Some("to".to_owned())));
+    let to_y = place_field(fields, &Role::CoordY(Some("to".to_owned())));
+    let mut out = Vec::new();
+    for row in rows {
+        let Value::Struct(place) = row else {
+            continue;
+        };
+        let (Some(fx), Some(fy), Some(tx), Some(ty)) = (
+            place_int(place, from_x),
+            place_int(place, from_y),
+            place_int(place, to_x),
+            place_int(place, to_y),
+        ) else {
+            continue;
+        };
+        out.push(ArenaPlace {
+            from: (fx, fy),
+            to: (tx, ty),
+        });
+    }
+    out
+}
+
+/// Checks the arena table's map uniqueness, place tiles, waiting tile spec and
+/// fighter count. The rules follow eo-verity server/src/arenas/Arenas.cpp
+/// checkMaps and the original client's Arena tile warning.
+fn validate_arenas(project: &Project, problems: &mut Vec<Problem>) {
+    let Some(schema) = project.schemas.get("arenas") else {
+        return;
+    };
+    let Some(records) = project.tables.get("arenas") else {
+        return;
+    };
+    let map_field = arena_role(schema, &Role::ArenaMap);
+    let fighters_field = arena_role(schema, &Role::ArenaFighters);
+    let places_field = arena_role(schema, &Role::ArenaPlaces);
+    let mut maps_seen: BTreeMap<String, Key> = BTreeMap::new();
+    let map_schema = project.map_schema();
+    for (key, record) in records {
+        let origin = Origin::Record {
+            table: "arenas".to_owned(),
+            key: key.clone(),
+        };
+        let map_key = map_field
+            .and_then(|field| record.get(&field.name))
+            .and_then(|value| resolve_ref_key(project, "maps", value));
+        if let Some(map_field) = map_field
+            && let Some(map_ref) = record.get(&map_field.name)
+        {
+            let map_label = match map_ref {
+                Value::Ref(RefValue::Key(target)) => Some(target.to_string()),
+                Value::Ref(RefValue::Dangling(id)) => Some(format!("id {id}")),
+                Value::Int(id) if *id > 0 => Some(format!("id {id}")),
+                _ => None,
+            };
+            let dedup = map_label.unwrap_or_else(|| key.to_string());
+            if let Some(first) = maps_seen.insert(dedup.clone(), key.clone()) {
+                push(
+                    problems,
+                    Severity::Error,
+                    ARENA_MAP_TWICE,
+                    origin.location(&FieldPath::new(map_field.name.clone())),
+                    format!(
+                        "map `{dedup}` already has an arena (`{first}`); a map can have one arena"
+                    ),
+                );
+            }
+        }
+        if arena_record_int(record, fighters_field).is_some_and(|value| value <= 0) {
+            let path = fighters_field
+                .map(|field| FieldPath::new(field.name.clone()))
+                .unwrap_or_default();
+            push(
+                problems,
+                Severity::Warning,
+                ARENA_FIGHTERS_ZERO,
+                origin.location(&path),
+                "a fighter count of 0 or below holds every round, so no round starts".to_owned(),
+            );
+        }
+        let Some(places_field) = places_field else {
+            continue;
+        };
+        let places = arena_places(record, places_field);
+        let places_path = FieldPath::new(places_field.name.clone());
+        if places.is_empty() {
+            push(
+                problems,
+                Severity::Warning,
+                ARENA_NO_PLACES,
+                origin.location(&places_path),
+                "the arena has no places, so it moves no players".to_owned(),
+            );
+        }
+        let mut waiting: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+        for (index, place) in places.iter().enumerate() {
+            let row_path = places_path.index(index);
+            if let Some(first) = waiting.insert(place.from, index) {
+                push(
+                    problems,
+                    Severity::Warning,
+                    ARENA_WAITING_TILE_TWICE,
+                    origin.location(&row_path),
+                    format!(
+                        "the waiting tile ({},{}) is already used by place {}",
+                        place.from.0,
+                        place.from.1,
+                        first + 1
+                    ),
+                );
+            }
+            let Some(map) = map_key
+                .as_ref()
+                .and_then(|map_key| project.map_documents.get(map_key))
+            else {
+                continue;
+            };
+            let Some(map_schema) = map_schema else {
+                continue;
+            };
+            let mut check_tile = |tile: (i64, i64), is_waiting: bool| {
+                let (Ok(x), Ok(y)) = (i32::try_from(tile.0), i32::try_from(tile.1)) else {
+                    push(
+                        problems,
+                        Severity::Error,
+                        ARENA_PLACE_OFF_MAP,
+                        origin.location(&row_path),
+                        format!(
+                            "place tile ({},{}) is outside map bounds 0..={}, 0..={}",
+                            tile.0,
+                            tile.1,
+                            map_width(map, map_schema),
+                            map_height(map, map_schema)
+                        ),
+                    );
+                    return;
+                };
+                if !map_in_bounds(map_schema, map, x, y) {
+                    push(
+                        problems,
+                        Severity::Error,
+                        ARENA_PLACE_OFF_MAP,
+                        origin.location(&row_path),
+                        format!(
+                            "place tile ({},{}) is outside map bounds 0..={}, 0..={}",
+                            tile.0,
+                            tile.1,
+                            map_width(map, map_schema),
+                            map_height(map, map_schema)
+                        ),
+                    );
+                    return;
+                }
+                let Some(spec) = spec_i32_at(map, map_schema, x, y) else {
+                    if is_waiting {
+                        push(
+                            problems,
+                            Severity::Info,
+                            ARENA_WAITING_TILE_NOT_ARENA,
+                            origin.location(&row_path),
+                            format!(
+                                "waiting tile ({},{}) is not an Arena tile; the client warns players there",
+                                tile.0, tile.1
+                            ),
+                        );
+                    }
+                    return;
+                };
+                let glyph = spec_attr_str(map_schema, spec, "glyph").unwrap_or("");
+                let variant = spec_variant(map_schema, spec).unwrap_or("");
+                let is_wall =
+                    variant.eq_ignore_ascii_case("wall") || glyph.eq_ignore_ascii_case("wall");
+                if is_wall {
+                    push(
+                        problems,
+                        Severity::Warning,
+                        ARENA_PLACE_ON_WALL,
+                        origin.location(&row_path),
+                        format!("place tile ({},{}) is on a wall", tile.0, tile.1),
+                    );
+                }
+                if is_waiting {
+                    let is_arena = variant.eq_ignore_ascii_case("arena")
+                        || glyph.eq_ignore_ascii_case("arena");
+                    if !is_arena {
+                        push(
+                            problems,
+                            Severity::Info,
+                            ARENA_WAITING_TILE_NOT_ARENA,
+                            origin.location(&row_path),
+                            format!(
+                                "waiting tile ({},{}) is not an Arena tile; the client warns players there",
+                                tile.0, tile.1
+                            ),
+                        );
+                    }
+                }
+            };
+            check_tile(place.from, true);
+            check_tile(place.to, false);
         }
     }
 }

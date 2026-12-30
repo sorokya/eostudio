@@ -856,6 +856,8 @@ pub struct Project {
     /// Monotonic revision of map data that can affect walkability (specs,
     /// warps, relog positions and maps themselves).
     walkability_revision: u64,
+    /// Monotonic revision of installed schemas (map layers, enums, layouts).
+    schema_revision: u64,
     /// The one answer to "what did the app last see on disk for this path?":
     /// a content hash or absence. Updated on load, save, deletion, handled
     /// reloads and Keep Mine; the watcher filter asks only this.
@@ -967,6 +969,7 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             walkability_revision: 0,
+            schema_revision: 0,
             seen_content: SeenContentTracker::default(),
             seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),
@@ -1124,6 +1127,11 @@ impl Project {
         self.revision
     }
 
+    /// Monotonic revision of installed schemas (rebuilt palette lookup).
+    pub fn schema_revision(&self) -> u64 {
+        self.schema_revision
+    }
+
     /// Revision of only the map data that can affect walkability: map tile
     /// specs, warps and relog positions.
     pub fn walkability_revision(&self) -> u64 {
@@ -1272,6 +1280,7 @@ impl Project {
     pub fn set_schema(&mut self, table: &str, schema: Schema, source: Vec<u8>) {
         self.schemas.insert(table.to_owned(), schema);
         self.schema_files.insert(table.to_owned(), source);
+        self.schema_revision = self.schema_revision.wrapping_add(1);
         self.dirty.deleted_schemas.remove(table);
         self.mark_schema_dirty(table);
     }
@@ -1392,6 +1401,12 @@ impl Project {
         let item = (table.to_owned(), key.clone());
         self.dirty.deleted_records.remove(&item);
         self.dirty.records.insert(item);
+        // A schema added in memory for an older project is written when its
+        // first record is saved.
+        let schema_path = format!("{SCHEMA_DIR}/{table}.toml");
+        if self.schema_files.contains_key(table) && !self.disk_baseline.contains_key(&schema_path) {
+            self.dirty.schemas.insert(table.to_owned());
+        }
     }
 
     pub fn mark_map_dirty(&mut self, key: &Key) {
@@ -1447,6 +1462,128 @@ impl Project {
         self.touch();
         self.dirty.deleted_client_files.remove(relative);
         self.dirty.client_files.insert(relative.to_owned());
+    }
+
+    /// Replaces this project's model with `snapshot` in one whole-project
+    /// change (used to undo or redo an import). Disk bookkeeping and the
+    /// instance identity stay with the live project; every snapshot file is
+    /// marked dirty and files that existed only before are scheduled for
+    /// deletion, so the next save writes the restored state.
+    pub fn restore_snapshot(&mut self, snapshot: &Project) {
+        let old_records: Vec<(String, Key)> = self
+            .tables
+            .iter()
+            .flat_map(|(table, records)| {
+                records.keys().map(move |key| (table.clone(), key.clone()))
+            })
+            .collect();
+        let old_maps: Vec<Key> = self.map_documents.keys().cloned().collect();
+        let old_quests: Vec<(Key, String)> = self
+            .quests
+            .iter()
+            .map(|(key, source)| {
+                (
+                    key.clone(),
+                    format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
+                )
+            })
+            .collect();
+        let old_quest_meta: Vec<Key> = self.quest_meta.keys().cloned().collect();
+        let old_schemas: Vec<String> = self.schema_files.keys().cloned().collect();
+        let old_passthrough: Vec<String> = self.passthrough.keys().cloned().collect();
+        let old_client_files: Vec<String> = self.client_files.keys().cloned().collect();
+        let old_gui_files: Vec<String> = self.gui.file_paths();
+        let old_gfx_files: Vec<String> = self.graphics.files.keys().cloned().collect();
+
+        self.manifest = snapshot.manifest.clone();
+        self.schemas = snapshot.schemas.clone();
+        self.tables = snapshot.tables.clone();
+        self.attached = snapshot.attached.clone();
+        self.map_documents = snapshot.map_documents.clone();
+        self.quests = snapshot.quests.clone();
+        self.quest_meta = snapshot.quest_meta.clone();
+        self.passthrough = snapshot.passthrough.clone();
+        self.client_files = snapshot.client_files.clone();
+        self.graphics = snapshot.graphics.clone();
+        self.gfx_layers = snapshot.gfx_layers.clone();
+        self.stale_gfx_layers = snapshot.stale_gfx_layers.clone();
+        self.gfx_layer_notices.clear();
+        self.lock = snapshot.lock.clone();
+        self.formulas = snapshot.formulas.clone();
+        self.client_tables = snapshot.client_tables.clone();
+        self.client_tables_missing = snapshot.client_tables_missing;
+        self.client_tables_generation = self.client_tables_generation.wrapping_add(1);
+        self.gui = snapshot.gui.clone();
+        self.gui_generation = self.gui_generation.wrapping_add(1);
+        self.quest_catalog = snapshot.quest_catalog.clone();
+        self.quest_catalog_override = snapshot.quest_catalog_override.clone();
+        self.load_notes = snapshot.load_notes.clone();
+        self.broken_files = snapshot.broken_files.clone();
+        self.string_schema = snapshot.string_schema.clone();
+        self.schema_files = snapshot.schema_files.clone();
+        self.schema_backups = snapshot.schema_backups.clone();
+
+        self.revision = self.revision.wrapping_add(1);
+        self.walkability_revision = self.walkability_revision.wrapping_add(1);
+        self.schema_revision = self.schema_revision.wrapping_add(1);
+        self.dirty = Dirty::default();
+        self.mark_all_dirty();
+
+        let deleted = &mut self.dirty;
+        for (table, key) in old_records {
+            let still = self
+                .tables
+                .get(&table)
+                .is_some_and(|records| records.contains_key(&key));
+            if !still {
+                deleted.deleted_records.insert((table, key));
+            }
+        }
+        for key in old_maps {
+            if !self.map_documents.contains_key(&key) {
+                deleted.deleted_maps.insert(key);
+            }
+        }
+        for (key, path) in old_quests {
+            let same_path = self.quests.get(&key).is_some_and(|source| {
+                format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()) == path
+            });
+            if !same_path {
+                deleted.deleted_quests.insert(path);
+            }
+        }
+        for key in old_quest_meta {
+            if !self.quest_meta.contains_key(&key) {
+                deleted
+                    .deleted_quest_meta
+                    .insert(format!("{QUESTS_DIR}/{key}.toml"));
+            }
+        }
+        for table in old_schemas {
+            if !self.schema_files.contains_key(&table) {
+                deleted.deleted_schemas.insert(table);
+            }
+        }
+        for path in old_passthrough {
+            if !self.passthrough.contains_key(&path) {
+                deleted.deleted_passthrough.insert(path);
+            }
+        }
+        for path in old_client_files {
+            if !self.client_files.contains_key(&path) {
+                deleted.deleted_client_files.insert(path);
+            }
+        }
+        for path in old_gui_files {
+            if !self.gui.file_paths().contains(&path) {
+                deleted.deleted_gui_files.insert(path);
+            }
+        }
+        for file in old_gfx_files {
+            if !self.graphics.files.contains_key(&file) {
+                deleted.deleted_gfx_meta.insert(file);
+            }
+        }
     }
 
     /// Marks every item in the project dirty (useful after direct field edits).
@@ -2272,6 +2409,29 @@ impl Project {
             );
             schemas.insert(table.clone(), schema);
         }
+        // Release 0.1.0 projects have no schema/arenas.toml. Add the built-in
+        // table in memory without marking it dirty, so opening the project
+        // changes no file; the schema is written with the first arena.
+        let uses_arena_file = schemas.iter().any(|(table, schema)| {
+            table != "arenas"
+                && schema.layouts.values().any(|layout| {
+                    layout.file.as_deref().is_some_and(|file| {
+                        file.replace('\\', "/")
+                            .eq_ignore_ascii_case("pub/dta001.eaf")
+                    })
+                })
+        });
+        if !schemas.contains_key("arenas")
+            && !uses_arena_file
+            && let Some(source) = presets::preset_sources(&manifest.preset)
+                .into_iter()
+                .find(|(table, _)| *table == "arenas")
+                .map(|(_, source)| source)
+            && let Some(schema) = presets::load_table(&manifest.preset, "arenas")
+        {
+            schemas.insert("arenas".to_owned(), schema);
+            schema_files.insert("arenas".to_owned(), source.as_bytes().to_vec());
+        }
         {
             let file_names: Vec<String> = schemas
                 .keys()
@@ -2946,6 +3106,7 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             walkability_revision: 0,
+            schema_revision: 0,
             seen_content,
             seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),
@@ -3033,9 +3194,10 @@ impl Project {
                 let server_only = file.path.starts_with(&format!("{PASSTHROUGH_DIR}/server/"));
                 match format {
                     TargetFormat::Client => !server_only,
-                    TargetFormat::Vanilla | TargetFormat::Eoserv | TargetFormat::Deep => {
-                        !client_only
-                    }
+                    TargetFormat::Vanilla
+                    | TargetFormat::Eoserv
+                    | TargetFormat::Deep
+                    | TargetFormat::Reoserv => !client_only,
                 }
             })
             .collect()
@@ -4760,8 +4922,8 @@ pub fn project_gitattributes() -> String {
 
 /// Writes a new project's manifest, schema copy, lock placeholder and git
 /// metadata files into `root` through `fs`. Every new project starts with the
-/// four default build targets (Client, Vanilla Server, EOSERV Server, Deep
-/// Server) unless the supplied manifest already configures them.
+/// five default build targets (Client, Vanilla Server, EOSERV Server, Deep
+/// Server, REOSERV Server) unless the supplied manifest already configures them.
 pub fn create_project_files(
     fs: &dyn Fs,
     root: &str,

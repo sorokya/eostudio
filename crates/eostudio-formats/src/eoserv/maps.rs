@@ -19,7 +19,7 @@
 //! the passthrough tree verbatim so an EOSERV/Deep data folder still
 //! round-trips byte for byte.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use eostudio_core::keys::{Key, KeyAllocator};
 use eostudio_core::map_model::MapDocument;
@@ -27,7 +27,7 @@ use eostudio_core::project::Project;
 use eostudio_core::schema::{Role, Schema};
 
 use crate::ConflictPolicy;
-use crate::conflict::{resolve_key, seed_lock};
+use crate::conflict::{resolve_numbered_key, seed_lock};
 use crate::emf::{EMF_LAYOUT, decode_map, encode_map};
 use crate::loss::LossReport;
 
@@ -115,25 +115,26 @@ pub(crate) fn import(
     }
 
     let existing_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
-    let existing_set: BTreeSet<Key> = existing_keys.iter().cloned().collect();
+    let map_lock = project.lock.table("maps").cloned();
     let mut allocator = KeyAllocator::new(existing_keys);
     let mut pending: Vec<(Key, MapDocument)> = Vec::with_capacity(raw_maps.len());
     for (id, path, map) in raw_maps {
         let name = document_name(&map, &schema);
-        let Some(key) = resolve_key(
-            &existing_set,
+        let resolved = resolve_numbered_key(
+            map_lock.as_ref(),
             &mut allocator,
             &name,
             "map",
             id,
             conflicts,
             policy,
-        ) else {
+        );
+        if !resolved.write {
             continue;
-        };
-        seed_lock(&mut project.lock, "maps", &key, id)
+        }
+        seed_lock(&mut project.lock, "maps", &resolved.key, id)
             .map_err(|error| EoservError::invalid(&path, error))?;
-        pending.push((key, map));
+        pending.push((resolved.key, map));
     }
 
     let converted: Vec<(Key, MapDocument)> = {

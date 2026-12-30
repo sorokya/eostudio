@@ -155,21 +155,28 @@ fn every_command_has_help_from_its_own_table() {
         );
     }
     let import_help = assert_help(&["import", "--help"]);
-    for format in ["vanilla", "client", "eoserv", "deep"] {
+    for format in ["vanilla", "client", "eoserv", "deep", "reoserv"] {
         assert!(
             import_help.contains(&format!("import {format}")),
             "import help is missing `{format}`:\n{import_help}"
         );
     }
     let export_help = assert_help(&["export", "--help"]);
-    for format in ["vanilla", "client", "eoserv", "deep", "client-drawing"] {
+    for format in [
+        "vanilla",
+        "client",
+        "eoserv",
+        "deep",
+        "reoserv",
+        "client-drawing",
+    ] {
         assert!(
             export_help.contains(&format!("export {format}")),
             "export help is missing `{format}`:\n{export_help}"
         );
     }
     let roundtrip_help = assert_help(&["roundtrip", "--help"]);
-    for format in ["vanilla", "client", "eoserv", "deep"] {
+    for format in ["vanilla", "client", "eoserv", "deep", "reoserv"] {
         assert!(
             roundtrip_help.contains(&format!("roundtrip {format}")),
             "roundtrip help is missing `{format}`:\n{roundtrip_help}"

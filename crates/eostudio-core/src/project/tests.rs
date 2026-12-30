@@ -280,18 +280,47 @@ fn new_project_files_include_schema_manifest_and_git_metadata() {
     assert_eq!(loaded.tables["items"].len(), 0);
     assert_eq!(
         ordered_target_names(&loaded.manifest.targets),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
     );
     assert_eq!(loaded.manifest.target_game_version(), "0.0.28");
 
-    // A manifest passed with no targets still gets the four defaults on creation.
+    // A manifest passed with no targets still gets the five defaults on creation.
     let mut bare = Manifest::new("Bare", "0.3.x");
     bare.targets.clear();
     create_project_files(&fs, "bare", &bare).unwrap();
     let loaded = Project::load(&fs, "bare").unwrap();
     assert_eq!(
         ordered_target_names(&loaded.manifest.targets),
-        vec!["client", "vanilla", "eoserv", "deep"]
+        vec!["client", "vanilla", "eoserv", "deep", "reoserv"]
+    );
+}
+
+#[test]
+fn existing_project_keeps_its_old_targets_without_adding_reoserv() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Old Targets").unwrap();
+    project.manifest.targets.remove("reoserv");
+    project.mark_manifest_dirty();
+    project.save(&fs, "old").unwrap();
+    let manifest_before = fs.read("old/eostudio.toml").unwrap();
+    let writes_before = fs.write_count();
+    let mut loaded = Project::load(&fs, "old").expect("old project opens");
+    assert_eq!(
+        ordered_target_names(&loaded.manifest.targets),
+        vec!["client", "vanilla", "eoserv", "deep"],
+        "an existing project keeps its four targets"
+    );
+    assert!(!loaded.manifest.targets.contains_key("reoserv"));
+    assert!(
+        !loaded.is_dirty(),
+        "loading does not add a target or dirty the project"
+    );
+    assert_eq!(fs.write_count(), writes_before, "loading writes nothing");
+    loaded.save(&fs, "old").unwrap();
+    assert_eq!(
+        fs.read("old/eostudio.toml").unwrap(),
+        manifest_before,
+        "saving the old project does not add a target"
     );
 }
 

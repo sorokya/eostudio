@@ -171,6 +171,10 @@ struct RawEntityLayer {
     #[serde(default)]
     requires: Option<Spanned<RawEntityRequirement>>,
     #[serde(default)]
+    marker_color: Option<Spanned<String>>,
+    #[serde(default)]
+    marker_glyph: Option<Spanned<String>>,
+    #[serde(default)]
     fields: Vec<Spanned<RawField>>,
 }
 
@@ -1126,8 +1130,14 @@ impl<'a> Validator<'a> {
                 let span = layout.file_span.clone().unwrap_or(0..0);
                 match super::files::validate_file_path(file) {
                     Ok(normalized) => {
-                        if let Some(with) =
-                            super::files::built_in_file_clash(&table_name, &normalized)
+                        // A project from 0.1.0 may have a custom table on the
+                        // arena file; keep it opening. New record types refuse
+                        // this file in the New Record Type dialog.
+                        let legacy_arena_file = normalized.eq_ignore_ascii_case("pub/dta001.eaf")
+                            && table_name != "arenas";
+                        if let Some(with) = (!legacy_arena_file)
+                            .then(|| super::files::built_in_file_clash(&table_name, &normalized))
+                            .flatten()
                         {
                             self.error(
                                 span,
@@ -1911,6 +1921,34 @@ impl<'a> Validator<'a> {
                     }
                 }
             });
+            if let Some(color) = &raw.marker_color
+                && !is_hex_color(color.get_ref())
+            {
+                self.error(
+                    color.span(),
+                    format!("{path}.marker_color"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!(
+                            "marker_color `{}` must look like #rrggbb",
+                            color.get_ref()
+                        ),
+                    },
+                );
+            }
+            if let Some(glyph) = &raw.marker_glyph
+                && !valid_map_glyph(glyph.get_ref())
+            {
+                self.error(
+                    glyph.span(),
+                    format!("{path}.marker_glyph"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!(
+                            "marker_glyph `{}` must be one character or a symbol name",
+                            glyph.get_ref()
+                        ),
+                    },
+                );
+            }
             map.entity_layers.push(EntityLayerDef {
                 key,
                 label: raw.label.get_ref().clone(),
@@ -1918,6 +1956,14 @@ impl<'a> Validator<'a> {
                 stack: raw.stack.as_ref().is_some_and(|value| *value.get_ref()),
                 row_grouped,
                 requires,
+                marker_color: raw
+                    .marker_color
+                    .as_ref()
+                    .map(|value| value.get_ref().clone()),
+                marker_glyph: raw
+                    .marker_glyph
+                    .as_ref()
+                    .map(|value| value.get_ref().clone()),
                 fields,
                 span: Some(raw.key.span()),
             });
@@ -3906,16 +3952,7 @@ impl<'a> Validator<'a> {
                     );
                     return None;
                 }
-                if !self.check_scalar(
-                    scalar,
-                    field_name,
-                    field_ty,
-                    raw.encoding.span(),
-                    item_path,
-                    context.enums,
-                ) {
-                    return None;
-                }
+                let mut scale_values: Option<(i64, i64)> = None;
                 if let Some(scale) = &raw.scale {
                     let numerator = *scale.get_ref().numerator.get_ref();
                     let denominator = *scale.get_ref().denominator.get_ref();
@@ -3946,6 +3983,20 @@ impl<'a> Validator<'a> {
                         );
                         return None;
                     }
+                    scale_values = Some((numerator, denominator));
+                }
+                if !self.check_scalar(
+                    scalar,
+                    scale_values,
+                    field_name,
+                    field_ty,
+                    raw.encoding.span(),
+                    item_path,
+                    context.enums,
+                ) {
+                    return None;
+                }
+                if let Some((numerator, denominator)) = scale_values {
                     return Some(Encoding::Scaled {
                         encoding: scalar,
                         numerator,
@@ -4355,9 +4406,11 @@ impl<'a> Validator<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_scalar(
         &mut self,
         encoding: ScalarEncoding,
+        scale: Option<(i64, i64)>,
         field_name: &str,
         field_ty: &FieldType,
         span: Range<usize>,
@@ -4365,7 +4418,14 @@ impl<'a> Validator<'a> {
         enums: &IndexMap<String, EnumDef>,
     ) -> bool {
         let enc_min = 0;
-        let enc_max = encoding.max_value();
+        let enc_max = match scale {
+            Some((numerator, denominator)) => {
+                let scaled = i128::from(encoding.max_value()) * i128::from(denominator)
+                    / i128::from(numerator);
+                i64::try_from(scaled).unwrap_or(i64::MAX)
+            }
+            None => encoding.max_value(),
+        };
         match field_ty {
             FieldType::Int { min, max } => {
                 if *min < enc_min || *max > enc_max {
@@ -4423,6 +4483,28 @@ impl<'a> Validator<'a> {
             }
         }
     }
+}
+
+fn is_hex_color(text: &str) -> bool {
+    let Some(hex) = text.strip_prefix('#') else {
+        return false;
+    };
+    hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn valid_map_glyph(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut chars = trimmed.chars();
+    if chars.next().is_some() && chars.next().is_none() {
+        return true;
+    }
+    trimmed.len() <= 32
+        && trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn valid_resource_name(name: &str) -> bool {

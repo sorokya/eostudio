@@ -19,7 +19,7 @@ use eostudio_core::record::{Record, Value, default_record};
 use eostudio_core::schema::{Field, FieldType, Role, Stat};
 
 use crate::ConflictPolicy;
-use crate::conflict::{resolve_key, seed_lock};
+use crate::conflict::{resolve_numbered_key, seed_lock};
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 use super::ini::IniDocument;
@@ -279,7 +279,7 @@ pub(crate) fn import(
         .get(TABLE)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
-    let existing_set: std::collections::BTreeSet<_> = existing.iter().cloned().collect();
+    let master_lock = project.lock.table(TABLE).cloned();
     let mut allocator = KeyAllocator::new(existing);
     let mut imported = 0usize;
 
@@ -489,17 +489,19 @@ pub(crate) fn import(
             }
         }
 
-        let Some(key) = resolve_key(
-            &existing_set,
+        let resolved = resolve_numbered_key(
+            master_lock.as_ref(),
             &mut allocator,
             master.name.as_deref().unwrap_or(""),
             "skill_master",
             u32::try_from(master.id).unwrap_or(0),
             &mut report.conflicts,
             policy,
-        ) else {
+        );
+        if !resolved.write {
             continue;
-        };
+        }
+        let key = resolved.key;
         if master.id > 0 {
             seed_lock(&mut project.lock, TABLE, &key, master.id as u32)
                 .map_err(EoservError::Lock)?;

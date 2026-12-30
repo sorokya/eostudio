@@ -924,7 +924,7 @@ max = 10
 #[test]
 fn presets_validate_and_list_fields_and_roles() {
     assert_eq!(super::presets::preset_names()[0], "0.3.x");
-    assert_eq!(super::presets::TABLE_NAMES.len(), 10);
+    assert_eq!(super::presets::TABLE_NAMES.len(), 11);
     for preset in super::presets::preset_names() {
         let schemas = super::presets::load(preset);
         let tables: Vec<&str> = schemas.iter().map(|schema| schema.table.as_str()).collect();
@@ -4001,4 +4001,126 @@ builds = ["server", "client"]
         map.classify_for_build("pub/dpt001.epf", super::BuildKind::Deep)
             .is_none()
     );
+}
+
+fn odd_maps_source() -> String {
+    let source = super::presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .expect("maps preset")
+        .1;
+    let source = source.replacen("color = \"#8a8f98\"", "color = \"#fff\"", 1);
+    let source = source.replacen("glyph = \"wall\"", "glyph = \"my-wall\"", 1);
+    let source = source.replacen(
+        "[enum_attrs.MusicControl.finish_play_repeat]\nlabel = \"Finish, Repeat\"",
+        "[enum_attrs.MusicControl.finish_play_repeat]\nlabel = \"Finish, Repeat\"\ncolor = \"gray\"\nglyph = \"\"",
+        1,
+    );
+    let source = source.replacen(
+        "# Grid layers: the tile-spec grid.",
+        "[[map.graphic_layers]]\nkey = \"My Picture!\"\nlabel = \"Odd Picture\"\ngfx = \"gfx003\"\npass = \"row\"\nanchor = \"top_left\"\n\n# Grid layers: the tile-spec grid.",
+        1,
+    );
+    let source = source.replacen(
+        "[[map.grid_layers]]\nkey = \"specs\"",
+        "[[map.grid_layers]]\nkey = \"My Grid!\"\nlabel = \"Odd Grid\"\nenum = \"TileSpec\"\nfield = \"odd_tile_spec\"\n\n[[map.grid_layers]]\nkey = \"specs\"",
+        1,
+    );
+    source.replacen(
+        "[[map.entity_layers]]\nkey = \"spawns\"",
+        "[[map.entity_layers]]\nkey = \"My Objects!\"\nlabel = \"Odd Objects\"\nstack = false\nrow_grouped = false\n\n[[map.entity_layers]]\nkey = \"spawns\"",
+        1,
+    )
+}
+
+#[test]
+fn old_odd_map_keys_and_enum_attrs_load_and_round_trip() {
+    let source = odd_maps_source();
+    let schema = Schema::parse("schema/maps.toml", &source, super::presets::TABLE_NAMES)
+        .expect("0.1.0 odd values still load");
+    let map = schema.map.as_ref().expect("map schema");
+    assert!(
+        map.graphic_layers
+            .iter()
+            .any(|layer| layer.key == "My Picture!")
+    );
+    assert!(map.grid_layers.iter().any(|layer| layer.key == "My Grid!"));
+    assert!(
+        map.entity_layers
+            .iter()
+            .any(|layer| layer.key == "My Objects!")
+    );
+    assert_eq!(
+        schema.enum_attr_str("TileSpec", "wall", "color"),
+        Some("#fff")
+    );
+    assert_eq!(
+        schema.enum_attr_str("TileSpec", "wall", "glyph"),
+        Some("my-wall")
+    );
+    assert_eq!(
+        schema.enum_attr_str("MusicControl", "finish_play_repeat", "color"),
+        Some("gray")
+    );
+    assert_eq!(
+        schema.enum_attr_str("MusicControl", "finish_play_repeat", "glyph"),
+        Some("")
+    );
+    let written = schema.to_toml();
+    assert!(written.contains("key = \"My Picture!\""), "{written}");
+    assert!(written.contains("key = \"My Grid!\""), "{written}");
+    assert!(written.contains("key = \"My Objects!\""), "{written}");
+    assert!(written.contains("color = \"#fff\""), "{written}");
+    assert!(written.contains("glyph = \"my-wall\""), "{written}");
+    assert!(written.contains("color = \"gray\""), "{written}");
+    assert!(written.contains("glyph = \"\""), "{written}");
+    let reparsed = Schema::parse("schema/maps.toml", &written, super::presets::TABLE_NAMES)
+        .expect("canonical odd schema reparses");
+    assert_eq!(reparsed.to_toml(), written);
+
+    let long = "a".repeat(65);
+    for bad in ["../x", long.as_str(), ""] {
+        let odd = source.replacen("key = \"My Picture!\"", &format!("key = \"{bad}\""), 1);
+        assert_ne!(odd, source);
+        let schema = Schema::parse("schema/maps.toml", &odd, super::presets::TABLE_NAMES)
+            .unwrap_or_else(|errors| panic!("old layer key {bad:?} loads: {errors}"));
+        assert!(schema.to_toml().contains(&format!("key = \"{bad}\"")));
+    }
+}
+
+#[test]
+fn map_marker_keys_reject_bad_values_with_line_numbers() {
+    let source = super::presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .expect("maps preset")
+        .1;
+    let bad_color = source.replacen(
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"",
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"\nmarker_color = \"not-a-color\"",
+        1,
+    );
+    assert_ne!(bad_color, source);
+    let errors = Schema::parse("schema/maps.toml", &bad_color, super::presets::TABLE_NAMES)
+        .expect_err("bad marker color");
+    let error = errors
+        .iter()
+        .find(|error| error.path.ends_with(".marker_color"))
+        .unwrap_or_else(|| panic!("missing marker_color error: {errors}"));
+    assert!(error.kind.to_string().contains("#rrggbb"), "{error}");
+    assert!(error.line.is_some() && error.column.is_some(), "{error}");
+
+    let bad_glyph = source.replacen(
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"",
+        "key = \"spawns\"\nlabel = \"NPC Spawns\"\nmarker_glyph = \"not a glyph!\"",
+        1,
+    );
+    let errors = Schema::parse("schema/maps.toml", &bad_glyph, super::presets::TABLE_NAMES)
+        .expect_err("bad marker glyph");
+    let error = errors
+        .iter()
+        .find(|error| error.path.ends_with(".marker_glyph"))
+        .unwrap_or_else(|| panic!("missing marker_glyph error: {errors}"));
+    assert!(error.kind.to_string().contains("marker_glyph"), "{error}");
+    assert!(error.line.is_some() && error.column.is_some(), "{error}");
 }

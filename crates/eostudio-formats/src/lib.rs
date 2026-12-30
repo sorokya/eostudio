@@ -6,6 +6,7 @@ mod text;
 mod conflict;
 pub use conflict::{ConflictCounts, ConflictPolicy};
 
+pub mod arenas;
 pub mod build;
 pub mod client;
 pub mod client_drawing;
@@ -20,5 +21,6 @@ pub mod import_flow;
 pub mod loss;
 pub mod migrate;
 mod paths;
+pub mod reoserv;
 pub mod survey;
 pub mod vanilla;

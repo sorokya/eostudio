@@ -28,7 +28,7 @@ pub struct NewRecordTypeDialog {
     pub icon_combo: Handle<ComboBox<Msg>>,
     pub start_combo: Handle<ComboBox<Msg>>,
     pub file_edit: Handle<Edit<Msg>>,
-    pub build_checks: [Handle<CheckBox<Msg>>; 4],
+    pub build_checks: [Handle<CheckBox<Msg>>; 5],
     pub numbering_combo: Handle<ComboBox<Msg>>,
     pub ok: Handle<Button<Msg>>,
     pub error: Handle<Label>,
@@ -40,7 +40,7 @@ pub struct NewRecordTypeDialog {
     pub icon_value: String,
     pub start_from: Option<String>,
     pub file: String,
-    pub builds: [bool; 4],
+    pub builds: [bool; 5],
     pub numbering: Numbering,
     pub file_touched: bool,
 }
@@ -242,7 +242,7 @@ pub fn show_new_record_type_dialog(
     owner: FormId,
     project: &Project,
 ) -> NewRecordTypeDialog {
-    let width = 560;
+    let width = 660;
     let height = 382;
     let mut form = ui
         .form()
@@ -342,7 +342,7 @@ pub fn show_new_record_type_dialog(
             .bounds(14, 168, 130, 14),
     );
     let mut build_checks = Vec::new();
-    for (index, title) in ["Server", "Client", "EOSERV", "Deep"]
+    for (index, title) in ["Server", "Client", "EOSERV", "Deep", "REOSERV"]
         .into_iter()
         .enumerate()
     {
@@ -350,13 +350,13 @@ pub fn show_new_record_type_dialog(
             CheckBox::new(title)
                 .accessible_name(title)
                 .checked(true)
-                .bounds(148 + index as i32 * 96, 164, 92, 17)
+                .bounds(148 + index as i32 * 98, 164, 94, 17)
                 .on_change(move |on| Msg::Tree(TreeMsg::NewRecordTypeBuild(index, on))),
         );
         build_checks.push(check);
     }
-    let build_checks: [Handle<CheckBox<Msg>>; 4] =
-        build_checks.try_into().expect("four build checks");
+    let build_checks: [Handle<CheckBox<Msg>>; 5] =
+        build_checks.try_into().expect("five build checks");
     form.add(
         Label::new("Numbering:")
             .show_accel_char(false)
@@ -422,7 +422,7 @@ pub fn show_new_record_type_dialog(
         icon_value: default_icon_name,
         start_from: None,
         file: String::new(),
-        builds: [true; 4],
+        builds: [true; 5],
         numbering: Numbering::Positional,
         file_touched: false,
     }

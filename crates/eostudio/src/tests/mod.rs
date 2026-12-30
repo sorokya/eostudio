@@ -1,5 +1,6 @@
 mod app_icon;
 mod appearance;
+mod arenas;
 mod associations;
 mod broken_files;
 mod build_ui;
@@ -34,6 +35,7 @@ mod native_dialogs;
 mod npcs;
 mod paint;
 mod quests;
+mod r12_layers;
 mod r2_records;
 mod record_layouts;
 mod records;

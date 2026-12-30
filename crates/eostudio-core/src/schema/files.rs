@@ -107,6 +107,7 @@ pub const ICON_NAMES: &[&str] = &[
     "space_down",
     "bring_front",
     "send_back",
+    "arena",
 ];
 
 /// Project folder and file names a record table may not use.
@@ -149,9 +150,11 @@ const ALL_BUILDS: &[BuildKind] = &[
     BuildKind::Client,
     BuildKind::Eoserv,
     BuildKind::Deep,
+    BuildKind::Reoserv,
 ];
-const SERVER_BUILD: &[BuildKind] = &[BuildKind::Server];
+const SERVER_BUILD: &[BuildKind] = &[BuildKind::Server, BuildKind::Reoserv];
 const DEEP_BUILD: &[BuildKind] = &[BuildKind::Deep];
+const ORIGINAL_AND_DEEP_BUILD: &[BuildKind] = &[BuildKind::Server, BuildKind::Deep];
 
 /// The historical file name, split size and builds of a built-in table layout.
 pub fn legacy_file(table: &str, layout: &str) -> Option<LegacyFile> {
@@ -165,6 +168,7 @@ pub fn legacy_file(table: &str, layout: &str) -> Option<LegacyFile> {
         ("drops", "vanilla") => ("pub/dtd001.edf", None, SERVER_BUILD),
         ("inns", "vanilla") => ("pub/din001.eid", None, SERVER_BUILD),
         ("talk", "vanilla") => ("pub/ttd001.etf", None, SERVER_BUILD),
+        ("arenas", "vanilla") => ("pub/dta001.eaf", None, ORIGINAL_AND_DEEP_BUILD),
         ("shops", "deep") => ("pub/serv_shops.epf", None, DEEP_BUILD),
         ("skill_masters", "deep") => ("pub/serv_trainers.epf", None, DEEP_BUILD),
         ("drops", "deep") => ("pub/serv_drops.epf", None, DEEP_BUILD),
@@ -393,8 +397,16 @@ pub fn built_in_file_clash(table: &str, file: &str) -> Option<String> {
             | "speech.ini"
             | "formulas.ini"
             | "config/setup.ini"
+            | "arenas.ini"
+            | "config/arenas.ron"
+            | "config/arenas.local.ron"
+            | "arenas.toml"
+            | "config/arenas.toml"
     ) {
         return Some("a built-in data file".to_owned());
+    }
+    if lower == "pub/dta001.eaf" && table != "arenas" {
+        return Some("the built-in `arenas` file".to_owned());
     }
     if matches!(lower.as_str(), "eostudio.toml" | "ids.lock.toml") {
         return Some("a built-in project file".to_owned());
@@ -728,7 +740,12 @@ pub fn validate_schema_files(entries: &[(&str, &Schema, &str, &str)]) -> Vec<Sch
                     continue;
                 }
             };
-            if let Some(with) = built_in_file_clash(schema.table.as_str(), &normalized) {
+            let legacy_arena_file =
+                *table != "arenas" && normalized.eq_ignore_ascii_case("pub/dta001.eaf");
+            if let Some(with) = (!legacy_arena_file)
+                .then(|| built_in_file_clash(schema.table.as_str(), &normalized))
+                .flatten()
+            {
                 errors.push(schema_error(
                     file_name,
                     source,

@@ -1,5 +1,5 @@
 //! New Project dialog (M11 B): folder, name, schema preset and `git init`,
-//! writing the project skeleton (including Git LFS and the four default build
+//! writing the project skeleton (including Git LFS and the five default build
 //! targets) through core's `create_project_files` (DESIGN.md D12).
 
 use std::path::{Path, PathBuf};

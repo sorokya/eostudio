@@ -70,7 +70,7 @@ fn new_creates_project_files_and_configures_git_when_available() {
     assert!(manifest.contains("preset = \"0.0.28\""), "{manifest}");
     assert!(!manifest.contains("target_game_version"), "{manifest}");
     assert!(manifest.contains("[targets]"), "{manifest}");
-    for target in ["client", "vanilla", "eoserv", "deep"] {
+    for target in ["client", "vanilla", "eoserv", "deep", "reoserv"] {
         assert!(
             manifest.contains(&format!("[targets.{target}]")),
             "missing default target {target}: {manifest}"

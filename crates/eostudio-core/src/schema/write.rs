@@ -123,6 +123,12 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
                     ),
                 );
             }
+            if let Some(color) = &layer.marker_color {
+                key_value(&mut out, "marker_color", &string(color));
+            }
+            if let Some(glyph) = &layer.marker_glyph {
+                key_value(&mut out, "marker_glyph", &string(glyph));
+            }
             for field in &layer.fields {
                 out.push('\n');
                 out.push_str("[[map.entity_layers.fields]]\n");

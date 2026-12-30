@@ -39,14 +39,16 @@ pub enum ExportFormat {
     Client,
     Eoserv,
     Deep,
+    Reoserv,
 }
 
 impl ExportFormat {
-    pub const ALL: [ExportFormat; 4] = [
+    pub const ALL: [ExportFormat; 5] = [
         ExportFormat::Vanilla,
         ExportFormat::Client,
         ExportFormat::Eoserv,
         ExportFormat::Deep,
+        ExportFormat::Reoserv,
     ];
 
     pub fn from_index(index: usize) -> Self {
@@ -59,6 +61,7 @@ impl ExportFormat {
             Self::Client => "Vanilla Client",
             Self::Eoserv => "EOSERV / etheos",
             Self::Deep => "Deep (EoPub serv_*.epf)",
+            Self::Reoserv => "REOSERV",
         }
     }
 
@@ -68,6 +71,7 @@ impl ExportFormat {
             Self::Client => eostudio_core::project::TargetFormat::Client,
             Self::Eoserv => eostudio_core::project::TargetFormat::Eoserv,
             Self::Deep => eostudio_core::project::TargetFormat::Deep,
+            Self::Reoserv => eostudio_core::project::TargetFormat::Reoserv,
         }
     }
 }

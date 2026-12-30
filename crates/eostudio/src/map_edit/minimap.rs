@@ -438,55 +438,73 @@ fn sample_base_pixels(
     let geometry = geometry(size, map_w, map_h);
     let mut pending = std::collections::HashSet::new();
     if let Some(geometry) = geometry
-        && let Some(def) = schema
-            .map
-            .as_ref()
-            .and_then(|map_schema| map_schema.graphic_layers.first())
+        && let Some(map_schema) = schema.map.as_ref()
     {
-        let (dx, dy) = geometry.half_step();
-        if dx > 0.0 && dy > 0.0 {
-            let fill = layer_fill_tile(map, def);
-            let layer = map.graphic_layers.get(&def.key);
-            let max_x = map_w.max(0);
-            let max_y = map_h.max(0);
-            let set_pixel = |buffer: &mut [u8], x: i32, y: i32, color: Color| {
-                if x < 0 || y < 0 || x >= width || y >= height {
-                    return;
-                }
-                let at = ((y as usize) * (width as usize) + x as usize) * 4;
-                buffer[at] = color.r;
-                buffer[at + 1] = color.g;
-                buffer[at + 2] = color.b;
-                buffer[at + 3] = 255;
-            };
-            let mut tile_colors: HashMap<(i32, i32), Option<Color>> = HashMap::new();
-            for py in 0..height {
-                let v = (f64::from(py) - f64::from(geometry.y)) / dy;
-                let b = v - 1.0;
-                for px in 0..width {
-                    let u = (f64::from(px) - f64::from(geometry.x)) / dx;
-                    let a = u - f64::from(geometry.cells_y);
-                    // Inverse of the tile-centre projection: round the
-                    // continuous tile coordinates to the diamond containing
-                    // this canvas pixel.
-                    let tx = ((a + b) * 0.5 + 0.5).floor() as i32;
-                    let ty = ((b - a) * 0.5 + 0.5).floor() as i32;
-                    if tx < 0 || ty < 0 || tx > max_x || ty > max_y {
-                        continue;
+        let mut ground_layers: Vec<&eostudio_core::schema::GraphicLayerDef> = map_schema
+            .graphic_layers
+            .iter()
+            .filter(|layer| layer.pass == eostudio_core::schema::DrawPass::Ground)
+            .collect();
+        if ground_layers.is_empty() {
+            ground_layers.extend(map_schema.graphic_layers.first());
+        }
+        if !ground_layers.is_empty() {
+            let (dx, dy) = geometry.half_step();
+            if dx > 0.0 && dy > 0.0 {
+                let max_x = map_w.max(0);
+                let max_y = map_h.max(0);
+                let set_pixel = |buffer: &mut [u8], x: i32, y: i32, color: Color| {
+                    if x < 0 || y < 0 || x >= width || y >= height {
+                        return;
                     }
-                    let color = if let Some(cached) = tile_colors.get(&(tx, ty)) {
-                        *cached
-                    } else {
-                        let value = layer
-                            .and_then(|layer| explicit_ground_graphic(layer, tx, ty))
-                            .unwrap_or(fill);
-                        let color =
-                            color_for_ground_value(value, def, source, colors, &mut pending);
-                        tile_colors.insert((tx, ty), color);
-                        color
-                    };
-                    if let Some(color) = color {
-                        set_pixel(&mut buffer, px, py, color);
+                    let at = ((y as usize) * (width as usize) + x as usize) * 4;
+                    buffer[at] = color.r;
+                    buffer[at + 1] = color.g;
+                    buffer[at + 2] = color.b;
+                    buffer[at + 3] = 255;
+                };
+                let mut tile_colors: HashMap<(i32, i32), Option<Color>> = HashMap::new();
+                for py in 0..height {
+                    let v = (f64::from(py) - f64::from(geometry.y)) / dy;
+                    let b = v - 1.0;
+                    for px in 0..width {
+                        let u = (f64::from(px) - f64::from(geometry.x)) / dx;
+                        let a = u - f64::from(geometry.cells_y);
+                        // Inverse of the tile-centre projection: round the
+                        // continuous tile coordinates to the diamond containing
+                        // this canvas pixel.
+                        let tx = ((a + b) * 0.5 + 0.5).floor() as i32;
+                        let ty = ((b - a) * 0.5 + 0.5).floor() as i32;
+                        if tx < 0 || ty < 0 || tx > max_x || ty > max_y {
+                            continue;
+                        }
+                        let color = if let Some(cached) = tile_colors.get(&(tx, ty)) {
+                            *cached
+                        } else {
+                            let mut color = None;
+                            for def in &ground_layers {
+                                let fill = if def.fill_field.is_some() {
+                                    layer_fill_tile(map, def)
+                                } else {
+                                    0
+                                };
+                                let value = map
+                                    .graphic_layers
+                                    .get(&def.key)
+                                    .and_then(|layer| explicit_ground_graphic(layer, tx, ty))
+                                    .unwrap_or(fill);
+                                if let Some(next) =
+                                    color_for_ground_value(value, def, source, colors, &mut pending)
+                                {
+                                    color = Some(next);
+                                }
+                            }
+                            tile_colors.insert((tx, ty), color);
+                            color
+                        };
+                        if let Some(color) = color {
+                            set_pixel(&mut buffer, px, py, color);
+                        }
                     }
                 }
             }

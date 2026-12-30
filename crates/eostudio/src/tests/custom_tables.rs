@@ -197,7 +197,7 @@ fn r12_custom_pets_end_to_end_with_ui_build_and_second_project_import() {
             .new_record_type_dialog
             .as_ref()
             .expect("New Record Type dialog opens");
-        assert_eq!(dialog.builds, [true; 4]);
+        assert_eq!(dialog.builds, [true; 5]);
         assert_eq!(dialog.numbering, Numbering::Positional);
         let name_edit = dialog.name_edit;
         h.focus_widget(name_edit);
@@ -243,7 +243,8 @@ fn r12_custom_pets_end_to_end_with_ui_build_and_second_project_import() {
                     BuildKind::Server,
                     BuildKind::Client,
                     BuildKind::Eoserv,
-                    BuildKind::Deep
+                    BuildKind::Deep,
+                    BuildKind::Reoserv
                 ][..]
             )
         );
@@ -1346,4 +1347,155 @@ fn r12_new_record_type_can_copy_fields_and_use_a_stored_number() {
         Some("id")
     );
     assert_eq!(layout.file.as_deref(), Some("pub/dpt001.epf"));
+}
+
+#[test]
+fn r12_custom_table_file_layouts_fit_900x700_and_1024x768() {
+    let source = r#"
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+label = "Name"
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 50
+builds = ["server", "client"]
+
+[layouts.vanilla.header]
+magic = "EPT"
+"#;
+    for (width, height, label) in [(1024, 768, "1024x768"), (900, 700, "900x700")] {
+        let temp = TempDir::new(&format!("r12-custom-layouts-{label}"));
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::from_preset("0.3.x", "Custom Layouts").expect("preset");
+        let mut known: Vec<String> = project.schemas.keys().cloned().collect();
+        known.push("pets".to_owned());
+        let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+        let schema = Schema::parse("schema/pets.toml", source, &known_refs).expect("pets schema");
+        project.set_schema("pets", schema, source.as_bytes().to_vec());
+        project.ensure_schema_table("pets");
+        project.save(&NativeFs, &root).expect("save project");
+
+        let (_hooks, mut h) = launch(project_dir, width, height);
+        let doc = DocKey::Schema("pets".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        h.paint();
+        h.paint();
+        h.send(Msg::Schema(SchemaMsg::TabSelected {
+            doc: doc.clone(),
+            index: crate::schema_doc::TAB_LAYOUTS,
+        }));
+        h.paint();
+        h.paint();
+        let (
+            scroll,
+            scroll_rect,
+            grid,
+            grid_rect,
+            header_grid,
+            header_rect,
+            file_label,
+            file_edit,
+            split_label,
+            split_edit,
+            builds_label,
+            builds_checks,
+            combo,
+        ) = {
+            let state = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.schema_doc.as_ref())
+                .expect("schema document");
+            let scroll = state.scrolls[crate::schema_doc::TAB_LAYOUTS];
+            (
+                scroll,
+                h.widget_rect(scroll).expect("File Layouts scroll"),
+                state.layout_grid,
+                h.widget_rect(state.layout_grid).expect("layout grid"),
+                state.layout_header_grid,
+                h.widget_rect(state.layout_header_grid)
+                    .expect("header grid"),
+                state.layout_file_label,
+                state.layout_file_edit,
+                state.layout_split_label,
+                state.layout_split_edit,
+                state.layout_builds_label,
+                state.layout_builds_checks,
+                state.layout_combo,
+            )
+        };
+        assert!(
+            !h.ui()[scroll].scroll_bars().1,
+            "{label}: custom table File Layouts has no sideways scrollbar"
+        );
+        for handle in [file_label, split_label, builds_label] {
+            assert!(
+                h.ui()[handle].is_visible(),
+                "{label}: custom table layout file labels stay visible"
+            );
+        }
+        assert!(
+            h.ui()[combo].is_visible(),
+            "{label}: custom table layout picker stays visible"
+        );
+        for handle in [file_edit, split_edit] {
+            assert!(
+                h.ui()[handle].is_visible(),
+                "{label}: custom table layout file edits stay visible"
+            );
+        }
+        for handle in builds_checks {
+            assert!(
+                h.ui()[handle].is_visible(),
+                "{label}: custom table build checks stay visible"
+            );
+        }
+        for (name, grid, rect) in [
+            ("layout grid", grid, grid_rect),
+            ("header grid", header_grid, header_rect),
+        ] {
+            assert!(
+                rect.x >= scroll_rect.x - 1 && rect.right() < scroll_rect.right(),
+                "{label}: {name} fits inside the page: {rect:?} vs {scroll_rect:?}"
+            );
+            let metrics = h.ui().theme_metrics();
+            let border = metrics.field_border.max(0) * 2;
+            let rows = h.ui()[grid].rows() as i32;
+            let row_h = h.ui()[grid].get_row_height(0).max(1);
+            let inner_h = (rect.height - border).max(0);
+            let vbar = rows * row_h > (inner_h - row_h).max(0);
+            let usable = rect.width
+                - border
+                - if vbar {
+                    metrics.scrollbar_size.max(0)
+                } else {
+                    0
+                };
+            let total: i32 = h.ui()[grid]
+                .columns()
+                .iter()
+                .map(|column| column.get_width())
+                .sum();
+            assert!(
+                total <= usable + 1,
+                "{label}: {name} has a horizontal scrollbar: {total} > {usable}"
+            );
+        }
+        save_app_screenshot(
+            &mut h,
+            &format!("r12-custom-table-file-layouts-{label}.png"),
+        );
+    }
 }

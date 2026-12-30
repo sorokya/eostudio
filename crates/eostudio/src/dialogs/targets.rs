@@ -1,4 +1,4 @@
-//! Manage Targets dialog (M11 C): edit the four fixed build targets'
+//! Manage Targets dialog (M11 C): edit the fixed build targets'
 //! output folders, id policies and player-data migration options. Formats are
 //! fixed by the target and the game version comes from the project schema
 //! preset, so neither is a choice here.
@@ -103,7 +103,7 @@ pub fn show_targets_dialog(
         .on_result(|result| Msg::Work(WorkMsg::TargetsResult(result)));
     form.add(
         Label::new(
-            "Each project builds Client, Vanilla Server, EOSERV Server and Deep Server. Choose a target to edit its output folder, file IDs or SQL migrations.",
+            "Each project builds Client, Vanilla Server, EOSERV Server, Deep Server and REOSERV Server. Choose a target to edit its output folder, file IDs or SQL migrations.",
         )
         .show_accel_char(false)
         .word_wrap(true)

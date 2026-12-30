@@ -2373,3 +2373,276 @@ fn fb5_records_feedback_screenshots() {
         }
     }
 }
+
+fn r12_diff_in_rect(
+    base: &bevel::testing::Image,
+    shot: &bevel::testing::Image,
+    rect: bevel::Rect,
+) -> Option<(usize, bevel::Rect)> {
+    let mut count = 0usize;
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for y in rect.y.max(0)..rect.bottom().min(shot.height as i32) {
+        for x in rect.x.max(0)..rect.right().min(shot.width as i32) {
+            let i = ((y as u32 * shot.width + x as u32) * 4) as usize;
+            let j = ((y as u32 * base.width + x as u32) * 4) as usize;
+            if shot.pixels[i..i + 4] != base.pixels[j..j + 4] {
+                count += 1;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    (count > 0).then(|| {
+        (
+            count,
+            bevel::Rect::new(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1),
+        )
+    })
+}
+
+fn r12_tree_rect(h: &Harness<App>) -> bevel::Rect {
+    h.widget_rect(h.app().project_panel).expect("project panel")
+}
+
+fn r12_assert_tree_clear(
+    h: &mut Harness<App>,
+    base: &bevel::testing::Image,
+    rect: bevel::Rect,
+    label: &str,
+) {
+    let shot = h.render();
+    if let Some((count, bbox)) = r12_diff_in_rect(base, &shot, rect) {
+        panic!("{label}: {count} pixels outside the document changed inside {bbox:?}");
+    }
+}
+
+#[test]
+fn r12_record_editors_keep_pixels_outside_the_document_unchanged() {
+    let Some((mut h, _temp, _hooks)) = open_project("r12-line-guard", 1024, 768) else {
+        eprintln!(
+            "skipping r12_record_editors_keep_pixels_outside_the_document_unchanged: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    m47_v1_close_all_docs(&mut h);
+    settle(&mut h);
+    let tree_rect = r12_tree_rect(&h);
+    let base = h.render();
+    let tables: Vec<String> = project.tables.keys().cloned().collect();
+
+    // Every record kind and each of its tabs, for the first, a middle and the
+    // last record: no pixel of the project tree may change when one is open.
+    for table in &tables {
+        let keys = m47_v1_sorted_keys(&project, table);
+        if keys.is_empty() {
+            continue;
+        }
+        let mut picks = vec![keys[0].clone()];
+        if keys.len() > 2 {
+            picks.push(keys[keys.len() / 2].clone());
+        }
+        if keys.len() > 1 {
+            picks.push(keys[keys.len() - 1].clone());
+        }
+        picks.dedup();
+        for key in picks {
+            let doc = DocKey::Record {
+                table: table.clone(),
+                key: key.clone(),
+            };
+            m47_v1_close_all_docs(&mut h);
+            settle(&mut h);
+            m47_v1_open_record(&mut h, table, &key);
+            let caps = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .map(|editor| editor.tab_captions())
+                .unwrap_or_default();
+            for cap in caps.into_iter().chain(std::iter::once(String::new())) {
+                if !cap.is_empty() && !m47_v1_select_tab(&mut h, &doc, &cap) {
+                    continue;
+                }
+                settle(&mut h);
+                let label = format!("{table}/{key} tab {cap:?}", key = key.as_str());
+                r12_assert_tree_clear(&mut h, &base, tree_rect, &label);
+            }
+        }
+    }
+
+    // Interactions in a generated record editor: scrolling, hovering and
+    // focusing a field, and collapsing the help strip.
+    let item_key = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .next()
+        .expect("an item");
+    let doc = m47_v1_open_record(&mut h, "items", &item_key);
+    settle(&mut h);
+    let idx = doc_index(&h, &doc);
+    let root = h.app().documents[idx]
+        .editor
+        .as_ref()
+        .expect("item editor")
+        .root;
+    let root_rect = h.widget_rect(root).expect("editor root visible");
+    let center = Point::new(
+        root_rect.x + root_rect.width / 2,
+        root_rect.y + root_rect.height / 2,
+    );
+    h.wheel(center, -8);
+    settle(&mut h);
+    r12_assert_tree_clear(&mut h, &base, tree_rect, "item scrolled");
+    h.pointer_move(center);
+    settle(&mut h);
+    r12_assert_tree_clear(&mut h, &base, tree_rect, "item hovered");
+    h.click(center);
+    settle(&mut h);
+    r12_assert_tree_clear(&mut h, &base, tree_rect, "item clicked");
+    let help_toggle = h.app().documents[idx]
+        .editor
+        .as_ref()
+        .expect("item editor")
+        .help_toggle;
+    if let Some(toggle) = h.widget_rect(help_toggle) {
+        let at = Point::new(toggle.x + toggle.width / 2, toggle.y + toggle.height / 2);
+        h.click(at);
+        settle(&mut h);
+        r12_assert_tree_clear(&mut h, &base, tree_rect, "help collapsed");
+        h.click(at);
+        settle(&mut h);
+        r12_assert_tree_clear(&mut h, &base, tree_rect, "help expanded");
+    }
+
+    // The class Stat Curve tab draws horizontal grid lines. With the project
+    // tree slid out over the document the tree flyout must still stay clear.
+    let host = h.app().dock;
+    let host_rect = h.widget_rect(host).expect("dock host");
+    let panel = h.app().project_panel;
+    assert!(h.ui().set_panel_auto_hidden(panel, true));
+    settle(&mut h);
+    let tab = h.ui()[host]
+        .auto_hide_rect("project")
+        .expect("project auto-hide tab");
+    let tab_point = Point::new(
+        host_rect.x + tab.x + tab.width / 2,
+        host_rect.y + tab.y + tab.height / 2,
+    );
+    h.click(tab_point);
+    settle(&mut h);
+    assert!(h.ui()[host].is_flyout_open("project"));
+    let flyout = h.ui()[host]
+        .flyout_rect()
+        .expect("project flyout rect")
+        .translate(host_rect.origin());
+    let flyout_base = h.render();
+    let class_key = m47_v1_sorted_keys(&project, "classes")
+        .into_iter()
+        .next()
+        .expect("a class");
+    let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
+    m47_v1_select_tab(&mut h, &class_doc, "Stat Curve");
+    if !h.ui()[host].is_flyout_open("project") {
+        h.click(tab_point);
+        settle(&mut h);
+    }
+    assert!(h.ui()[host].is_flyout_open("project"));
+    settle(&mut h);
+    r12_assert_tree_clear(&mut h, &flyout_base, flyout, "stat curve over tree flyout");
+}
+
+fn r12_overlap(a: bevel::Rect, b: bevel::Rect) -> bevel::Rect {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = a.right().min(b.right());
+    let y1 = a.bottom().min(b.bottom());
+    bevel::Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+}
+
+#[test]
+fn r12_tree_flyout_matches_with_problems_shown_and_hidden() {
+    let Some((mut h, _temp, _hooks)) = open_project("r12-line-flyout", 1024, 768) else {
+        eprintln!(
+            "skipping r12_tree_flyout_matches_with_problems_shown_and_hidden: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let npc_key = u1_find_npc_with_drops_and_talk(&project)
+        .or_else(|| m47_v1_sorted_keys(&project, "npcs").into_iter().next())
+        .expect("an npc");
+    m47_v1_close_all_docs(&mut h);
+    m47_v1_open_record(&mut h, "npcs", &npc_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+
+    // Slide the project tree out over the open record by hovering its auto-hide tab.
+    let host = h.app().dock;
+    let project_panel = h.app().project_panel;
+    assert!(h.ui().set_panel_auto_hidden(project_panel, true));
+    settle(&mut h);
+    let host_rect = h.widget_rect(host).expect("dock host");
+    let tab = h.ui()[host]
+        .auto_hide_rect("project")
+        .expect("project auto-hide tab");
+    let tab_point = Point::new(
+        host_rect.x + tab.x + tab.width / 2,
+        host_rect.y + tab.y + tab.height / 2,
+    );
+    h.pointer_move(Point::new(1, 1));
+    h.pointer_move(tab_point);
+    h.run_timers();
+    settle(&mut h);
+    assert!(h.ui()[host].is_flyout_open("project"));
+    let shown_rect = h
+        .widget_rect(project_panel)
+        .expect("tree panel with Problems");
+    let shown = h.render();
+
+    // Hide the bottom dock (Problems and the panels sharing its tab group). The tree flyout
+    // keeps its pixels; only its bottom rows may grow into the freed height.
+    for panel in [
+        h.app().problems_panel,
+        h.app().output_panel,
+        h.app().find_panel,
+        h.app().git_panel,
+    ] {
+        h.ui().close_panel(panel);
+    }
+    settle(&mut h);
+    if !h.ui()[host].is_flyout_open("project") {
+        let tab = h.ui()[host]
+            .auto_hide_rect("project")
+            .expect("project auto-hide tab");
+        h.pointer_move(Point::new(1, 1));
+        h.pointer_move(Point::new(
+            host_rect.x + tab.x + tab.width / 2,
+            host_rect.y + tab.y + tab.height / 2,
+        ));
+        h.run_timers();
+        settle(&mut h);
+    }
+    assert!(h.ui()[host].is_flyout_open("project"));
+    let hidden_rect = h
+        .widget_rect(project_panel)
+        .expect("tree panel without Problems");
+    let hidden = h.render();
+
+    let overlap = r12_overlap(shown_rect, hidden_rect);
+    assert!(
+        !overlap.is_empty(),
+        "the tree flyout has a common area: {shown_rect:?}, {hidden_rect:?}"
+    );
+    if let Some((count, bbox)) = r12_diff_in_rect(&shown, &hidden, overlap) {
+        panic!(
+            "the tree flyout changed in {count} pixels inside {bbox:?} when Problems was hidden ({shown_rect:?} vs {hidden_rect:?})"
+        );
+    }
+}

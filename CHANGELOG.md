@@ -2,6 +2,39 @@
 
 The section of a version is copied onto its release page.
 
+## 0.2.0 - unreleased
+
+You can now change everything about your server's data in the schema editor, including map layers and completely new kinds of records. Arenas have a page of their own. This version also fixes a security problem and two bugs that could damage or block a project, so please update.
+
+### New
+
+- **Map layers:** add picture layers, tile types and objects such as lights in the schema of Maps. They appear in the map editor at once and are stored in the map files.
+- **New kinds of records:** add pets or anything else your server needs, with its own fields, icon and file.
+- **Arenas:** see waiting tiles and arena tiles on the map and move them with the mouse. Import and build arenas for the original server, EOSERV and REOSERV.
+- **REOSERV:** a new build target with the folders REOSERV expects.
+- **File pickers:** opening, saving and choosing folders uses the picker of your system.
+- **Import:** sounds, music and other files are kept in the project and written back when you build.
+- **Command line:** every command has `--help`, wrong folders are explained, and capital letters in file names don't matter.
+
+### Security
+
+- A project from someone else could write files outside its own folder when you built it, or start a program named in its Git settings when you opened it. EO Studio now asks before it builds outside the project, never writes into Git folders, doesn't follow links that lead out of the project, and doesn't start such programs. Until you have updated, don't open or build projects from people you don't trust.
+- Importing a server folder with `eostudio-cli` also copied files it doesn't know into the project, including account databases, settings with passwords and `.git`. Such files are now left out. If you imported a server with version 0.1.0 of the command line program, look into the `passthrough` folder of your project before you share it. **Problems** lists what it finds.
+
+### Fixed
+
+- Importing into an existing project with **Replace** could give maps, items and NPCs with equal names each other's contents. Records are now matched by their number.
+- After adding a field to items, NPCs, spells or classes of an imported project, the project could no longer be built. Projects that already have this problem build again.
+- Frame names and previews of equipment, NPCs and effects now match the game, and frames the game never draws are marked.
+- Tooltips and previews in lists appear next to the mouse pointer.
+- Lines of other panels no longer cross the project tree when it slides out.
+- Colors are shown as plain squares next to their codes.
+
+### Good to know
+
+- Projects made with 0.1.0 open and build as before.
+- Clients and servers read changed data files only if their own code knows the changes.
+
 ## 0.1.0 - 2026-12-30
 
 This is the first release of EO Studio, an editor for Endless Online worlds. Maps, items, NPCs, shops, quests, graphics and game windows are all in one project, and they know about each other.

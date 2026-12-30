@@ -3655,7 +3655,7 @@ fn git_reload_while_build_runs_closes_dialog_and_drops_old_build_result() {
         h.app()
             .output_lines
             .iter()
-            .all(|line| !line.contains("Built 4 targets")),
+            .all(|line| !line.contains("Built 5 targets")),
         "old build completion ignored"
     );
 }

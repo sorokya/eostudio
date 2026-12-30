@@ -15,7 +15,8 @@ use eostudio_core::project::{Fs, LinkStatus, NativeFs, Project};
 use eostudio_core::schema::presets;
 use eostudio_formats::import_flow::{
     DataSetId, DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
-    classify_other_files, dataset_exists_in_project, detect_file_with, discover_with,
+    add_builtin_arenas_row, classify_other_files, dataset_exists_in_project, detect_file_with,
+    discover_with,
 };
 
 use crate::app::App;
@@ -606,7 +607,8 @@ fn rebuild_rows(dialog: &mut ImportDialog, project: Option<&Project>) {
         .map(|row| row.info.id.clone());
     let mut detected = dialog.detected_files.clone();
     classify_other_files(&mut detected);
-    let discovery = discover_with(&detected, project);
+    let mut discovery = discover_with(&detected, project);
+    add_builtin_arenas_row(&mut discovery, &detected);
     let mut rows = Vec::with_capacity(discovery.rows.len());
     for info in discovery.rows {
         let exists = project
@@ -635,7 +637,7 @@ fn rebuild_rows(dialog: &mut ImportDialog, project: Option<&Project>) {
             }
         } else {
             ImportRow {
-                include: info.selectable(),
+                include: info.selectable() && !matches!(info.id, DataSetId::BuiltinArenas),
                 chosen: info.default_candidate,
                 replace_existing: false,
                 exists_in_project: exists,
