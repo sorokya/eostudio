@@ -13,7 +13,7 @@
 //! to that frame.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, Bevel, BorderStyle, Button, Canvas, CheckBox, Color, ComboBox, ComboStyle, Cursor,
@@ -22,6 +22,7 @@ use bevel::{
     ScrollZoomAction, SpinEdit, Splitter, TickMarks, TrackBar, Ui, Viewport,
 };
 use eostudio_core::edit::{Command, GfxLayerSnapshot, GfxLayersSnapshot, GfxSnapshot};
+use eostudio_core::gfx_frames::{self, FrameAction, FrameFacing, FrameInfo, FrameMode};
 use eostudio_core::gfx_layers::{self, DEFAULT_LAYER_NAME, GfxFrameLayers, GfxLayer, GfxLayerKey};
 use eostudio_core::gfx_lib::{self, LibraryLayout, SheetKind};
 use eostudio_core::gfx_paint::{self, PaintInk, PaintKey, PickedPixel, pixel_at};
@@ -226,6 +227,7 @@ pub(crate) struct PaintFrame {
     pub(crate) slice: usize,
     pub(crate) rect: SheetRect,
     pub(crate) caption: String,
+    pub(crate) hint: String,
     role: SheetRole,
     pub(crate) thumb: Option<Image>,
     view: FrameView,
@@ -440,6 +442,7 @@ pub struct GfxPaintDocument {
     frame_strip_user_height: Option<i32>,
     frame_strip_initialized: bool,
     pending_fit: bool,
+    frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>>,
 }
 
 impl GfxPaintDocument {
@@ -878,7 +881,8 @@ fn ensure_body_reference(doc: &mut GfxPaintDocument) -> Option<BodyReference> {
         SheetRole::Paperdoll { offset, .. } => offset,
         _ => 0,
     };
-    let (direction, action, step) = paperdoll_pose(kind, offset);
+    let info = gfx_frames::paperdoll_info(kind, doc.entry_id, offset);
+    let (direction, action, step) = pose_from_info(&info);
     let gender = body_gender(doc, &doc.file);
     let skin_rows = crate::gfx_preview::body_skins(&doc.bitmap_source).max(1);
     let skin = doc.body_skin.max(0).min(i64::from(skin_rows) - 1);
@@ -916,11 +920,48 @@ fn ensure_body_reference(doc: &mut GfxPaintDocument) -> Option<BodyReference> {
     reference
 }
 
+fn frame_direction(facing: Option<FrameFacing>) -> Direction {
+    match facing.unwrap_or(FrameFacing::Down) {
+        FrameFacing::Down => Direction::Down,
+        FrameFacing::Left => Direction::Left,
+    }
+}
+
+fn frame_character_action(action: FrameAction) -> CharacterAction {
+    match action {
+        FrameAction::Stand | FrameAction::AltAttack => CharacterAction::Stand,
+        FrameAction::Walk => CharacterAction::Walk,
+        FrameAction::Attack => CharacterAction::Attack,
+        FrameAction::Ranged => CharacterAction::Ranged,
+        FrameAction::Cast => CharacterAction::Cast,
+        FrameAction::SitChair => CharacterAction::SitChair,
+        FrameAction::SitFloor => CharacterAction::SitFloor,
+    }
+}
+
+fn frame_npc_action(action: FrameAction) -> NpcAction {
+    match action {
+        FrameAction::Walk => NpcAction::Walk,
+        FrameAction::Attack => NpcAction::Attack,
+        FrameAction::AltAttack => NpcAction::AltAttack,
+        _ => NpcAction::Stand,
+    }
+}
+
+fn pose_from_info(info: &FrameInfo) -> (Direction, CharacterAction, u8) {
+    (
+        frame_direction(info.facing),
+        frame_character_action(info.action),
+        info.step,
+    )
+}
+
 /// Every paperdoll pose worth trying, in the order the frame itself, then the
 /// other side, then nearby actions and steps are preferred.
-fn pose_candidates(kind: SheetKind, offset: u32) -> Vec<(Direction, CharacterAction, u8)> {
+fn pose_candidates(
+    desired: (Direction, CharacterAction, u8),
+) -> Vec<(Direction, CharacterAction, u8)> {
     use CharacterAction::{Attack, Cast, Ranged, SitChair, SitFloor, Stand, Walk};
-    let desired = paperdoll_pose(kind, offset);
     let actions = [
         (Stand, 0u8),
         (Walk, 0),
@@ -1013,7 +1054,12 @@ pub(crate) fn compose_body_reference(
     // First a pose that draws this exact frame (nearest first); if the client
     // never draws it, the nearest pose that draws another picture of the same
     // kind, so the body still sits at the kind's real layer offset.
-    for pose in pose_candidates(kind, spec.offset) {
+    let desired = pose_from_info(&gfx_frames::paperdoll_info(
+        kind,
+        spec.entry_id,
+        spec.offset,
+    ));
+    for pose in pose_candidates(desired) {
         let plan = eostudio_render::character_layer_plan(
             &tables,
             placement_appearance,
@@ -1325,14 +1371,27 @@ fn frame_position(file: &str, caption: &str) -> FramePosition {
     }
 }
 
-fn compute_frame_grid(file: &str, frames: &[PaintFrame]) -> FrameGrid {
+fn compute_frame_grid(file: &str, entry_id: u32, frames: &[PaintFrame]) -> FrameGrid {
     let mut rows: Vec<String> = Vec::new();
     let mut actions: Vec<(String, Vec<Option<String>>)> = Vec::new();
     let mut positions: Vec<FramePosition> = Vec::with_capacity(frames.len());
     let mut frame_row_of: Vec<usize> = Vec::with_capacity(frames.len());
     let mut frame_actions: Vec<usize> = Vec::with_capacity(frames.len());
-    for frame in frames {
-        let position = frame_position(file, &frame.caption);
+    for (frame_index, frame) in frames.iter().enumerate() {
+        let info = gfx_frames::frame_info(frame.role, entry_id);
+        let position = if !info.used {
+            FramePosition {
+                row: info
+                    .facing
+                    .map(FrameFacing::label)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| default_row_name(file).to_owned()),
+                action: "Not used by the game".to_owned(),
+                step: Some((frame_index + 1).to_string()),
+            }
+        } else {
+            frame_position(file, &frame.caption)
+        };
         let row = match rows.iter().position(|candidate| candidate == &position.row) {
             Some(index) => index,
             None => {
@@ -1434,7 +1493,24 @@ struct FrameGrid {
 }
 
 fn update_frame_grid_geometry(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument) {
-    let grid = compute_frame_grid(&doc.file, &doc.frames);
+    let grid = compute_frame_grid(&doc.file, doc.entry_id, &doc.frames);
+    if let Ok(mut model) = doc.frame_tooltips.lock() {
+        model.clear();
+        for (x, y, w, h, frame_index) in &grid.grid_cells {
+            let Some(index) = frame_index else {
+                continue;
+            };
+            let Some(frame) = doc.frames.get(*index) else {
+                continue;
+            };
+            let text = if frame.hint.is_empty() {
+                frame.caption.clone()
+            } else {
+                format!("{}: {}", frame.caption, frame.hint)
+            };
+            model.push((*x, *y, *w, *h, text));
+        }
+    }
     doc.frame_rows = grid.rows;
     doc.frame_col_steps = grid.col_steps;
     doc.frame_col_groups = grid.col_groups;
@@ -2075,104 +2151,6 @@ fn frame_irect(rect: SheetRect) -> IRect {
     )
 }
 
-fn npc_pose(role: SheetRole) -> (Direction, NpcAction, u8) {
-    let SheetRole::Npc { offset, front, .. } = role else {
-        return (Direction::Down, NpcAction::Stand, 0);
-    };
-    let direction = if front {
-        Direction::Down
-    } else {
-        Direction::Left
-    };
-    match offset {
-        0 => (direction, NpcAction::Stand, 0),
-        1 => (direction, NpcAction::Stand, 1),
-        4..=7 => (direction, NpcAction::Walk, (offset - 4) as u8),
-        8..=11 => (direction, NpcAction::Walk, (offset - 8) as u8),
-        12 | 14 => (direction, NpcAction::Attack, 0),
-        13 | 15 => (direction, NpcAction::Attack, 1),
-        16 | 17 => (direction, NpcAction::AltAttack, 0),
-        _ => (direction, NpcAction::Stand, 0),
-    }
-}
-
-fn paperdoll_pose(kind: SheetKind, offset: u32) -> (Direction, CharacterAction, u8) {
-    use CharacterAction::{Attack, Cast, Ranged, SitChair, SitFloor, Stand, Walk};
-    use Direction::{Down, Left};
-    match kind {
-        SheetKind::Hair => match offset % 4 {
-            2 | 3 => (Left, Stand, 0),
-            _ => (Down, Stand, 0),
-        },
-        SheetKind::Hat => match offset {
-            2 => (Left, Stand, 0),
-            _ => (Down, Stand, 0),
-        },
-        SheetKind::Boots => match offset {
-            0 => (Down, Stand, 0),
-            1 => (Left, Stand, 0),
-            2..=5 => (Down, Walk, (offset - 2) as u8),
-            6..=9 => (Left, Walk, (offset - 6) as u8),
-            10 => (Down, Attack, 1),
-            11 => (Left, Attack, 1),
-            12 => (Down, SitChair, 0),
-            13 => (Left, SitChair, 0),
-            14 => (Down, SitFloor, 0),
-            15 => (Left, SitFloor, 0),
-            _ => (Down, Stand, 0),
-        },
-        SheetKind::Armor => match offset {
-            0 => (Down, Stand, 0),
-            1 => (Left, Stand, 0),
-            2..=5 => (Down, Walk, (offset - 2) as u8),
-            6..=9 => (Left, Walk, (offset - 6) as u8),
-            10 => (Down, Cast, 0),
-            11 => (Left, Cast, 0),
-            12 => (Down, Attack, 0),
-            13 => (Down, Attack, 1),
-            14 => (Left, Attack, 0),
-            15 => (Left, Attack, 1),
-            16 => (Down, SitChair, 0),
-            17 => (Left, SitChair, 0),
-            18 => (Down, SitFloor, 0),
-            19 => (Left, SitFloor, 0),
-            20 => (Down, Ranged, 1),
-            21 => (Left, Ranged, 1),
-            _ => (Down, Stand, 0),
-        },
-        SheetKind::Weapon => match offset {
-            0 => (Down, Stand, 0),
-            1 => (Left, Stand, 0),
-            2..=5 => (Down, Walk, (offset - 2) as u8),
-            6..=9 => (Left, Walk, (offset - 6) as u8),
-            10 => (Down, Cast, 0),
-            11 => (Left, Cast, 0),
-            12 => (Down, Attack, 0),
-            13 => (Down, Attack, 1),
-            14 => (Left, Attack, 0),
-            15 => (Left, Attack, 1),
-            16 => (Down, Attack, 1),
-            17 => (Down, Ranged, 1),
-            18 => (Left, Ranged, 1),
-            _ => (Down, Stand, 0),
-        },
-        SheetKind::Shield => match offset {
-            0 => (Down, Stand, 0),
-            1 => (Left, Stand, 0),
-            2..=5 => (Down, Walk, (offset - 2) as u8),
-            6..=9 => (Left, Walk, (offset - 6) as u8),
-            10 => (Down, Cast, 0),
-            11 => (Left, Cast, 0),
-            12 => (Down, Attack, 0),
-            13 => (Down, Attack, 1),
-            14 => (Left, Attack, 0),
-            15 => (Left, Attack, 1),
-            _ => (Down, Stand, 0),
-        },
-        _ => (Down, Stand, 0),
-    }
-}
-
 pub(crate) fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Option<ClientSubject> {
     let frame = doc.frames.get(doc.current_frame)?;
     let file = doc.file.as_str();
@@ -2206,100 +2184,74 @@ pub(crate) fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Optio
     let layout = gfx_lib::library_info(file)?.layout;
     let playing = doc.client_state.playing;
     let clock = doc.client_state.clock;
+    let info = gfx_frames::frame_info(frame.role, doc.entry_id);
+    match info.mode {
+        FrameMode::Unused | FrameMode::Picture | FrameMode::MapItemIcon => {
+            return Some(ClientSubject::Picture {
+                file: file.to_owned(),
+                resource: frame.resource,
+                src_rect,
+            });
+        }
+        _ => {}
+    }
     match layout {
         LibraryLayout::Sheets(SheetKind::Npc) => {
-            let (base_direction, action, mut step) = npc_pose(frame.role);
-            let direction = doc.client_state.effective_direction(base_direction);
+            let direction = doc
+                .client_state
+                .effective_direction(frame_direction(info.facing));
             let graphic = i64::from(doc.entry_id);
-            if playing {
-                step = match action {
-                    NpcAction::Stand => {
-                        let tables = doc.bitmap_source.client_tables();
-                        let idle = eostudio_render::npc_graphic_info_with(&tables, graphic)
-                            .is_some_and(|info| info.idle_animation);
-                        clock.npc_idle_frame(idle)
-                    }
-                    NpcAction::Walk | NpcAction::Attack | NpcAction::AltAttack => {
-                        (clock.animate_passes() % 4) as u8
-                    }
-                };
-            }
+            let tables = doc.bitmap_source.client_tables();
+            let idle = eostudio_render::npc_graphic_info_with(&tables, graphic)
+                .is_some_and(|row| row.idle_animation);
+            let step = gfx_frames::preview_npc_step(
+                info.action,
+                info.step,
+                playing,
+                clock.animate_passes(),
+                idle,
+            );
             Some(ClientSubject::Npc {
                 graphic,
                 direction,
-                action,
+                action: frame_npc_action(info.action),
                 frame: step,
             })
         }
         LibraryLayout::CharacterBodies => {
-            let role = frame.role;
-            let (skin, gender, direction, action, step) = match role {
-                SheetRole::Body {
-                    action,
-                    skin,
-                    gender,
-                    facing,
-                    frame: step,
-                } => {
-                    use eostudio_core::gfx_sheet::BodyAction;
-                    let direction = if facing == 0 {
-                        Direction::Down
-                    } else {
-                        Direction::Left
-                    };
-                    let gender = if gender == 0 {
-                        Gender::Female
-                    } else {
-                        Gender::Male
-                    };
-                    let (action, step) = match action {
-                        BodyAction::Stand => (CharacterAction::Stand, 0),
-                        BodyAction::Walk => (CharacterAction::Walk, step),
-                        BodyAction::Attack => (CharacterAction::Attack, step),
-                        BodyAction::Cast => (CharacterAction::Cast, 0),
-                        BodyAction::ChairSit => (CharacterAction::SitChair, 0),
-                        BodyAction::FloorSit => (CharacterAction::SitFloor, 0),
-                        BodyAction::Ranged => (CharacterAction::Ranged, 1),
-                        BodyAction::Face | BodyAction::Kind => (CharacterAction::Stand, 0),
-                    };
-                    (skin, gender, direction, action, step)
-                }
-                _ => (
-                    doc.entry_id,
-                    Gender::Female,
-                    Direction::Down,
-                    CharacterAction::Stand,
-                    0,
-                ),
+            let (skin, gender) = match frame.role {
+                SheetRole::Body { skin, gender, .. } => (skin, gender),
+                _ => (doc.entry_id, 0),
             };
-            let direction = doc.client_state.effective_direction(direction);
-            let step = if playing {
-                match action {
-                    CharacterAction::Walk
-                    | CharacterAction::Attack
-                    | CharacterAction::Cast
-                    | CharacterAction::Ranged => (clock.animate_passes() % 4) as u8,
-                    CharacterAction::Stand
-                    | CharacterAction::SitFloor
-                    | CharacterAction::SitChair => step,
-                }
+            let gender = if gender == 0 {
+                Gender::Female
             } else {
-                step
+                Gender::Male
             };
+            let direction = doc
+                .client_state
+                .effective_direction(frame_direction(info.facing));
+            let step = gfx_frames::preview_character_step(
+                info.action,
+                info.step,
+                playing,
+                clock.animate_passes(),
+            );
             Some(ClientSubject::Body {
                 skin,
                 gender,
                 direction,
-                action,
+                action: frame_character_action(info.action),
                 frame: step,
+                weapon: info.weapon,
             })
         }
         LibraryLayout::Sheets(SheetKind::MapItem) => Some(ClientSubject::GroundItem {
             graphic: i64::from(doc.entry_id),
         }),
         LibraryLayout::Sheets(SheetKind::Effect) => {
-            let mut effect_frame = match frame.role {
-                SheetRole::Effect { frame, .. } => frame,
+            let mut effect_frame = match info.mode {
+                FrameMode::Effect { frame } => frame,
                 _ => 0,
             };
             let graphic = i64::from(doc.entry_id);
@@ -2321,35 +2273,33 @@ pub(crate) fn client_subject(doc: &GfxPaintDocument, project: &Project) -> Optio
             })
         }
         LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
-            let offset = match frame.role {
-                SheetRole::Paperdoll { offset, .. } => offset,
-                _ => 0,
-            };
-            let (base_direction, action, mut step) = paperdoll_pose(kind, offset);
-            let direction = doc.client_state.effective_direction(base_direction);
-            if playing {
-                step = match action {
-                    CharacterAction::Walk
-                    | CharacterAction::Attack
-                    | CharacterAction::Cast
-                    | CharacterAction::Ranged => (clock.animate_passes() % 4) as u8,
-                    CharacterAction::Stand
-                    | CharacterAction::SitFloor
-                    | CharacterAction::SitChair => step,
-                };
-            }
+            let direction = doc
+                .client_state
+                .effective_direction(frame_direction(info.facing));
+            let step = gfx_frames::preview_character_step(
+                info.action,
+                info.step,
+                playing,
+                clock.animate_passes(),
+            );
             let gender = if gfx_lib::paperdoll_is_male(file) {
                 Gender::Male
             } else {
                 Gender::Female
             };
+            let offset = match frame.role {
+                SheetRole::Paperdoll { offset, .. } => offset,
+                _ => 0,
+            };
             Some(ClientSubject::Paperdoll {
                 kind,
                 value: doc.entry_id,
+                offset,
                 gender,
                 direction,
-                action,
+                action: frame_character_action(info.action),
                 frame: step,
+                weapon: info.weapon,
             })
         }
         _ => Some(ClientSubject::Picture {
@@ -3089,6 +3039,7 @@ impl PaintFrame {
             slice: self.slice,
             rect: self.rect,
             caption: self.caption.clone(),
+            hint: self.hint.clone(),
             role: self.role,
             thumb: None,
             view: self.view.clone(),
@@ -3151,6 +3102,7 @@ pub fn reload_paint_document(
             slice: sheet_frame.slice,
             rect: sheet_frame.rect,
             caption: sheet_frame.caption,
+            hint: sheet_frame.hint,
             role: sheet_frame.role,
             thumb,
             view,
@@ -3765,9 +3717,22 @@ pub fn build_gfx_paint_document(
     );
     let frame_mouse_key = doc_key.clone();
     let frame_key_key = doc_key.clone();
+    let frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let tip_model = frame_tooltips.clone();
     let frame_canvas = ui.add(
         frame_scroll,
         Canvas::new()
+            .on_tooltip(move |point| {
+                let model = tip_model.lock().ok()?;
+                let (_, _, _, _, text) = model.iter().find(|(x, y, w, h, _)| {
+                    point.x >= *x
+                        && point.y >= *y
+                        && point.x < x.saturating_add(*w)
+                        && point.y < y.saturating_add(*h)
+                })?;
+                Some(bevel::Tooltip::new(text.clone()))
+            })
             .focusable(true)
             .accessible_name("Frames")
             .bounds(0, 0, 400, FRAME_HEADER_H + FRAME_ROW_H + 4)
@@ -4298,6 +4263,7 @@ pub fn build_gfx_paint_document(
         frame_strip_user_height: None,
         frame_strip_initialized: false,
         pending_fit: true,
+        frame_tooltips,
         layers_label,
         colour_label,
     };

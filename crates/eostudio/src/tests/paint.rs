@@ -3052,13 +3052,13 @@ fn r3_paint_frame_grid_rows_are_directions_columns_actions_and_fit_without_scrol
     let stand_down = center("Stand Down");
     let stand_left = center("Stand Left");
     let walk_down = center("Walk Down 1");
-    let idle_down = center("Idle Down");
+    let unused = center("Not used by the game");
     assert_eq!(
         stand_down.x, stand_left.x,
         "same action is one column across directions"
     );
     assert_ne!(stand_down.y, stand_left.y, "directions are the grid rows");
-    assert_eq!(stand_down.y, idle_down.y, "Down frames share a row");
+    assert_eq!(stand_down.y, unused.y, "Down frames share a row");
     assert_eq!(stand_down.y, walk_down.y, "Walk Down frames share the row");
     assert!(
         walk_down.x > stand_down.x,
@@ -6255,6 +6255,7 @@ fn r7_client_view_draws_only_graphic_layers_and_the_subject() {
         direction: eostudio_render::Direction::Down,
         action: eostudio_render::CharacterAction::Stand,
         frame: 0,
+        weapon: eostudio_core::gfx_frames::PreviewWeapon::Any,
     };
     let outfit = source.project_outfit();
     let scene = view.build_scene(&project, &source, &subject, &outfit).scene;

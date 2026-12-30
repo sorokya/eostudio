@@ -7,6 +7,7 @@
 //! command (one undo step).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, Anchors, Bevel, Button, Canvas, ColorRole, DockHost, DockPanel, Handle, Image,
@@ -14,16 +15,14 @@ use bevel::{
     Viewport,
 };
 use eostudio_core::edit::GfxSnapshot;
-use eostudio_core::gfx_lib::{self, GfxEntry, SheetKind};
+use eostudio_core::gfx_frames::{self, FrameMode};
+use eostudio_core::gfx_lib::{self, SheetKind};
 use eostudio_core::gfx_sheet::{self, FrameFit, SheetFrame, SheetRect, SheetRole, slice_frames};
 use eostudio_core::project::{FsError, Project, ProjectError};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::encode_png;
 use eostudio_render::gpu::SceneViewport;
-use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, CharacterAction, Clock, Direction, NpcAction,
-    effect_timing_with, npc_frame_for_with,
-};
+use eostudio_render::{BitmapRef, BitmapSource, Camera, Clock, effect_timing_with};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -96,6 +95,7 @@ pub struct GfxSheetDocument {
     side_panel: Option<Handle<Panel>>,
     grid_host: Option<Handle<Panel>>,
     hint_label: Option<Handle<bevel::Label>>,
+    frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>>,
 }
 
 /// Toolbar button handles of a frame-grid document.
@@ -473,6 +473,20 @@ fn update_buttons(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
 fn update_geometry(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument) {
     let (cols, rects, content) = grid_geometry(ui, &doc.frames, doc.zoom, doc.grid_size);
     doc.columns = cols;
+    if let Ok(mut model) = doc.frame_tooltips.lock() {
+        model.clear();
+        for (index, (x, y, w, h)) in rects.iter().enumerate() {
+            let Some(frame) = doc.frames.get(index) else {
+                continue;
+            };
+            let text = if frame.hint.is_empty() {
+                frame.caption.clone()
+            } else {
+                format!("{}: {}", frame.caption, frame.hint)
+            };
+            model.push((*x, *y, *w, *h, text));
+        }
+    }
     doc.cell_rects = rects;
     doc.content_size = content;
     let canvas = doc.canvas;
@@ -537,195 +551,36 @@ fn effect_frame_value(
     (doc.clock.animate_passes() % frames) as u32
 }
 
-fn preview_spec(
-    doc: &GfxSheetDocument,
-    tables: &eostudio_core::client_tables::ClientTables,
-) -> (Direction, NpcAction, CharacterAction, u8, bool, bool) {
+fn refresh_preview(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, source: &AppBitmapSource) {
     let index = doc
         .current
         .filter(|index| *index < doc.frames.len())
         .or_else(|| (!doc.frames.is_empty()).then_some(0));
-    let role = index
-        .and_then(|index| doc.frames.get(index))
-        .map(|frame| frame.role)
-        .unwrap_or(SheetRole::Generic);
-    let passes = doc.clock.animate_passes();
-    let animated_step = if doc.animate { (passes % 4) as u8 } else { 0 };
-    match role {
-        SheetRole::Npc { front, offset, .. } => {
-            let direction = if front {
-                Direction::Down
-            } else {
-                Direction::Left
-            };
-            let action = match offset {
-                0..=3 => NpcAction::Stand,
-                4..=11 => NpcAction::Walk,
-                12..=15 => NpcAction::Attack,
-                _ => NpcAction::AltAttack,
-            };
-            let frame = match action {
-                NpcAction::Stand => {
-                    npc_frame_for_with(doc.clock, tables, i64::from(doc.entry_id), action, 0)
-                        .unwrap_or(0)
-                }
-                _ => animated_step,
-            };
-            (
-                direction,
-                action,
-                CharacterAction::Stand,
-                frame,
-                false,
-                false,
-            )
-        }
-        SheetRole::Paperdoll { kind, offset } => {
-            let direction = if offset % 2 == 0 || matches!(offset, 0 | 2..=9) {
-                if matches!(offset, 1 | 6..=9 | 11 | 14 | 15 | 17 | 19 | 21) {
-                    Direction::Left
-                } else {
-                    Direction::Down
-                }
-            } else {
-                Direction::Left
-            };
-            let (action, frame) = match kind {
-                SheetKind::Hair => (CharacterAction::Stand, 0),
-                _ => match offset {
-                    2..=9 => (
-                        CharacterAction::Walk,
-                        if doc.animate {
-                            animated_step
-                        } else {
-                            ((offset.saturating_sub(2)) % 4) as u8
-                        },
-                    ),
-                    10 | 11 => (
-                        CharacterAction::Cast,
-                        if doc.animate { animated_step } else { 0 },
-                    ),
-                    12..=15 => {
-                        let step = if offset == 12 || offset == 14 { 0 } else { 1 };
-                        (
-                            CharacterAction::Attack,
-                            if doc.animate { animated_step } else { step },
-                        )
-                    }
-                    16 if kind == SheetKind::Armor => (CharacterAction::SitChair, 0),
-                    17 if kind == SheetKind::Armor => (CharacterAction::SitChair, 0),
-                    18 if kind == SheetKind::Armor => (CharacterAction::SitFloor, 0),
-                    19 if kind == SheetKind::Armor => (CharacterAction::SitFloor, 0),
-                    16 => (
-                        CharacterAction::Attack,
-                        if doc.animate { animated_step } else { 1 },
-                    ),
-                    17 | 18 | 20 | 21 => (
-                        CharacterAction::Ranged,
-                        if doc.animate { animated_step } else { 0 },
-                    ),
-                    _ => (CharacterAction::Stand, 0),
-                },
-            };
-            (direction, NpcAction::Stand, action, frame, false, false)
-        }
-        SheetRole::Body {
-            action,
-            gender,
-            facing,
-            ..
-        } => {
-            let direction = if facing == 0 {
-                Direction::Down
-            } else {
-                Direction::Left
-            };
-            let (character_action, frame) = match action {
-                gfx_sheet::BodyAction::Walk => (
-                    CharacterAction::Walk,
-                    if doc.animate { animated_step } else { 0 },
-                ),
-                gfx_sheet::BodyAction::Attack => (
-                    CharacterAction::Attack,
-                    if doc.animate { animated_step } else { 0 },
-                ),
-                gfx_sheet::BodyAction::Cast => (
-                    CharacterAction::Cast,
-                    if doc.animate { animated_step } else { 0 },
-                ),
-                gfx_sheet::BodyAction::ChairSit => (CharacterAction::SitChair, 0),
-                gfx_sheet::BodyAction::FloorSit => (CharacterAction::SitFloor, 0),
-                gfx_sheet::BodyAction::Ranged => (
-                    CharacterAction::Ranged,
-                    if doc.animate { animated_step } else { 0 },
-                ),
-                gfx_sheet::BodyAction::Stand
-                | gfx_sheet::BodyAction::Face
-                | gfx_sheet::BodyAction::Kind => (CharacterAction::Stand, 0),
-            };
-            (
-                direction,
-                NpcAction::Stand,
-                character_action,
-                frame,
-                gender == 1,
-                false,
-            )
-        }
-        SheetRole::SpellIcon { frame } => (
-            Direction::Down,
-            NpcAction::Stand,
-            CharacterAction::Stand,
-            0,
-            false,
-            frame == 1,
-        ),
-        _ => (
-            Direction::Down,
-            NpcAction::Stand,
-            CharacterAction::Stand,
-            0,
-            false,
-            false,
-        ),
-    }
-}
-
-fn refresh_preview(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, source: &AppBitmapSource) {
-    let entry = GfxEntry {
-        id: doc.entry_id,
-        resources: if GfxDocKind::for_library(&doc.file) == GfxDocKind::Bodies {
-            Vec::new()
-        } else {
-            doc.entry_resources.clone()
-        },
-    };
-    let kind = GfxDocKind::for_library(&doc.file);
+    let frame = index.and_then(|index| doc.frames.get(index));
+    let role = frame.map(|frame| frame.role).unwrap_or(SheetRole::Generic);
+    let info = gfx_frames::frame_info(role, doc.entry_id);
     let tables = source.client_tables();
-    let (direction, npc_action, character_action, frame, male, hovered) =
-        preview_spec(doc, &tables);
-    let effect_frame = if kind == GfxDocKind::Effect {
-        effect_frame_value(doc, &tables)
-    } else {
-        0
+    let effect_frame = match info.mode {
+        FrameMode::Effect { .. } if doc.animate => effect_frame_value(doc, &tables),
+        FrameMode::Effect { frame } => frame,
+        _ => 0,
     };
-    let scene = gfx_preview::entry_preview_scene(
+    let scene = gfx_preview::frame_preview_scene(
         source,
         &doc.file,
-        &entry,
-        direction,
-        npc_action,
-        character_action,
+        doc.entry_id,
         frame,
+        &info,
+        doc.animate,
+        doc.clock.animate_passes(),
         effect_frame,
         doc.iso_ground,
-        male,
-        hovered,
     )
     .unwrap_or_default();
     let camera = doc.preview_view.apply(Camera::identity());
     ui[doc.preview].renderer_mut().set_scene(scene, camera);
-    let animating = sheet_kind_animates(doc);
+    let animating = sheet_kind_animates(doc)
+        && matches!(info.mode, FrameMode::Actor | FrameMode::Effect { .. });
     if ui[doc.preview].is_animating() != animating {
         ui[doc.preview].set_animating(animating);
     }
@@ -1078,9 +933,22 @@ pub fn build_gfx_sheet_document(
     let mouse_key = doc_key.clone();
     let key_key = doc_key.clone();
     let drop_key = doc_key.clone();
+    let frame_tooltips: Arc<Mutex<Vec<(i32, i32, i32, i32, String)>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let tip_model = frame_tooltips.clone();
     let canvas = ui.add(
         scroll,
         Canvas::new()
+            .on_tooltip(move |point| {
+                let model = tip_model.lock().ok()?;
+                let (_, _, _, _, text) = model.iter().find(|(x, y, w, h, _)| {
+                    point.x >= *x
+                        && point.y >= *y
+                        && point.x < x.saturating_add(*w)
+                        && point.y < y.saturating_add(*h)
+                })?;
+                Some(bevel::Tooltip::new(text.clone()))
+            })
             .focusable(true)
             .accessible_name("Frame grid")
             .accessible_description(format!(
@@ -1241,6 +1109,7 @@ pub fn build_gfx_sheet_document(
         side_panel: Some(side_panel),
         grid_host: Some(grid_host),
         hint_label: Some(hint_label),
+        frame_tooltips,
     };
     reload_sheet_document(ui, &mut document, project, source);
     (panel, document)
@@ -1707,15 +1576,22 @@ impl App {
                         None => None,
                         Some(_) => Some(
                             match hovered.and_then(|index| sheet_doc.frames.get(index)) {
-                                Some(frame) => format!(
-                                    "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} px \u{00b7} {} selects more",
-                                    hovered.unwrap_or(0) + 1,
-                                    sheet_doc.frames.len(),
-                                    frame.caption,
-                                    frame.rect.width,
-                                    frame.rect.height,
-                                    crate::shortcuts::command_plus("click"),
-                                ),
+                                Some(frame) => {
+                                    let mut text = format!(
+                                        "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} px \u{00b7} {} selects more",
+                                        hovered.unwrap_or(0) + 1,
+                                        sheet_doc.frames.len(),
+                                        frame.caption,
+                                        frame.rect.width,
+                                        frame.rect.height,
+                                        crate::shortcuts::command_plus("click"),
+                                    );
+                                    if !frame.hint.is_empty() {
+                                        text.push_str(" \u{00b7} ");
+                                        text.push_str(&frame.hint);
+                                    }
+                                    text
+                                }
                                 None => format!(
                                     "Arrow keys select frames \u{00b7} {} selects more \u{00b7} {} zooms",
                                     crate::shortcuts::command_plus("click"),

@@ -2671,6 +2671,7 @@ fn ensure_map_cache(
         direction: Direction::Down,
         action: CharacterAction::Stand,
         frame: 0,
+        weapon: eostudio_core::gfx_frames::PreviewWeapon::Any,
     };
     let built = view.build_scene(project, source, &subject, &outfit);
     let pixels = eostudio_render::rasterise(
