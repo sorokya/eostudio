@@ -354,31 +354,21 @@ fn lock_file_is_free(lock_path: &Path) -> bool {
 }
 
 /// Validates a recovery item path: must be a project-relative, slash-separated
-/// path with no parent traversal, drive prefix or internal folders.
+/// path with no parent traversal, drive prefix, reserved device or internal
+/// folders.
 fn safe_relative_path(path: &str) -> Option<String> {
-    if path.is_empty()
-        || path.len() > 1024
-        || path.starts_with('/')
-        || path.contains('\\')
-        || path.contains(':')
-        || path.contains('\0')
+    if path.len() > 1024 {
+        return None;
+    }
+    eostudio_core::project::validate_relative_path(path).ok()?;
+    let lowered = |part: &str| part.to_ascii_lowercase();
+    if path
+        .split('/')
+        .any(|part| lowered(part) == ".eostudio" || is_temp_file_name(part))
     {
         return None;
     }
-    let mut parts = Vec::new();
-    for part in path.split('/') {
-        if part.is_empty()
-            || part == "."
-            || part == ".."
-            || part == ".git"
-            || part == ".eostudio"
-            || is_temp_file_name(part)
-        {
-            return None;
-        }
-        parts.push(part);
-    }
-    Some(parts.join("/"))
+    Some(path.to_owned())
 }
 
 /// Reads one complete snapshot folder, validating every item payload and path.

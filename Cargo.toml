@@ -36,6 +36,7 @@ png = "0.18"
 anyhow = "1"
 zip = "8"
 gix = { version = "0.90", default-features = false, features = ["status", "index", "revision", "worktree-mutation", "sha1"] }
+sha2 = "0.11"
 bevel = { path = "../bevel/crates/bevel" }
 
 # Optimise workspace crates in the test profile: the app test suite is render/CPU heavy and

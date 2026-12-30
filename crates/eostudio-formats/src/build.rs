@@ -8,7 +8,10 @@ use std::fmt;
 use eostudio_core::idlock::{IdMapping, IdPolicy};
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
-use eostudio_core::project::{Fs, FsError, Project, ProjectError, Target, TargetFormat};
+use eostudio_core::project::{
+    Fs, FsError, OutputError, OutputFile, Project, ProjectError, Target, TargetFormat,
+    write_output_files,
+};
 use eostudio_core::validate::{self, Problem, Severity};
 use thiserror::Error;
 
@@ -134,6 +137,8 @@ pub enum BuildError {
     Deep(#[from] Box<DeepError>),
     #[error("saving project after build failed: {0}")]
     Project(#[from] Box<ProjectError>),
+    #[error("{0}")]
+    Output(#[from] OutputError),
 }
 
 fn trim_trailing_separators(path: &str) -> &str {
@@ -375,20 +380,32 @@ pub fn run_export(
     files.sort_by(|left, right| left.path.cmp(&right.path));
 
     let output_dir = resolve_output_dir(options.project_root, &target.output);
-    let mut changed_files = 0usize;
-    for file in &files {
-        let path = join_path(&output_dir, &file.path);
-        if let Some((parent, _)) = path.rsplit_once('/')
-            && !parent.is_empty()
-        {
-            options.fs.create_dir_all(parent)?;
-        }
-        let unchanged = matches!(options.fs.read(&path), Ok(existing) if existing == file.bytes);
-        if !unchanged {
-            changed_files += 1;
-        }
-        options.fs.write_bulk(&path, &file.bytes)?;
-    }
+    let scope = match target.format {
+        TargetFormat::Vanilla => "server",
+        TargetFormat::Client => "client",
+        TargetFormat::Eoserv => "eoserv",
+        TargetFormat::Deep => "deep",
+    };
+    let sources: Vec<Option<String>> = files
+        .iter()
+        .map(|file| {
+            let key = format!("{scope}/{}", file.path);
+            project
+                .passthrough
+                .contains_key(&key)
+                .then(|| format!("passthrough/{key}"))
+        })
+        .collect();
+    let outputs: Vec<OutputFile<'_>> = files
+        .iter()
+        .zip(&sources)
+        .map(|(file, source)| OutputFile {
+            path: &file.path,
+            bytes: &file.bytes,
+            source: source.as_deref(),
+        })
+        .collect();
+    let changed_files = write_output_files(options.fs, &output_dir, &outputs)?;
 
     Ok(BuildResult {
         format: target.format,

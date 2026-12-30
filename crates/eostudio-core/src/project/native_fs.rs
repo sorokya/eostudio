@@ -11,14 +11,15 @@
 //! message.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::fs::{DirEntry, Fs, FsError, TEMP_FILE_PREFIX};
+use super::fs::{DirEntry, Fs, FsError, LinkStatus, TEMP_FILE_PREFIX};
 
 /// A filesystem backed by `std::fs`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -162,6 +163,201 @@ fn sync_file(path: &Path) -> std::io::Result<()> {
     OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        metadata.file_type().is_symlink()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            Component::RootDir => out.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _ = out.pop();
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    }
+}
+
+/// Resolves an output folder path. The output folder itself may be a link the
+/// user chose, so existing ancestors (including the folder) are followed.
+pub(crate) fn canonicalize_or_normalize(path: &Path) -> PathBuf {
+    if let Ok(resolved) = std::fs::canonicalize(path) {
+        return resolved;
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let normalized = lexical_normalize(&absolute);
+    let mut existing = normalized.clone();
+    let mut suffix: Vec<OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(OsString::from) else {
+            break;
+        };
+        suffix.push(name);
+        if !existing.pop() {
+            break;
+        }
+    }
+    let mut out = std::fs::canonicalize(&existing).unwrap_or(existing);
+    for part in suffix.iter().rev() {
+        out.push(part);
+    }
+    out
+}
+
+fn path_is_within(root: &Path, path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let root = root.to_string_lossy().replace('/', "\\").to_lowercase();
+        let path = path.to_string_lossy().replace('/', "\\").to_lowercase();
+        let root = root.trim_end_matches('\\');
+        path == root
+            || path
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.starts_with('\\'))
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(root)
+    }
+}
+
+fn resolve_reparse_target(path: &Path) -> Option<PathBuf> {
+    if let Ok(resolved) = std::fs::canonicalize(path) {
+        return Some(resolved);
+    }
+    let link = std::fs::read_link(path).ok()?;
+    let joined = if link.is_absolute() {
+        link
+    } else {
+        path.parent()
+            .map_or(link.clone(), |parent| parent.join(&link))
+    };
+    Some(canonicalize_or_normalize(&joined))
+}
+
+fn output_link_error(label: &str) -> FsError {
+    FsError::other(
+        label,
+        "the link in the output folder leads outside it and was not followed",
+    )
+}
+
+fn resolve_output_path(root: &str, relative: &str) -> Result<PathBuf, FsError> {
+    let canonical_root = canonicalize_or_normalize(Path::new(root));
+    if relative.is_empty() {
+        return Ok(canonical_root);
+    }
+    let parts: Vec<&str> = relative.split('/').collect();
+    let mut current = canonical_root.clone();
+    for (index, part) in parts.iter().enumerate() {
+        let next = current.join(part);
+        match std::fs::symlink_metadata(&next) {
+            Ok(metadata) => {
+                if is_reparse_point(&metadata) {
+                    let target = match std::fs::canonicalize(&next) {
+                        Ok(resolved) => resolved,
+                        Err(_) => match std::fs::read_link(&next) {
+                            Ok(link) => {
+                                let joined = if link.is_absolute() {
+                                    link
+                                } else {
+                                    next.parent()
+                                        .map_or(link.clone(), |parent| parent.join(&link))
+                                };
+                                canonicalize_or_normalize(&joined)
+                            }
+                            Err(error) => return Err(map_error(relative, error)),
+                        },
+                    };
+                    if !path_is_within(&canonical_root, &target) {
+                        return Err(output_link_error(relative));
+                    }
+                    current = target;
+                } else {
+                    current = next;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                for rest in &parts[index..] {
+                    current.push(rest);
+                }
+                return Ok(current);
+            }
+            Err(error) => return Err(map_error(relative, error)),
+        }
+    }
+    Ok(current)
+}
+
+fn write_bulk_path(target: &Path, label: &str, bytes: &[u8]) -> Result<(), FsError> {
+    match OpenOptions::new().write(true).create_new(true).open(target) {
+        Ok(mut file) => file
+            .write_all(bytes)
+            .and_then(|()| file.flush())
+            .map_err(|error| map_error(label, error)),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            write_atomic_path(target, label, bytes, false)
+        }
+        Err(error) => Err(map_error(label, error)),
+    }
+}
+
+fn write_atomic_path(target: &Path, label: &str, bytes: &[u8], sync: bool) -> Result<(), FsError> {
+    let temp = temp_path(target);
+    let write_result = (|| -> std::io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file: File = options.open(&temp)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        if sync && sync_enabled() {
+            file.sync_all()?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(map_error(
+            label,
+            std::io::Error::new(error.kind(), format!("writing a temporary file: {error}")),
+        ));
+    }
+    #[cfg(unix)]
+    if let Ok(metadata) = std::fs::metadata(target) {
+        let _ = std::fs::set_permissions(&temp, metadata.permissions());
+    }
+    if let Err(error) = replace_with_retries(&temp, target, label) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(())
+}
+
 impl Fs for NativeFs {
     fn read(&self, path: &str) -> Result<Vec<u8>, FsError> {
         std::fs::read(Path::new(path)).map_err(|error| map_error(path, error))
@@ -177,16 +373,7 @@ impl Fs for NativeFs {
         // partial new file, but the new project or build output is incomplete
         // and is thrown away and redone. Existing files still take the atomic
         // temp-file replace path.
-        match OpenOptions::new().write(true).create_new(true).open(path) {
-            Ok(mut file) => file
-                .write_all(bytes)
-                .and_then(|()| file.flush())
-                .map_err(|error| map_error(path, error)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                write_atomic(path, bytes, false)
-            }
-            Err(error) => Err(map_error(path, error)),
-        }
+        write_bulk_path(Path::new(path), path, bytes)
     }
 
     fn write_many(&self, writes: &[(&str, &[u8])]) -> Vec<Result<(), FsError>> {
@@ -330,10 +517,21 @@ impl Fs for NativeFs {
         for entry in entries {
             let entry = entry.map_err(|error| map_error(path, error))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            let metadata = entry.metadata().map_err(|error| map_error(path, error))?;
+            let link_metadata =
+                std::fs::symlink_metadata(entry.path()).map_err(|error| map_error(path, error))?;
+            let is_link = is_reparse_point(&link_metadata);
+            let is_dir = if is_link {
+                entry
+                    .metadata()
+                    .map(|metadata| metadata.is_dir())
+                    .unwrap_or(false)
+            } else {
+                link_metadata.is_dir()
+            };
             out.push(DirEntry {
                 name,
-                is_dir: metadata.is_dir(),
+                is_dir,
+                is_link,
             });
         }
         out.sort_by(|left, right| left.name.cmp(&right.name));
@@ -346,6 +544,73 @@ impl Fs for NativeFs {
 
     fn remove_file(&self, path: &str) -> Result<(), FsError> {
         std::fs::remove_file(Path::new(path)).map_err(|error| map_error(path, error))
+    }
+
+    fn link_status(&self, root: &str, path: &str) -> Result<LinkStatus, FsError> {
+        let metadata = match std::fs::symlink_metadata(Path::new(path)) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(LinkStatus::NotLink);
+            }
+            Err(error) => return Err(map_error(path, error)),
+        };
+        if !is_reparse_point(&metadata) {
+            return Ok(LinkStatus::NotLink);
+        }
+        if self.path_outside_root(root, path)? {
+            Ok(LinkStatus::Outside)
+        } else {
+            Ok(LinkStatus::Inside)
+        }
+    }
+
+    fn path_outside_root(&self, root: &str, path: &str) -> Result<bool, FsError> {
+        let canonical_root = canonicalize_or_normalize(Path::new(root));
+        let candidate = Path::new(path);
+        let resolved = match std::fs::symlink_metadata(candidate) {
+            Ok(metadata) if is_reparse_point(&metadata) => resolve_reparse_target(candidate)
+                .unwrap_or_else(|| canonicalize_or_normalize(candidate)),
+            Ok(_) => canonicalize_or_normalize(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                canonicalize_or_normalize(candidate)
+            }
+            Err(error) => return Err(map_error(path, error)),
+        };
+        Ok(!path_is_within(&canonical_root, &resolved))
+    }
+
+    fn check_output_root(&self, root: &str) -> Result<(), FsError> {
+        let canonical = canonicalize_or_normalize(Path::new(root));
+        if super::output::contains_git_part(&canonical.to_string_lossy()) {
+            return Err(FsError::other(
+                root,
+                "The output folder cannot be inside a .git folder. Choose another folder, for example build/vanilla.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_output_path(&self, root: &str, relative: &str) -> Result<(), FsError> {
+        resolve_output_path(root, relative).map(|_| ())
+    }
+
+    fn create_output_dir_all(&self, root: &str, relative: &str) -> Result<(), FsError> {
+        if relative.is_empty() {
+            std::fs::create_dir_all(Path::new(root)).map_err(|error| map_error(root, error))
+        } else {
+            let target = resolve_output_path(root, relative)?;
+            std::fs::create_dir_all(&target).map_err(|error| map_error(relative, error))
+        }
+    }
+
+    fn read_output(&self, root: &str, relative: &str) -> Result<Vec<u8>, FsError> {
+        let target = resolve_output_path(root, relative)?;
+        std::fs::read(&target).map_err(|error| map_error(relative, error))
+    }
+
+    fn write_output_bulk(&self, root: &str, relative: &str, bytes: &[u8]) -> Result<(), FsError> {
+        let target = resolve_output_path(root, relative)?;
+        write_bulk_path(&target, relative, bytes)
     }
 
     fn remove_temp_if_stale(

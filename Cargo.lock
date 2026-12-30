@@ -758,6 +758,7 @@ version = "0.1.0"
 dependencies = [
  "eostudio-core",
  "gix",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

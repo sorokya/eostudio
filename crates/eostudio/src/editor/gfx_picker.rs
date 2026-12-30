@@ -1893,9 +1893,13 @@ impl App {
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if let Err(refusal) = eostudio_core::project::check_project_output(&project, &root, &path) {
+            self.show_gfx_error(ui, "Export failed", refusal.message());
+            return;
+        }
         let folder = Path::new(&path);
         let extension = pick.format.extension();
-        let mut count = 0usize;
+        let mut outputs = Vec::new();
         for resource in &pick.resources {
             let bytes =
                 match export_bitmap_bytes(&project, &root, &pick.file, *resource, pick.format) {
@@ -1905,16 +1909,24 @@ impl App {
                         return;
                     }
                 };
-            let target = folder.join(format!("{}-{resource}.{extension}", pick.file));
-            if let Err(error) = std::fs::write(&target, bytes) {
-                self.show_gfx_error(
-                    ui,
-                    "Export failed",
-                    &format!("Could not write {}: {error}", target.display()),
-                );
-                return;
-            }
-            count += 1;
+            outputs.push((format!("{}-{resource}.{extension}", pick.file), bytes));
+        }
+        let count = outputs.len();
+        let files: Vec<eostudio_core::project::OutputFile<'_>> = outputs
+            .iter()
+            .map(|(name, bytes)| eostudio_core::project::OutputFile::new(name, bytes.as_slice()))
+            .collect();
+        if let Err(error) = eostudio_core::project::write_output_files(
+            &eostudio_core::project::NativeFs,
+            &path,
+            &files,
+        ) {
+            self.show_gfx_error(
+                ui,
+                "Export failed",
+                &format!("Could not write to {}: {error}", folder.display()),
+            );
+            return;
         }
         let display = project.gfx_display_name(&pick.file);
         let bitmaps = if count == 1 { "bitmap" } else { "bitmaps" };

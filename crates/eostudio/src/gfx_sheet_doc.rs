@@ -2481,6 +2481,10 @@ impl App {
             .as_ref()
             .map(|open| open.path.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if let Err(refusal) = eostudio_core::project::check_project_output(&project, &root, path) {
+            self.show_sheet_error(ui, refusal.message());
+            return;
+        }
         let folder = std::path::Path::new(path);
         match purpose {
             GfxSheetFolderPurpose::Frames { doc, frames } => {
@@ -2489,7 +2493,7 @@ impl App {
                 };
                 let file = sheet_doc.file.clone();
                 let entry_id = sheet_doc.entry_id;
-                let mut written = 0usize;
+                let mut outputs = Vec::new();
                 for index in frames {
                     let Some(frame) = sheet_doc.frames.get(index) else {
                         continue;
@@ -2520,16 +2524,25 @@ impl App {
                             return;
                         }
                     };
-                    let target =
-                        folder.join(format!("{file}-{entry_id}-frame{:02}.png", index + 1));
-                    if let Err(error) = std::fs::write(&target, png) {
-                        self.show_sheet_error(
-                            ui,
-                            &format!("Could not write {}: {error}", target.display()),
-                        );
-                        return;
-                    }
-                    written += 1;
+                    outputs.push((format!("{file}-{entry_id}-frame{:02}.png", index + 1), png));
+                }
+                let written = outputs.len();
+                let files: Vec<eostudio_core::project::OutputFile<'_>> = outputs
+                    .iter()
+                    .map(|(name, png)| {
+                        eostudio_core::project::OutputFile::new(name, png.as_slice())
+                    })
+                    .collect();
+                if let Err(error) = eostudio_core::project::write_output_files(
+                    &eostudio_core::project::NativeFs,
+                    path,
+                    &files,
+                ) {
+                    self.show_sheet_error(
+                        ui,
+                        &format!("Could not write to {}: {error}", folder.display()),
+                    );
+                    return;
                 }
                 let title = display::gfx_sheet_title(Some(&project), &file, entry_id);
                 let frames_word = if written == 1 { "frame" } else { "frames" };

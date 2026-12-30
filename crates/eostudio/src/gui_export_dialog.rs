@@ -2,7 +2,6 @@
 //! previews and output folder, remembered per project.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,7 +10,9 @@ use bevel::{
     Label, ModalResult, TextColor, Ui,
 };
 use eostudio_core::gui::GuiData;
-use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::project::{
+    NativeFs, OutputFile, Project, check_project_output, write_output_files,
+};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_formats::gui_export::model::{ExportPicture, used_sprites};
 use eostudio_formats::gui_export::pictures::FigureImages;
@@ -408,6 +409,18 @@ impl App {
             }
             return;
         }
+        if let Some(open) = self.open.as_ref() {
+            let root = open.path.to_string_lossy();
+            if let Err(refusal) = check_project_output(&open.project, &root, &output) {
+                let message = refusal.message().to_owned();
+                if let Some(dialog) = self.gui_export_dialog.as_mut() {
+                    dialog.last_error = message.clone();
+                    update_dialog(ui, dialog);
+                }
+                status::set_message(ui, self.status, message);
+                return;
+            }
+        }
         let bitmap_source = self.bitmaps.clone();
         let rendered = {
             let Some(open) = self.open.as_ref() else {
@@ -463,22 +476,13 @@ impl App {
             }
         };
         let folder = Path::new(&output);
-        let mut write_error = None;
-        for (relative, bytes) in &rendered.files {
-            let path = folder.join(relative);
-            let result = path
-                .parent()
-                .map_or(Ok(()), fs::create_dir_all)
-                .and_then(|_| fs::write(&path, bytes));
-            if let Err(error) = result {
-                write_error = Some(format!("Could not write {}: {error}", path.display()));
-                break;
-            }
-        }
-        if let Err(error) = fs::create_dir_all(folder) {
-            write_error = Some(format!("Could not create {}: {error}", folder.display()));
-        }
-        if let Some(message) = write_error {
+        let outputs: Vec<OutputFile<'_>> = rendered
+            .files
+            .iter()
+            .map(|(relative, bytes)| OutputFile::new(relative, bytes))
+            .collect();
+        if let Err(error) = write_output_files(&NativeFs, &output, &outputs) {
+            let message = format!("Could not write to {}: {error}", folder.display());
             if let Some(dialog) = self.gui_export_dialog.as_mut() {
                 dialog.last_error = message.clone();
                 update_dialog(ui, dialog);

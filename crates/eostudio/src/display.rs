@@ -3078,7 +3078,22 @@ pub fn recent_project_name(path: &str) -> String {
     } else {
         path_ref.join(eostudio_core::project::MANIFEST_FILE)
     };
-    if let Ok(text) = std::fs::read_to_string(manifest_path)
+    let manifest_root = if path_ref.is_file() {
+        path_ref
+            .parent()
+            .unwrap_or(path_ref)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        path_ref.to_string_lossy().into_owned()
+    };
+    let manifest_outside = eostudio_core::project::path_is_outside(
+        &eostudio_core::project::NativeFs,
+        &manifest_root,
+        &manifest_path.to_string_lossy(),
+    );
+    if !manifest_outside
+        && let Ok(text) = std::fs::read_to_string(manifest_path)
         && let Ok(value) = toml::from_str::<toml::Value>(&text)
         && let Some(name) = value
             .get("name")

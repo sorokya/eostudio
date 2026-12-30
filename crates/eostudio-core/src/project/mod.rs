@@ -23,9 +23,13 @@
 pub mod build_merge;
 pub mod fs;
 pub mod graphics;
+pub mod links;
 pub mod manifest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_fs;
+pub mod output;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod output_scope;
 pub mod reload;
 
 pub use reload::{RecoveryRestoreItem, ReloadChange, ReloadError, ReloadReport};
@@ -55,8 +59,13 @@ use crate::text::decode_cp1252;
 use eostudio_quest::Catalog;
 
 pub use build_merge::BuildMergeReport;
-pub use fs::{DirEntry, Fs, FsError, MemoryFs, STALE_TEMP_AGE, is_temp_file_name, is_temp_path};
+pub use fs::{
+    DirEntry, Fs, FsError, LinkStatus, MemoryFs, STALE_TEMP_AGE, is_temp_file_name, is_temp_path,
+};
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
+pub use links::{
+    OUTSIDE_LINK_MESSAGE, link_is_outside, outside_link_error, path_is_outside, read_project_file,
+};
 pub use manifest::{
     BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, ServerSchema, SqlEngine,
     TARGET_GAME_VERSIONS, Target, TargetFormat, content_hash, default_targets, derive_checksum,
@@ -64,6 +73,16 @@ pub use manifest::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_fs::NativeFs;
+pub use output::{
+    OutputError, OutputFile, OutputPathError, contains_git_part, validate_relative_path,
+    write_output_files,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use output_scope::{
+    OutputFolderRefusal, OutsideOutput, OutsideOutputKind, check_output_target,
+    check_project_output, classify_output, output_folder_key, project_protected_paths,
+    resolve_output_folder,
+};
 
 pub const MANIFEST_FILE: &str = "eostudio.toml";
 pub const LOCK_FILE: &str = "ids.lock.toml";
@@ -226,6 +245,8 @@ impl BrokenFile {
     pub fn reason(&self) -> String {
         if self.merge_conflict {
             "has a merge conflict".to_owned()
+        } else if self.message.trim() == OUTSIDE_LINK_MESSAGE {
+            OUTSIDE_LINK_MESSAGE.to_owned()
         } else {
             format!("couldn't be read: {}", self.message.trim())
         }
@@ -2086,6 +2107,7 @@ impl Project {
     /// stopping the load; only a broken `eostudio.toml` or schema is fatal.
     pub fn load(fs: &dyn Fs, root: &str) -> Result<Self, ProjectError> {
         let mut temp_removed = 0usize;
+        let mut broken_files: BTreeMap<String, BrokenFile> = BTreeMap::new();
         // Only clean stale temporary files while listing folders the load
         // already visits; never walk the tree a second time and never touch a
         // recent temp file another window may still be writing.
@@ -2102,6 +2124,9 @@ impl Project {
             }
         }
         let manifest_path = join(root, MANIFEST_FILE);
+        if link_is_outside(fs, root, &manifest_path) {
+            return Err(ProjectError::Fs(outside_link_error(&manifest_path)));
+        }
         let manifest_bytes = fs.read(&manifest_path)?;
         let mut disk_baseline = BTreeMap::new();
         disk_baseline.insert(MANIFEST_FILE.to_owned(), hash_bytes(&manifest_bytes));
@@ -2112,11 +2137,20 @@ impl Project {
         let mut schema_entries: Vec<(String, String)> = Vec::new();
         let mut quest_catalog_path: Option<String> = None;
         let mut strings_schema_path: Option<String> = None;
-        if fs.exists(&schema_dir)? {
+        let schema_dir_outside = link_is_outside(fs, root, &schema_dir);
+        if schema_dir_outside {
+            broken_files.insert(SCHEMA_DIR.to_owned(), outside_link_broken(SCHEMA_DIR));
+        } else if fs.exists(&schema_dir)? {
             for entry in fs.list_dir(&schema_dir)? {
+                let path = join(&schema_dir, &entry.name);
+                if entry.is_link && link_is_outside(fs, root, &path) {
+                    let relative = format!("{SCHEMA_DIR}/{}", entry.name);
+                    broken_files.insert(relative.clone(), outside_link_broken(&relative));
+                    continue;
+                }
                 if !entry.is_dir && is_temp_file_name(&entry.name) {
                     if fs
-                        .remove_temp_if_stale(&join(&schema_dir, &entry.name), STALE_TEMP_AGE)
+                        .remove_temp_if_stale(&path, STALE_TEMP_AGE)
                         .unwrap_or(false)
                     {
                         temp_removed += 1;
@@ -2127,7 +2161,6 @@ impl Project {
                     continue;
                 }
                 let table = entry.name.trim_end_matches(".toml").to_owned();
-                let path = join(&schema_dir, &entry.name);
                 if table == "quests" {
                     // schema/quests.toml is the D37 override for the quest signature
                     // catalogue, not a record schema.
@@ -2170,7 +2203,7 @@ impl Project {
         let mut pending: Vec<(String, String, String)> = Vec::new();
         let mut sources = IndexMap::new();
         for (table, path) in schema_entries {
-            let bytes = fs.read(&path)?;
+            let bytes = read_project_file(fs, root, &path)?;
             disk_baseline.insert(format!("{SCHEMA_DIR}/{table}.toml"), hash_bytes(&bytes));
             let source = utf8(&path, &bytes)?;
             sources.insert(table.clone(), source.clone());
@@ -2265,7 +2298,7 @@ impl Project {
         }
         let mut string_schema = ClientStringSchema::default();
         if let Some(path) = strings_schema_path {
-            let bytes = fs.read(&path)?;
+            let bytes = read_project_file(fs, root, &path)?;
             disk_baseline.insert(
                 format!("{SCHEMA_DIR}/{STRINGS_SCHEMA_TABLE}.toml"),
                 hash_bytes(&bytes),
@@ -2284,8 +2317,11 @@ impl Project {
         let lock_path = join(root, LOCK_FILE);
         let mut lock_repair_notes = Vec::new();
         let mut lock_repaired = false;
-        let mut broken_files: BTreeMap<String, BrokenFile> = BTreeMap::new();
-        let lock = if fs.exists(&lock_path)? {
+        let lock_outside = link_is_outside(fs, root, &lock_path);
+        if lock_outside {
+            broken_files.insert(LOCK_FILE.to_owned(), outside_link_broken(LOCK_FILE));
+        }
+        let lock = if !lock_outside && fs.exists(&lock_path)? {
             match fs.read(&lock_path) {
                 Ok(bytes) => {
                     disk_baseline.insert(LOCK_FILE.to_owned(), hash_bytes(&bytes));
@@ -2375,13 +2411,23 @@ impl Project {
                 continue;
             }
             let dir = join(root, &schema.table);
+            if link_is_outside(fs, root, &dir) {
+                broken_files.insert(schema.table.clone(), outside_link_broken(&schema.table));
+                continue;
+            }
             if !fs.exists(&dir)? {
                 continue;
             }
             for entry in fs.list_dir(&dir)? {
+                let path = join(&dir, &entry.name);
+                if entry.is_link && link_is_outside(fs, root, &path) {
+                    let relative = format!("{}/{}", schema.table, entry.name);
+                    broken_files.insert(relative.clone(), outside_link_broken(&relative));
+                    continue;
+                }
                 if !entry.is_dir && is_temp_file_name(&entry.name) {
                     if fs
-                        .remove_temp_if_stale(&join(&dir, &entry.name), STALE_TEMP_AGE)
+                        .remove_temp_if_stale(&path, STALE_TEMP_AGE)
                         .unwrap_or(false)
                     {
                         temp_removed += 1;
@@ -2392,7 +2438,6 @@ impl Project {
                     continue;
                 }
                 let stem = entry.name.trim_end_matches(".toml");
-                let path = join(&dir, &entry.name);
                 let Ok(key) = Key::new(stem) else {
                     let relative = format!("{}/{}.toml", schema.table, stem);
                     broken_files.insert(
@@ -2421,13 +2466,23 @@ impl Project {
                 continue;
             }
             let dir = join(root, &schema.table);
+            if link_is_outside(fs, root, &dir) {
+                broken_files.insert(schema.table.clone(), outside_link_broken(&schema.table));
+                continue;
+            }
             if !fs.exists(&dir)? {
                 continue;
             }
             for entry in fs.list_dir(&dir)? {
+                let path = join(&dir, &entry.name);
+                if entry.is_link && link_is_outside(fs, root, &path) {
+                    let relative = format!("{}/{}", schema.table, entry.name);
+                    broken_files.insert(relative.clone(), outside_link_broken(&relative));
+                    continue;
+                }
                 if !entry.is_dir && is_temp_file_name(&entry.name) {
                     if fs
-                        .remove_temp_if_stale(&join(&dir, &entry.name), STALE_TEMP_AGE)
+                        .remove_temp_if_stale(&path, STALE_TEMP_AGE)
                         .unwrap_or(false)
                     {
                         temp_removed += 1;
@@ -2438,7 +2493,6 @@ impl Project {
                     continue;
                 }
                 let stem = entry.name.trim_end_matches(".toml");
-                let path = join(&dir, &entry.name);
                 let Ok(key) = Key::new(stem) else {
                     let relative = format!("{}/{}.toml", schema.table, stem);
                     broken_files.insert(
@@ -2463,11 +2517,19 @@ impl Project {
         }
         // Maps.
         let maps_dir = join(root, MAPS_DIR);
-        if fs.exists(&maps_dir)? {
+        if link_is_outside(fs, root, &maps_dir) {
+            broken_files.insert(MAPS_DIR.to_owned(), outside_link_broken(MAPS_DIR));
+        } else if fs.exists(&maps_dir)? {
             for entry in fs.list_dir(&maps_dir)? {
+                let path = join(&maps_dir, &entry.name);
+                if entry.is_link && link_is_outside(fs, root, &path) {
+                    let relative = format!("{MAPS_DIR}/{}", entry.name);
+                    broken_files.insert(relative.clone(), outside_link_broken(&relative));
+                    continue;
+                }
                 if !entry.is_dir && is_temp_file_name(&entry.name) {
                     if fs
-                        .remove_temp_if_stale(&join(&maps_dir, &entry.name), STALE_TEMP_AGE)
+                        .remove_temp_if_stale(&path, STALE_TEMP_AGE)
                         .unwrap_or(false)
                     {
                         temp_removed += 1;
@@ -2478,7 +2540,6 @@ impl Project {
                     continue;
                 }
                 let stem = entry.name.trim_end_matches(".toml");
-                let path = join(&maps_dir, &entry.name);
                 let Ok(key) = Key::new(stem) else {
                     let relative = format!("{MAPS_DIR}/{stem}.toml");
                     broken_files.insert(
@@ -2500,11 +2561,19 @@ impl Project {
         }
         // Quests.
         let quests_dir = join(root, QUESTS_DIR);
-        if fs.exists(&quests_dir)? {
+        if link_is_outside(fs, root, &quests_dir) {
+            broken_files.insert(QUESTS_DIR.to_owned(), outside_link_broken(QUESTS_DIR));
+        } else if fs.exists(&quests_dir)? {
             for entry in fs.list_dir(&quests_dir)? {
+                let path = join(&quests_dir, &entry.name);
+                if entry.is_link && link_is_outside(fs, root, &path) {
+                    let relative = format!("{QUESTS_DIR}/{}", entry.name);
+                    broken_files.insert(relative.clone(), outside_link_broken(&relative));
+                    continue;
+                }
                 if !entry.is_dir && is_temp_file_name(&entry.name) {
                     if fs
-                        .remove_temp_if_stale(&join(&quests_dir, &entry.name), STALE_TEMP_AGE)
+                        .remove_temp_if_stale(&path, STALE_TEMP_AGE)
                         .unwrap_or(false)
                     {
                         temp_removed += 1;
@@ -2514,7 +2583,6 @@ impl Project {
                 if entry.is_dir {
                     continue;
                 }
-                let path = join(&quests_dir, &entry.name);
                 let Some((stem, extension)) = entry.name.rsplit_once('.') else {
                     continue;
                 };
@@ -2550,13 +2618,23 @@ impl Project {
         // Passthrough tree.
         let passthrough_dir = join(root, PASSTHROUGH_DIR);
         let mut passthrough_jobs = Vec::new();
-        collect_passthrough(
-            fs,
-            &passthrough_dir,
-            "",
-            &mut passthrough_jobs,
-            &mut temp_removed,
-        )?;
+        if link_is_outside(fs, root, &passthrough_dir) {
+            broken_files.insert(
+                PASSTHROUGH_DIR.to_owned(),
+                outside_link_broken(PASSTHROUGH_DIR),
+            );
+        } else {
+            collect_passthrough(
+                fs,
+                root,
+                &passthrough_dir,
+                "",
+                PASSTHROUGH_DIR,
+                &mut passthrough_jobs,
+                &mut broken_files,
+                &mut temp_removed,
+            )?;
+        }
         for (relative, path) in passthrough_jobs {
             jobs.push(Job {
                 kind: JobKind::Passthrough { relative },
@@ -2566,7 +2644,20 @@ impl Project {
         // Canonical client text/data tree (small files; no PNGs here).
         let client_dir = join(root, CLIENT_DIR);
         let mut client_jobs = Vec::new();
-        collect_passthrough(fs, &client_dir, "", &mut client_jobs, &mut temp_removed)?;
+        if link_is_outside(fs, root, &client_dir) {
+            broken_files.insert(CLIENT_DIR.to_owned(), outside_link_broken(CLIENT_DIR));
+        } else {
+            collect_passthrough(
+                fs,
+                root,
+                &client_dir,
+                "",
+                CLIENT_DIR,
+                &mut client_jobs,
+                &mut broken_files,
+                &mut temp_removed,
+            )?;
+        }
         for (relative, path) in client_jobs {
             jobs.push(Job {
                 kind: JobKind::ClientFile { relative },
@@ -2677,96 +2768,114 @@ impl Project {
             .deleted_gfx_layer_files
             .extend(loaded_layers.stale_delete.iter().cloned());
         let formulas_path = join(root, FORMULAS_FILE);
-        let formulas = match fs.read(&formulas_path) {
-            Ok(bytes) => {
-                disk_baseline.insert(FORMULAS_FILE.to_owned(), hash_bytes(&bytes));
-                match String::from_utf8(bytes) {
-                    Ok(text) => match Formulas::from_toml(&text) {
-                        Ok(formulas) => formulas,
+        let formulas = if link_is_outside(fs, root, &formulas_path) {
+            broken_files.insert(FORMULAS_FILE.to_owned(), outside_link_broken(FORMULAS_FILE));
+            Formulas::defaults()
+        } else {
+            match fs.read(&formulas_path) {
+                Ok(bytes) => {
+                    disk_baseline.insert(FORMULAS_FILE.to_owned(), hash_bytes(&bytes));
+                    match String::from_utf8(bytes) {
+                        Ok(text) => match Formulas::from_toml(&text) {
+                            Ok(formulas) => formulas,
+                            Err(error) => {
+                                broken_files.insert(
+                                    FORMULAS_FILE.to_owned(),
+                                    broken_from_message(FORMULAS_FILE, &text, &error.to_string()),
+                                );
+                                Formulas::defaults()
+                            }
+                        },
                         Err(error) => {
                             broken_files.insert(
                                 FORMULAS_FILE.to_owned(),
-                                broken_from_message(FORMULAS_FILE, &text, &error.to_string()),
+                                BrokenFile {
+                                    path: FORMULAS_FILE.to_owned(),
+                                    message: error.to_string(),
+                                    line: None,
+                                    merge_conflict: false,
+                                },
                             );
                             Formulas::defaults()
                         }
-                    },
-                    Err(error) => {
-                        broken_files.insert(
-                            FORMULAS_FILE.to_owned(),
-                            BrokenFile {
-                                path: FORMULAS_FILE.to_owned(),
-                                message: error.to_string(),
-                                line: None,
-                                merge_conflict: false,
-                            },
-                        );
-                        Formulas::defaults()
                     }
                 }
-            }
-            Err(error) => {
-                broken_files.insert(
-                    FORMULAS_FILE.to_owned(),
-                    BrokenFile {
-                        path: FORMULAS_FILE.to_owned(),
-                        message: error.to_string(),
-                        line: None,
-                        merge_conflict: false,
-                    },
-                );
-                Formulas::defaults()
+                Err(error) => {
+                    broken_files.insert(
+                        FORMULAS_FILE.to_owned(),
+                        BrokenFile {
+                            path: FORMULAS_FILE.to_owned(),
+                            message: error.to_string(),
+                            line: None,
+                            merge_conflict: false,
+                        },
+                    );
+                    Formulas::defaults()
+                }
             }
         };
         let client_tables_path = join(root, CLIENT_TABLES_FILE);
         let mut client_tables_missing = false;
-        let client_tables = match fs.read(&client_tables_path) {
-            Ok(bytes) => {
-                disk_baseline.insert(CLIENT_TABLES_FILE.to_owned(), hash_bytes(&bytes));
-                match String::from_utf8(bytes) {
-                    Ok(text) => match ClientTables::from_toml(&text) {
-                        Ok(tables) => tables,
+        let client_tables = if link_is_outside(fs, root, &client_tables_path) {
+            broken_files.insert(
+                CLIENT_TABLES_FILE.to_owned(),
+                outside_link_broken(CLIENT_TABLES_FILE),
+            );
+            ClientTables::for_preset(&manifest.preset)
+                .unwrap_or_else(|_| ClientTables::defaults_03x())
+        } else {
+            match fs.read(&client_tables_path) {
+                Ok(bytes) => {
+                    disk_baseline.insert(CLIENT_TABLES_FILE.to_owned(), hash_bytes(&bytes));
+                    match String::from_utf8(bytes) {
+                        Ok(text) => match ClientTables::from_toml(&text) {
+                            Ok(tables) => tables,
+                            Err(error) => {
+                                broken_files.insert(
+                                    CLIENT_TABLES_FILE.to_owned(),
+                                    broken_from_message(
+                                        CLIENT_TABLES_FILE,
+                                        &text,
+                                        &error.to_string(),
+                                    ),
+                                );
+                                ClientTables::for_preset(&manifest.preset)
+                                    .unwrap_or_else(|_| ClientTables::defaults_03x())
+                            }
+                        },
                         Err(error) => {
                             broken_files.insert(
                                 CLIENT_TABLES_FILE.to_owned(),
-                                broken_from_message(CLIENT_TABLES_FILE, &text, &error.to_string()),
+                                BrokenFile {
+                                    path: CLIENT_TABLES_FILE.to_owned(),
+                                    message: error.to_string(),
+                                    line: None,
+                                    merge_conflict: false,
+                                },
                             );
                             ClientTables::for_preset(&manifest.preset)
                                 .unwrap_or_else(|_| ClientTables::defaults_03x())
                         }
-                    },
-                    Err(error) => {
-                        broken_files.insert(
-                            CLIENT_TABLES_FILE.to_owned(),
-                            BrokenFile {
-                                path: CLIENT_TABLES_FILE.to_owned(),
-                                message: error.to_string(),
-                                line: None,
-                                merge_conflict: false,
-                            },
-                        );
-                        ClientTables::for_preset(&manifest.preset)
-                            .unwrap_or_else(|_| ClientTables::defaults_03x())
                     }
                 }
-            }
-            Err(crate::project::FsError::NotFound { .. }) => {
-                client_tables_missing = true;
-                ClientTables::for_preset(&manifest.preset)
-                    .unwrap_or_else(|_| ClientTables::defaults_03x())
-            }
-            Err(error) => {
-                broken_files.insert(
-                    CLIENT_TABLES_FILE.to_owned(),
-                    BrokenFile {
-                        path: CLIENT_TABLES_FILE.to_owned(),
-                        message: error.to_string(),
-                        line: None,
-                        merge_conflict: false,
-                    },
-                );
-                ClientTables::for_preset(&manifest.preset)
-                    .unwrap_or_else(|_| ClientTables::defaults_03x())
+                Err(crate::project::FsError::NotFound { .. }) => {
+                    client_tables_missing = true;
+                    ClientTables::for_preset(&manifest.preset)
+                        .unwrap_or_else(|_| ClientTables::defaults_03x())
+                }
+                Err(error) => {
+                    broken_files.insert(
+                        CLIENT_TABLES_FILE.to_owned(),
+                        BrokenFile {
+                            path: CLIENT_TABLES_FILE.to_owned(),
+                            message: error.to_string(),
+                            line: None,
+                            merge_conflict: false,
+                        },
+                    );
+                    ClientTables::for_preset(&manifest.preset)
+                        .unwrap_or_else(|_| ClientTables::defaults_03x())
+                }
             }
         };
         let gui_load = GuiProject::load(fs, root);
@@ -2793,7 +2902,7 @@ impl Project {
 
         let (quest_catalog, quest_catalog_override) = match quest_catalog_path {
             Some(path) => {
-                let bytes = fs.read(&path)?;
+                let bytes = read_project_file(fs, root, &path)?;
                 disk_baseline.insert(format!("{SCHEMA_DIR}/quests.toml"), hash_bytes(&bytes));
                 let text = utf8(&path, &bytes)?;
                 let catalog = Catalog::with_override(Some(&text)).map_err(|error| {
@@ -4074,6 +4183,15 @@ impl Project {
 
 /// Splits a parser message into a plain reason and an optional line number,
 /// and flags Git conflict markers still present in the file text.
+pub(crate) fn outside_link_broken(relative: &str) -> BrokenFile {
+    BrokenFile {
+        path: relative.to_owned(),
+        message: OUTSIDE_LINK_MESSAGE.to_owned(),
+        line: None,
+        merge_conflict: false,
+    }
+}
+
 pub(crate) fn broken_from_message(relative: &str, text: &str, message: &str) -> BrokenFile {
     let merge_conflict = idlock::has_conflict_markers(text);
     BrokenFile {
@@ -4184,6 +4302,12 @@ fn run_write_ops(
         });
         let full = join(root, &op.path);
         let check = (|| -> Result<bool, ProjectError> {
+            if path_is_outside(fs, root, &full) {
+                return Err(ProjectError::Fs(FsError::other(
+                    &full,
+                    "leads outside the project and was not written",
+                )));
+            }
             if fs.exists(&full)? && fs.read(&full)? == *bytes {
                 return Ok(false);
             }
@@ -4264,7 +4388,16 @@ pub fn run_save_ops_tracking(
                     seen.set(&op.path, Some(hash.clone()));
                     previous
                 });
-                match write_if_changed_mode(fs, &join(root, &op.path), bytes, bulk) {
+                let full = join(root, &op.path);
+                let write_result = if path_is_outside(fs, root, &full) {
+                    Err(ProjectError::Fs(FsError::other(
+                        &full,
+                        "leads outside the project and was not written",
+                    )))
+                } else {
+                    write_if_changed_mode(fs, &full, bytes, bulk)
+                };
+                match write_result {
                     Ok(()) => {
                         report.saved.insert(op.path.clone(), Some(hash));
                     }
@@ -4292,7 +4425,16 @@ pub fn run_save_ops_tracking(
                     seen.set(&op.path, None);
                     previous
                 });
-                match delete_if_exists(fs, &join(root, &op.path)) {
+                let full = join(root, &op.path);
+                let delete_result = if path_is_outside(fs, root, &full) {
+                    Err(ProjectError::Fs(FsError::other(
+                        &full,
+                        "leads outside the project and was not written",
+                    )))
+                } else {
+                    delete_if_exists(fs, &full)
+                };
+                match delete_result {
                     Ok(()) => {
                         report.saved.insert(op.path.clone(), None);
                     }
@@ -4319,11 +4461,15 @@ pub fn run_save_ops_tracking(
     report
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_passthrough(
     fs: &dyn Fs,
+    root: &str,
     dir: &str,
     relative: &str,
+    project_prefix: &str,
     out: &mut Vec<(String, String)>,
+    broken_files: &mut BTreeMap<String, BrokenFile>,
     temp_removed: &mut usize,
 ) -> Result<(), ProjectError> {
     if !fs.exists(dir)? {
@@ -4336,6 +4482,11 @@ fn collect_passthrough(
         } else {
             format!("{relative}/{}", entry.name)
         };
+        if entry.is_link && link_is_outside(fs, root, &child_path) {
+            let relative = format!("{project_prefix}/{child_relative}");
+            broken_files.insert(relative.clone(), outside_link_broken(&relative));
+            continue;
+        }
         if !entry.is_dir && is_temp_file_name(&entry.name) {
             if fs
                 .remove_temp_if_stale(&child_path, STALE_TEMP_AGE)
@@ -4344,7 +4495,16 @@ fn collect_passthrough(
                 *temp_removed += 1;
             }
         } else if entry.is_dir {
-            collect_passthrough(fs, &child_path, &child_relative, out, temp_removed)?;
+            collect_passthrough(
+                fs,
+                root,
+                &child_path,
+                &child_relative,
+                project_prefix,
+                out,
+                broken_files,
+                temp_removed,
+            )?;
         } else {
             out.push((child_relative, child_path));
         }
