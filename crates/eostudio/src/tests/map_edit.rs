@@ -7668,7 +7668,7 @@ fn r2_mappaint_walkability_overlay_blocked_npcs_blocked_unreachable_legend_and_i
     );
 
     // View menu lists the toggle and turns the overlay off again.
-    h.press_key(InputKey::Char('v'), Modifiers::ALT);
+    open_main_menu(&mut h, 'v');
     h.paint();
     let items = h.menu_items();
     let item = items

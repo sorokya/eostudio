@@ -4421,7 +4421,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
 
     // Ctrl+N, Ctrl+O and Ctrl+W in the File menu: with no project the first two
     // open their dialogs; Close Document is disabled when nothing is open.
-    h.press_key(InputKey::Char('f'), Modifiers::ALT);
+    open_main_menu(&mut h, 'f');
     let file_items = h.menu_items();
     assert!(
         file_items
@@ -6594,7 +6594,7 @@ fn r2_find_review_screenshots_both_sizes() {
         h.paint();
 
         // View menu with Find and Git entries.
-        h.press_key(InputKey::Char('v'), Modifiers::ALT);
+        open_main_menu(&mut h, 'v');
         h.paint();
         save_app_screenshot(&mut h, &format!("r2-fix-view-menu-{width}.png"));
         save_app_screenshot(&mut h, &format!("r2-find-view-menu-{width}.png"));

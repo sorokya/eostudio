@@ -178,7 +178,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
 
     // Edit > Undo (Alt+E, U) twice returns to the save point and clears the tab marker.
     for _ in 0..2 {
-        h.press_key(InputKey::Char('e'), Modifiers::ALT);
+        open_main_menu(&mut h, 'e');
         assert!(!h.menu_items().is_empty(), "Alt+E opens the Edit menu");
         h.press_key(InputKey::Char('u'), Modifiers::NONE);
         assert!(h.menu_items().is_empty(), "choosing Undo closes the menu");

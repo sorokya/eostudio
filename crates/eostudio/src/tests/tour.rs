@@ -119,7 +119,7 @@ fn m47_v1_menu_shot(
     description: &str,
 ) -> bool {
     m47_v1_close_menus(h);
-    h.press_key(InputKey::Char(key), Modifiers::ALT);
+    open_main_menu(h, key);
     h.paint();
     let items = h.menu_items();
     if items.is_empty() {
@@ -152,7 +152,7 @@ fn m47_v1_recent_submenu_shot(
 ) -> bool {
     for downs in 1..=6 {
         m47_v1_close_menus(h);
-        h.press_key(InputKey::Char('f'), Modifiers::ALT);
+        open_main_menu(h, 'f');
         h.paint();
         if h.menu_items().is_empty() {
             break;

@@ -227,7 +227,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
     );
 
     // The Tools menu keeps Options and has no simulator entry.
-    h.press_key(InputKey::Char('t'), Modifiers::ALT);
+    open_main_menu(&mut h, 't');
     h.paint();
     let tools: Vec<String> = h
         .menu_items()

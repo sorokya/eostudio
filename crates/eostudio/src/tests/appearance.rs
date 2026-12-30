@@ -679,7 +679,7 @@ fn ux_theme_review_screenshots() {
             // 14. Open menu.
             m47_v1_close_all_docs(&mut h);
             settle_review(&mut h);
-            h.press_key(InputKey::Char('f'), Modifiers::ALT);
+            open_main_menu(&mut h, 'f');
             settle_review(&mut h);
             review_shot(&mut h, label, &size, "open-menu");
             h.press_key(InputKey::Escape, Modifiers::NONE);

@@ -1650,7 +1650,7 @@ fn r2_edit_undo_labels_are_plain_and_match_the_menu() {
         other => panic!("hp binding: {other:?}"),
     };
     h.focus_widget(hp);
-    h.press_key(InputKey::Char('e'), Modifiers::ALT);
+    open_main_menu(&mut h, 'e');
     let items = h.menu_items();
     assert!(
         items.iter().any(|(caption, enabled)| {
