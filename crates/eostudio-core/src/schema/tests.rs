@@ -3715,8 +3715,9 @@ max_length = 32
 #[test]
 fn schema_file_validation_reports_line_column_and_rejects_unsafe_and_built_in_paths() {
     let base = |file: &str| {
+        let quoted = toml::Value::String(file.to_owned()).to_string();
         format!(
-            "table = \"pets\"\n\n[[fields]]\nname = \"name\"\ntype = \"string\"\nmax_length = 8\n\n[layouts.vanilla]\nfile = \"{file}\"\n"
+            "table = \"pets\"\n\n[[fields]]\nname = \"name\"\ntype = \"string\"\nmax_length = 8\n\n[layouts.vanilla]\nfile = {quoted}\n"
         )
     };
     for (file, needle) in [
@@ -3744,6 +3745,52 @@ fn schema_file_validation_reports_line_column_and_rejects_unsafe_and_built_in_pa
             errors[0].line.is_some() && errors[0].column.is_some(),
             "{file}: {text}"
         );
+    }
+}
+
+#[test]
+fn schema_file_paths_reject_hidden_git_spellings_and_non_printable_names() {
+    let base = |file: &str| {
+        let quoted = toml::Value::String(file.to_owned()).to_string();
+        format!(
+            "table = \"pets\"\n\n[[fields]]\nname = \"name\"\ntype = \"string\"\nmax_length = 8\n\n[layouts.vanilla]\nfile = {quoted}\n"
+        )
+    };
+    for file in [
+        ".git/config",
+        "pub/.git/config",
+        "pub/.hidden.epf",
+        "pub/pets.epf.",
+        "pub/pets.epf ",
+        "pub /pets.epf",
+        "PUB/.GIT/config",
+        "pub/GIT~1/config",
+        "pub/git~1.epf",
+        "pub/.g\u{200b}it/config",
+        "pub/pet\u{1}.epf",
+        "pub/pet\u{7f}.epf",
+        "pub/pet\u{200b}.epf",
+        "pub/pet\u{202e}.epf",
+        "pub/pet\n.epf",
+        "pub/pet\u{e000}.epf",
+    ] {
+        let source = base(file);
+        let errors = Schema::parse("schema/pets.toml", &source, &["pets"])
+            .expect_err(&format!("{file:?} must be rejected"));
+        let text = errors.to_string();
+        assert!(
+            text.contains("schema/pets.toml:") && text.contains("layouts.vanilla.file"),
+            "{file:?}: {text}"
+        );
+        assert!(
+            errors[0].line.is_some() && errors[0].column.is_some(),
+            "{file:?}: {text}"
+        );
+    }
+    for file in ["pub/dpt001.epf", "pub/p\u{eb}ts001.epf"] {
+        let source = base(file);
+        Schema::parse("schema/pets.toml", &source, &["pets"])
+            .unwrap_or_else(|errors| panic!("{file:?} should be accepted: {errors}"));
     }
 }
 

@@ -198,6 +198,86 @@ pub fn legacy_files() -> Vec<FileEntry> {
     out
 }
 
+/// Whether `ch` is an invisible format character (zero-width and direction
+/// controls that Windows and macOS ignore when comparing names).
+fn is_invisible_format(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061C}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
+/// Whether `ch` is printable text allowed in a project file or folder name.
+fn is_printable_name_char(ch: char) -> bool {
+    if ch.is_control() || is_invisible_format(ch) {
+        return false;
+    }
+    // Unicode line/paragraph separators and private-use code points are not
+    // visible file name text.
+    if matches!(ch, '\u{2028}' | '\u{2029}' | '\u{FDD0}'..='\u{FDEF}') {
+        return false;
+    }
+    if matches!(ch, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
+    {
+        return false;
+    }
+    // Noncharacters at the end of each plane.
+    let code = ch as u32;
+    if code & 0xFFFF == 0xFFFE || code & 0xFFFF == 0xFFFF {
+        return false;
+    }
+    true
+}
+
+/// Whether a path part is `.git` in a spelling Windows or macOS treat as the
+/// same: letter case, invisible characters, trailing dots/spaces and the
+/// Windows 8.3 short name `GIT~1`.
+fn is_git_path_part(segment: &str) -> bool {
+    let cleaned: String = segment
+        .chars()
+        .filter(|ch| !is_invisible_format(*ch))
+        .flat_map(char::to_lowercase)
+        .collect();
+    let trimmed = cleaned.trim_end_matches(['.', ' ']);
+    if trimmed == ".git" || trimmed == ".git~1" {
+        return true;
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    if let Some(rest) = stem.strip_prefix("git~") {
+        return !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit());
+    }
+    false
+}
+
+/// Whether `name` is a Windows device name (`CON`, `NUL`, `COM1`, ...).
+pub(crate) fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit())
+}
+
 /// Normalises and validates a project-relative data file path.
 pub fn validate_file_path(path: &str) -> Result<String, String> {
     if path.trim().is_empty() {
@@ -223,23 +303,27 @@ pub fn validate_file_path(path: &str) -> Result<String, String> {
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err("the path may not contain `.` or `..` parts".to_owned());
         }
+        if segment.chars().any(|ch| !is_printable_name_char(ch)) {
+            return Err("the path contains characters outside printable text".to_owned());
+        }
+        if is_git_path_part(segment) {
+            return Err(format!(
+                "`{segment}` is the `.git` folder in another spelling and cannot be used"
+            ));
+        }
+        if segment.starts_with('.') {
+            return Err("file and folder names may not start with a dot".to_owned());
+        }
         if segment.ends_with('.') || segment.ends_with(' ') {
             return Err("file and folder names may not end with a dot or space".to_owned());
         }
         if segment
             .chars()
-            .any(|ch| ch.is_control() || matches!(ch, '<' | '>' | '"' | '|' | '?' | '*'))
+            .any(|ch| matches!(ch, '<' | '>' | '"' | '|' | '?' | '*'))
         {
             return Err("the path contains characters Windows does not allow".to_owned());
         }
-        let stem = segment.split('.').next().unwrap_or(segment).trim_end();
-        let upper = stem.to_ascii_uppercase();
-        let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || (upper.len() == 4
-                && (upper.starts_with("COM") || upper.starts_with("LPT"))
-                && upper.as_bytes()[3].is_ascii_digit()
-                && upper.as_bytes()[3] != b'0');
-        if reserved {
+        if is_windows_device_name(segment) {
             return Err(format!(
                 "`{segment}` is a Windows device name and cannot be used as a file"
             ));
