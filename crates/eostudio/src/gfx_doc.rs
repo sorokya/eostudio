@@ -15,6 +15,7 @@ use bevel::{
     Point, ScrollBox, Tooltip, Ui, Viewport,
 };
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
+use eostudio_core::gfx_frames::PreviewWeapon;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
 use eostudio_core::index::Source;
@@ -1604,10 +1605,12 @@ pub(crate) fn client_subject_for(
         GfxDocKind::Paperdoll(kind) => ClientSubject::Paperdoll {
             kind,
             value: entry.id,
+            offset: 0,
             gender,
             direction: document.direction,
             action: document.character_action,
             frame,
+            weapon: PreviewWeapon::Any,
         },
         GfxDocKind::Bodies => ClientSubject::Body {
             skin: entry.id,
@@ -1619,6 +1622,7 @@ pub(crate) fn client_subject_for(
             direction: document.direction,
             action: document.character_action,
             frame,
+            weapon: PreviewWeapon::Any,
         },
         GfxDocKind::Effect => ClientSubject::Effect {
             graphic,
@@ -1849,10 +1853,12 @@ pub fn refresh_document(
             GfxDocKind::Paperdoll(kind) => ClientSubject::Paperdoll {
                 kind,
                 value: entry.id,
+                offset: 0,
                 gender,
                 direction: document.direction,
                 action: document.character_action,
                 frame,
+                weapon: PreviewWeapon::Any,
             },
             GfxDocKind::Bodies => ClientSubject::Body {
                 skin: entry.id,
@@ -1864,6 +1870,7 @@ pub fn refresh_document(
                 direction: document.direction,
                 action: document.character_action,
                 frame,
+                weapon: PreviewWeapon::Any,
             },
             GfxDocKind::Effect => ClientSubject::Effect {
                 graphic,
@@ -2334,6 +2341,7 @@ pub fn handle_message(
                         GfxDocKind::Paperdoll(kind) => ClientSubject::Paperdoll {
                             kind,
                             value: entry.id,
+                            offset: 0,
                             gender: if gfx_lib::paperdoll_is_male(&document.file) {
                                 Gender::Male
                             } else {
@@ -2342,6 +2350,7 @@ pub fn handle_message(
                             direction: document.direction,
                             action: document.character_action,
                             frame,
+                            weapon: PreviewWeapon::Any,
                         },
                         GfxDocKind::Bodies => ClientSubject::Body {
                             skin: entry.id,
@@ -2353,6 +2362,7 @@ pub fn handle_message(
                             direction: document.direction,
                             action: document.character_action,
                             frame,
+                            weapon: PreviewWeapon::Any,
                         },
                         GfxDocKind::Effect => ClientSubject::Effect {
                             graphic,

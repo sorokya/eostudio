@@ -20,6 +20,7 @@ use eostudio_core::client_tables::{
     ClientConstant, ClientGroup, ClientTables, DIRECTION_KEYS, PlaceId, PoseAction, PoseGender,
     PoseSide, ScreenAction, defaults_03x_shared, defaults_0028_shared,
 };
+use eostudio_core::gfx_frames::PreviewWeapon;
 use eostudio_core::gfx_lib::{self, SheetKind};
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::map_tile_size;
@@ -145,10 +146,14 @@ pub enum ClientSubject {
     Paperdoll {
         kind: SheetKind,
         value: u32,
+        /// Resource offset of the selected sheet frame (hair colour block etc.).
+        offset: u32,
         gender: Gender,
         direction: Direction,
         action: CharacterAction,
         frame: u8,
+        /// Weapon category the selected sheet frame needs in the preview.
+        weapon: PreviewWeapon,
     },
     /// A character-body sheet frame (`gfx008`) on a fitting character.
     Body {
@@ -157,6 +162,8 @@ pub enum ClientSubject {
         direction: Direction,
         action: CharacterAction,
         frame: u8,
+        /// Weapon category the selected body frame needs in the preview.
+        weapon: PreviewWeapon,
     },
     /// A ground item (`gfx023`).
     GroundItem { graphic: i64 },
@@ -2137,7 +2144,9 @@ fn subject_character(
         ClientSubject::Paperdoll {
             kind,
             value,
+            offset,
             gender,
+            weapon,
             ..
         } => {
             let mut appearance = outfit.appearance(*gender);
@@ -2146,6 +2155,7 @@ fn subject_character(
             let own_doll = match kind {
                 SheetKind::Hair => {
                     appearance.hair_style = i64::from(*value);
+                    appearance.hair_color = i64::from(*offset / 4);
                     None
                 }
                 SheetKind::Boots => {
@@ -2163,13 +2173,26 @@ fn subject_character(
                 }
                 _ => None,
             };
-            Some((appearance, outfit.equipment(project, own_doll)))
+            let mut equipment = outfit.equipment(project, own_doll);
+            crate::gfx_preview::apply_preview_weapon(
+                &mut equipment,
+                *kind == SheetKind::Weapon,
+                *weapon,
+            );
+            Some((appearance, equipment))
         }
-        ClientSubject::Body { skin, gender, .. } => {
+        ClientSubject::Body {
+            skin,
+            gender,
+            weapon,
+            ..
+        } => {
             let mut appearance = outfit.appearance(*gender);
             appearance.gender = *gender;
             appearance.skin = clamp_skin(i64::from(*skin));
-            Some((appearance, outfit.equipment(project, None)))
+            let mut equipment = outfit.equipment(project, None);
+            crate::gfx_preview::apply_preview_weapon(&mut equipment, false, *weapon);
+            Some((appearance, equipment))
         }
         ClientSubject::Effect { .. } => {
             let mut appearance = outfit.appearance(Gender::Female);

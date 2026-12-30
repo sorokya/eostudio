@@ -18,9 +18,8 @@ change, and changing it doesn't affect other projects.
 | Change labels, help texts, limits, default values, and the group or page a field is on | Schema editor, Fields and Groups |
 | Show a field only for some types, or with another label | Schema editor, Fields: **Applies** and **Cases** |
 | Change the order and size of fields in the file | [Schema editor, File Layouts](#change-the-file-layout) |
-| Add map properties, layers, tile types or objects | [The file `schema/maps.toml`](#extend-maps) |
-
-What you can't add yet is a new *kind* of record, such as pets, with a file of its own.
+| Add map properties, layers, tile types or objects | [Schema editor, Layers](#extend-maps) |
+| Add a new kind of record, such as pets, with its own file | [New Record Type](#add-a-new-kind-of-record) |
 
 ## Add a field
 
@@ -68,64 +67,40 @@ existing records don't fit, is refused with the reason.
 
 ## Extend maps
 
-Map layers aren't in the schema editor yet. Open `schema/maps.toml` in your project folder with a
-text editor. This adds an object called Lights, with a position and a radius:
+Open the schema of **Maps** and go to **Layers**. The list shows everything a map can contain.
 
-```toml
-[[map.entity_layers]]
-key = "lights"
-label = "Lights"
-stack = false
-row_grouped = false
+- **Add Picture Layer** adds a layer that you paint with graphics. Give it a name and choose its
+  graphics file. Then set where it is drawn: on the ground, behind and in front of characters, or
+  above everything.
+- **Add Objects** adds things that you place on tiles, such as lights. Choose a color and a symbol
+  for the map, and add fields as for any other record. A light could have a radius.
+- **Add Tile Type** adds another type to the tile types, such as walls and chairs, with its number,
+  color and symbol.
 
-[[map.entity_layers.fields]]
-name = "x"
-type = "int"
-min = 0
-max = 252
-default = 0
-roles = ["coord_x"]
-label = "X"
+The new layers appear in the map editor at once. Their data is stored in the map files, at the end
+of each file. To move it, open **File Layouts**. To keep a layer in your project only, set **Store
+in file** to **Not exported**.
 
-[[map.entity_layers.fields]]
-name = "y"
-type = "int"
-min = 0
-max = 252
-default = 0
-roles = ["coord_y"]
-label = "Y"
+To add a property to the maps themselves, such as the weather, use **Fields** as for other records.
 
-[[map.entity_layers.fields]]
-name = "radius"
-type = "int"
-min = 0
-max = 252
-default = 3
-label = "Radius"
-```
+As with fields, your client and server must know the changed map files.
+[Map schemas](schema.md#map-schemas) describes every setting.
 
-Put it after the other `[[map.entity_layers]]` parts, before `[layouts.emf]`. Then say where it is
-stored, here at the end of the map file:
+## Add a new kind of record
 
-```toml
-[[layouts.emf.items]]
-length = "lights_count"
-encoding = "char"
+You can also add a new kind of record, such as pets, with its own file.
 
-[[layouts.emf.items]]
-field = "lights"
-encoding = "array"
-count = "lights_count"
-items = [
-  { field = "x", encoding = "char" },
-  { field = "y", encoding = "char" },
-  { field = "radius", encoding = "char" },
-]
-```
+1. In the project tree, right-click **Schemas** and choose **New Record Type…**.
+2. Enter its name and the name of one record, and choose an icon. You can start from the fields of
+   an existing table.
+3. Give the file a name, such as `pub/dpt001.epf`. Choose which builds contain it and how the
+   records are numbered.
 
-Picture layers and tile types are added in the same file. [Map schemas](schema.md#map-schemas)
-describes every setting.
+Pets then work like the built-in records. Add fields and records, refer to pets from other fields,
+and build and import them.
+
+To change the name, icon, file name or builds later, open the schema. To delete the record type with
+all its records, right-click its schema and choose **Remove Record Type…**. You can undo this.
 
 ## Import files that already have extra fields
 
@@ -134,8 +109,8 @@ If your server's files already have the extra fields, change the schema first an
 1. Create a new, empty project.
 2. Add the fields to its schema. If a field isn't at the end of the record in your files, move it to
    the right place in **File Layouts**.
-3. Import the files into that project. In version 0.1.0 the Import dialog can't read such files, so
-   use the command line: `eostudio-cli import vanilla ./server ./my-world`.
+3. Import the files into that project, with the Import dialog or with
+   `eostudio-cli import vanilla ./server ./my-world`.
 
 To check the result, build the project and compare the files with your originals. They should be the
 same.

@@ -16,9 +16,13 @@
 #![allow(dead_code)]
 
 use bevel::Image;
+use eostudio_core::gfx_frames::{
+    self, FrameAction, FrameFacing, FrameInfo, FrameMode, PreviewWeapon,
+};
 use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::GraphicBackdrop;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::gfx_sheet::{SheetFrame, SheetRole};
 use eostudio_core::project::Project;
 use eostudio_core::schema::{Anchor, AnimationRule, DrawPass, GraphicLayerDef};
 use eostudio_render::effects::{
@@ -557,6 +561,238 @@ fn paperdoll_scene_from_parts(
         source,
     );
     iso_stage::with_sprites(stage, sparse)
+}
+
+/// Applies the weapon category a frame's client pose needs; a frame that is
+/// only drawn with a ranged weapon gets a bow, a melee frame gets a sword.
+pub(crate) fn apply_preview_weapon(
+    equipment: &mut Equipment,
+    own_weapon: bool,
+    need: PreviewWeapon,
+) {
+    use eostudio_render::{DollGraphic, EquipSlot};
+    match need {
+        PreviewWeapon::Any => {}
+        PreviewWeapon::Melee => {
+            if !own_weapon
+                && equipment
+                    .weapon
+                    .is_none_or(|weapon| weapon.is_ranged_weapon())
+            {
+                equipment.weapon = Some(DollGraphic::with_slot(1, EquipSlot::Weapon));
+            }
+        }
+        PreviewWeapon::Ranged => {
+            if !own_weapon
+                && equipment
+                    .weapon
+                    .is_none_or(|weapon| !weapon.is_ranged_weapon())
+            {
+                equipment.weapon = Some(DollGraphic::with_slot(42, EquipSlot::Weapon));
+            }
+        }
+    }
+}
+
+fn frame_facing_direction(facing: Option<FrameFacing>) -> Direction {
+    match facing.unwrap_or(FrameFacing::Down) {
+        FrameFacing::Down => Direction::Down,
+        FrameFacing::Left => Direction::Left,
+    }
+}
+
+fn frame_character_action(action: FrameAction) -> CharacterAction {
+    match action {
+        FrameAction::Stand | FrameAction::AltAttack => CharacterAction::Stand,
+        FrameAction::Walk => CharacterAction::Walk,
+        FrameAction::Attack => CharacterAction::Attack,
+        FrameAction::Ranged => CharacterAction::Ranged,
+        FrameAction::Cast => CharacterAction::Cast,
+        FrameAction::SitChair => CharacterAction::SitChair,
+        FrameAction::SitFloor => CharacterAction::SitFloor,
+    }
+}
+
+fn frame_npc_action(action: FrameAction) -> NpcAction {
+    match action {
+        FrameAction::Walk => NpcAction::Walk,
+        FrameAction::Attack => NpcAction::Attack,
+        FrameAction::AltAttack => NpcAction::AltAttack,
+        _ => NpcAction::Stand,
+    }
+}
+
+fn frame_picture_scene(
+    source: &AppBitmapSource,
+    file: &str,
+    frame: Option<&SheetFrame>,
+) -> Option<Scene> {
+    let frame = frame?;
+    let gfx = u16::try_from(gfx_lib::library_number(file)?).ok()?;
+    let bitmap = BitmapRef::new(gfx, frame.resource);
+    let _ = source.size(bitmap)?;
+    let mut scene = Scene::new();
+    scene.clear = Some(gfx_lib::CLIENT_BACKGROUND);
+    let width = i32::try_from(frame.rect.width).unwrap_or(i32::MAX);
+    let height = i32::try_from(frame.rect.height).unwrap_or(i32::MAX);
+    let src_rect = IRect::new(
+        i32::try_from(frame.rect.x).unwrap_or(i32::MAX),
+        i32::try_from(frame.rect.y).unwrap_or(i32::MAX),
+        width,
+        height,
+    );
+    scene.sprites.push(Sprite {
+        src: bitmap,
+        src_rect: Some(src_rect),
+        dst: ((220 - width).max(0) / 2, (200 - height).max(0) / 2),
+        flip_x: false,
+        blend: Blend::Keyed,
+    });
+    Some(scene)
+}
+
+/// Builds the preview scene for one selected sheet frame using the shared
+/// client frame table (`gfx_frames`).
+#[allow(clippy::too_many_arguments)]
+pub fn frame_preview_scene(
+    source: &AppBitmapSource,
+    file: &str,
+    entry_id: u32,
+    frame: Option<&SheetFrame>,
+    info: &FrameInfo,
+    animate: bool,
+    passes: u64,
+    effect_frame: u32,
+    iso_ground: Option<BitmapRef>,
+) -> Option<Scene> {
+    let layout = gfx_lib::library_info(file)?.layout;
+    match info.mode {
+        FrameMode::Unused | FrameMode::Picture => {
+            return frame_picture_scene(source, file, frame);
+        }
+        FrameMode::MapItemGround => {
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let sprites = ground_item_sprites(source, i64::from(entry_id), 1, false, stage.anchor);
+            return Some(iso_stage::with_sprites(stage, sprites));
+        }
+        FrameMode::MapItemIcon => {
+            return frame_picture_scene(source, file, frame);
+        }
+        FrameMode::SpellIcon { highlighted } => {
+            let entry = GfxEntry {
+                id: entry_id,
+                resources: frame.map(|f| vec![f.resource]).unwrap_or_default(),
+            };
+            return Some(spell_icon_scene(source, &entry, highlighted));
+        }
+        FrameMode::Effect {
+            frame: selected_frame,
+        } => {
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let frame_index = if animate {
+                effect_frame
+            } else {
+                selected_frame
+            };
+            let mut sprites = Vec::new();
+            for layer in EffectLayer::ALL {
+                sprites.extend(effect_sprites(
+                    i64::from(entry_id),
+                    frame_index,
+                    EffectAnchor::Actor(stage.anchor),
+                    layer,
+                    source,
+                ));
+            }
+            return Some(iso_stage::with_sprites(stage, sprites));
+        }
+        FrameMode::Actor => {}
+    }
+    let direction = frame_facing_direction(info.facing);
+    match layout {
+        LibraryLayout::Sheets(SheetKind::Npc) => {
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let action = frame_npc_action(info.action);
+            let idle = eostudio_render::npc_graphic_info_with(
+                &source.client_tables(),
+                i64::from(entry_id),
+            )
+            .is_some_and(|row| row.idle_animation);
+            let step = gfx_frames::preview_npc_step(info.action, info.step, animate, passes, idle);
+            let sprites = npc_preview_sprites(
+                i64::from(entry_id),
+                direction,
+                action,
+                step,
+                stage.anchor,
+                None,
+                source,
+            );
+            Some(iso_stage::with_sprites(stage, sprites))
+        }
+        LibraryLayout::CharacterBodies => {
+            let (skin, gender) = match frame.map(|f| f.role) {
+                Some(SheetRole::Body { skin, gender, .. }) => (skin, gender),
+                _ => (entry_id, 0),
+            };
+            let action = frame_character_action(info.action);
+            let step = gfx_frames::preview_character_step(info.action, info.step, animate, passes);
+            Some(body_scene(
+                source,
+                iso_ground,
+                skin,
+                gender == 1,
+                direction,
+                action,
+                step,
+            ))
+        }
+        LibraryLayout::Sheets(kind)
+            if matches!(
+                kind,
+                SheetKind::Hair
+                    | SheetKind::Boots
+                    | SheetKind::Armor
+                    | SheetKind::Hat
+                    | SheetKind::Weapon
+                    | SheetKind::Shield
+            ) =>
+        {
+            let male = gfx_lib::paperdoll_is_male(file);
+            let gender = if male { Gender::Male } else { Gender::Female };
+            let mut appearance = Appearance::new(gender);
+            let mut equipment = Equipment::none();
+            let offset = match frame.map(|f| f.role) {
+                Some(SheetRole::Paperdoll { offset, .. }) => offset,
+                _ => 0,
+            };
+            let doll = |slot| {
+                Some(eostudio_render::DollGraphic::with_slot(
+                    i64::from(entry_id),
+                    slot,
+                ))
+            };
+            match kind {
+                SheetKind::Hair => {
+                    appearance.hair_style = i64::from(entry_id);
+                    appearance.hair_color = i64::from(offset / 4);
+                }
+                SheetKind::Boots => equipment.boots = doll(eostudio_render::EquipSlot::Boots),
+                SheetKind::Armor => equipment.armor = doll(eostudio_render::EquipSlot::Armor),
+                SheetKind::Hat => equipment.hat = doll(eostudio_render::EquipSlot::Hat),
+                SheetKind::Weapon => equipment.weapon = doll(eostudio_render::EquipSlot::Weapon),
+                SheetKind::Shield => equipment.shield = doll(eostudio_render::EquipSlot::Shield),
+                _ => {}
+            }
+            apply_preview_weapon(&mut equipment, kind == SheetKind::Weapon, info.weapon);
+            let action = frame_character_action(info.action);
+            let step = gfx_frames::preview_character_step(info.action, info.step, animate, passes);
+            Some(paperdoll_scene_from_parts(
+                source, iso_ground, appearance, equipment, direction, action, step,
+            ))
+        }
+        _ => frame_picture_scene(source, file, frame),
+    }
 }
 
 /// Scene for a paperdoll sheet on a default character of the library's gender,
