@@ -71,7 +71,7 @@ pub(super) fn command_modifiers() -> Modifiers {
 
 /// The platform command key itself (Command on macOS, Ctrl elsewhere).
 pub(super) fn command_key() -> InputKey {
-    if cfg!(target_os = "macos") {
+    if bevel::is_macos() {
         InputKey::Super
     } else {
         InputKey::Control
@@ -94,7 +94,7 @@ pub(super) fn command_alt_modifiers() -> Modifiers {
 
 /// Presses Redo's shortcut: Command+Shift+Z on macOS, Ctrl+Y elsewhere.
 pub(super) fn press_redo(h: &mut Harness<App>) {
-    if cfg!(target_os = "macos") {
+    if bevel::is_macos() {
         h.press_key(InputKey::Char('z'), command_shift_modifiers());
     } else {
         h.press_key(InputKey::Char('y'), command_modifiers());

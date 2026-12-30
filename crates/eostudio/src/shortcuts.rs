@@ -9,12 +9,8 @@ use bevel::{Key, Modifiers, Shortcut};
 use crate::msg::GuiToolAction;
 
 /// The platform command key's name in UI text: `Cmd` on macOS, `Ctrl` elsewhere.
-pub(crate) const fn command_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Cmd"
-    } else {
-        "Ctrl"
-    }
+pub(crate) fn command_name() -> &'static str {
+    if bevel::is_macos() { "Cmd" } else { "Ctrl" }
 }
 
 /// `Cmd+keys` on macOS, `Ctrl+keys` elsewhere.
@@ -24,7 +20,7 @@ pub(crate) fn command_plus(keys: &str) -> String {
 
 /// `Cmd+Shift+keys` on macOS, `Shift+Ctrl+keys` elsewhere, matching `Shortcut`'s display.
 pub(crate) fn command_shift_plus(keys: &str) -> String {
-    if cfg!(target_os = "macos") {
+    if bevel::is_macos() {
         format!("Cmd+Shift+{keys}")
     } else {
         format!("Shift+{}+{keys}", command_name())
@@ -66,7 +62,7 @@ pub(crate) fn command_shift(c: char) -> Shortcut {
 
 /// Redo: Command+Shift+Z on macOS, Ctrl+Y elsewhere.
 pub(crate) fn redo() -> Shortcut {
-    if cfg!(target_os = "macos") {
+    if bevel::is_macos() {
         command_shift('z')
     } else {
         Shortcut::command('y')
