@@ -1126,8 +1126,14 @@ impl<'a> Validator<'a> {
                 let span = layout.file_span.clone().unwrap_or(0..0);
                 match super::files::validate_file_path(file) {
                     Ok(normalized) => {
-                        if let Some(with) =
-                            super::files::built_in_file_clash(&table_name, &normalized)
+                        // A project from 0.1.0 may have a custom table on the
+                        // arena file; keep it opening. New record types refuse
+                        // this file in the New Record Type dialog.
+                        let legacy_arena_file = normalized.eq_ignore_ascii_case("pub/dta001.eaf")
+                            && table_name != "arenas";
+                        if let Some(with) = (!legacy_arena_file)
+                            .then(|| super::files::built_in_file_clash(&table_name, &normalized))
+                            .flatten()
                         {
                             self.error(
                                 span,
@@ -3906,16 +3912,7 @@ impl<'a> Validator<'a> {
                     );
                     return None;
                 }
-                if !self.check_scalar(
-                    scalar,
-                    field_name,
-                    field_ty,
-                    raw.encoding.span(),
-                    item_path,
-                    context.enums,
-                ) {
-                    return None;
-                }
+                let mut scale_values: Option<(i64, i64)> = None;
                 if let Some(scale) = &raw.scale {
                     let numerator = *scale.get_ref().numerator.get_ref();
                     let denominator = *scale.get_ref().denominator.get_ref();
@@ -3946,6 +3943,20 @@ impl<'a> Validator<'a> {
                         );
                         return None;
                     }
+                    scale_values = Some((numerator, denominator));
+                }
+                if !self.check_scalar(
+                    scalar,
+                    scale_values,
+                    field_name,
+                    field_ty,
+                    raw.encoding.span(),
+                    item_path,
+                    context.enums,
+                ) {
+                    return None;
+                }
+                if let Some((numerator, denominator)) = scale_values {
                     return Some(Encoding::Scaled {
                         encoding: scalar,
                         numerator,
@@ -4358,6 +4369,7 @@ impl<'a> Validator<'a> {
     fn check_scalar(
         &mut self,
         encoding: ScalarEncoding,
+        scale: Option<(i64, i64)>,
         field_name: &str,
         field_ty: &FieldType,
         span: Range<usize>,
@@ -4365,7 +4377,14 @@ impl<'a> Validator<'a> {
         enums: &IndexMap<String, EnumDef>,
     ) -> bool {
         let enc_min = 0;
-        let enc_max = encoding.max_value();
+        let enc_max = match scale {
+            Some((numerator, denominator)) => {
+                let scaled = i128::from(encoding.max_value()) * i128::from(denominator)
+                    / i128::from(numerator);
+                i64::try_from(scaled).unwrap_or(i64::MAX)
+            }
+            None => encoding.max_value(),
+        };
         match field_ty {
             FieldType::Int { min, max } => {
                 if *min < enc_min || *max > enc_max {

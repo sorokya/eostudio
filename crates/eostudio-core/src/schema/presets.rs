@@ -23,6 +23,7 @@ pub const TABLE_NAMES: &[&str] = &[
     "inns",
     "talk",
     "maps",
+    "arenas",
 ];
 
 /// Tables that references may name even though they have fixed layouts in code
@@ -65,6 +66,7 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
             ("inns", include_str!("../../presets/0.3.x/inns.toml")),
             ("talk", include_str!("../../presets/0.3.x/talk.toml")),
             ("maps", include_str!("../../presets/0.3.x/maps.toml")),
+            ("arenas", include_str!("../../presets/0.3.x/arenas.toml")),
         ],
         "0.0.28" => vec![
             ("items", include_str!("../../presets/0.0.28/items.toml")),
@@ -80,6 +82,7 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
             ("inns", include_str!("../../presets/0.0.28/inns.toml")),
             ("talk", include_str!("../../presets/0.0.28/talk.toml")),
             ("maps", include_str!("../../presets/0.0.28/maps.toml")),
+            ("arenas", include_str!("../../presets/0.0.28/arenas.toml")),
         ],
         other => panic!("unknown schema preset `{other}`"),
     }

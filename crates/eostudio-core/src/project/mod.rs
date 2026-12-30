@@ -1371,6 +1371,12 @@ impl Project {
         let item = (table.to_owned(), key.clone());
         self.dirty.deleted_records.remove(&item);
         self.dirty.records.insert(item);
+        // A schema added in memory for an older project is written when its
+        // first record is saved.
+        let schema_path = format!("{SCHEMA_DIR}/{table}.toml");
+        if self.schema_files.contains_key(table) && !self.disk_baseline.contains_key(&schema_path) {
+            self.dirty.schemas.insert(table.to_owned());
+        }
     }
 
     pub fn mark_map_dirty(&mut self, key: &Key) {
@@ -2238,6 +2244,29 @@ impl Project {
                 sources.get(table).cloned().unwrap_or_default().into_bytes(),
             );
             schemas.insert(table.clone(), schema);
+        }
+        // Release 0.1.0 projects have no schema/arenas.toml. Add the built-in
+        // table in memory without marking it dirty, so opening the project
+        // changes no file; the schema is written with the first arena.
+        let uses_arena_file = schemas.iter().any(|(table, schema)| {
+            table != "arenas"
+                && schema.layouts.values().any(|layout| {
+                    layout.file.as_deref().is_some_and(|file| {
+                        file.replace('\\', "/")
+                            .eq_ignore_ascii_case("pub/dta001.eaf")
+                    })
+                })
+        });
+        if !schemas.contains_key("arenas")
+            && !uses_arena_file
+            && let Some(source) = presets::preset_sources(&manifest.preset)
+                .into_iter()
+                .find(|(table, _)| *table == "arenas")
+                .map(|(_, source)| source)
+            && let Some(schema) = presets::load_table(&manifest.preset, "arenas")
+        {
+            schemas.insert("arenas".to_owned(), schema);
+            schema_files.insert("arenas".to_owned(), source.as_bytes().to_vec());
         }
         {
             let file_names: Vec<String> = schemas

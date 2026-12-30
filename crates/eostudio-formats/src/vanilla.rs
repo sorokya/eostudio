@@ -460,6 +460,12 @@ fn import_with_policy_mode_for_build(
                 .ok_or_else(|| VanillaError::MissingSchema {
                     table: table.clone(),
                 })?;
+            if table == "arenas" && bytes.starts_with(b"ADF") {
+                return Err(invalid(
+                    &source_path,
+                    "the file starts with \"ADF\", Data Studio's early tag; the original server only reads files tagged \"EAF\"",
+                ));
+            }
             let (header, records) =
                 codec::decode(schema, &matched.layout, &bytes).map_err(|source| {
                     VanillaError::Codec {
@@ -521,6 +527,39 @@ fn import_with_policy_mode_for_build(
             passthrough.push((source_path, bytes));
         }
     }
+
+    // Maps: keys from the map name slug, fallback map_NNNNN; id from filename.
+    // Allocate map keys first so arena keys can come from their map's name.
+    raw_maps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+    let existing_map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+    let existing_map_set: BTreeSet<Key> = existing_map_keys.iter().cloned().collect();
+    let mut map_allocator = KeyAllocator::new(existing_map_keys);
+    let map_schema =
+        project
+            .schema("maps")
+            .cloned()
+            .ok_or_else(|| VanillaError::MissingSchema {
+                table: "maps".to_owned(),
+            })?;
+    let mut pending_maps: Vec<(Key, MapDocument)> = Vec::with_capacity(raw_maps.len());
+    for (id, _path, map) in raw_maps {
+        let name = document_name(&map, &map_schema);
+        let map_prefix = fallback_prefix(&map_schema, "maps");
+        let base = KeyAllocator::base_key(&name, map_prefix, id);
+        let exists = existing_map_set.contains(&base);
+        let key = if exists {
+            if !report.conflicts.decide(true, policy) {
+                continue;
+            }
+            base
+        } else {
+            report.conflicts.decide(false, policy);
+            map_allocator.allocate(&name, map_prefix, id)
+        };
+        seed_lock(&mut project.lock, "maps", &key, id).map_err(|error| invalid("maps", error))?;
+        pending_maps.push((key, map));
+    }
+    report.counts.insert("maps".to_owned(), pending_maps.len());
 
     // Allocate keys for non-attached tables, in schema order.
     struct PendingTable {
@@ -604,9 +643,40 @@ fn import_with_policy_mode_for_build(
                     id,
                 });
             }
-            let name = record_name(record, schema);
             let prefix = fallback_prefix(schema, &table);
-            let base = KeyAllocator::base_key(name, prefix, id);
+            let (name_owned, base) = if table == "arenas" {
+                let map_field = schema
+                    .fields
+                    .iter()
+                    .find(|field| field.role(&Role::ArenaMap));
+                let map_id = map_field
+                    .and_then(|field| record.get(&field.name))
+                    .and_then(|value| match value {
+                        Value::Int(value) => Some(*value),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let map_key = u32::try_from(map_id).ok().and_then(|map_id| {
+                    project
+                        .lock
+                        .table("maps")
+                        .and_then(|lock| lock.key_of(map_id))
+                        .cloned()
+                });
+                match map_key {
+                    Some(map_key) => (map_key.as_str().to_owned(), map_key),
+                    None => {
+                        let name = format!("arena {map_id}");
+                        let base = KeyAllocator::base_key(&name, "arena", id);
+                        (name, base)
+                    }
+                }
+            } else {
+                let name = record_name(record, schema).to_owned();
+                let base = KeyAllocator::base_key(&name, prefix, id);
+                (name, base)
+            };
+            let name = name_owned.as_str();
             let exists = existing_set.contains(&base);
             let key = if exists {
                 if !report.conflicts.decide(true, policy) {
@@ -687,38 +757,6 @@ fn import_with_policy_mode_for_build(
         report.counts.insert(table.clone(), entries.len());
         pending_tables.push(PendingTable { table, entries });
     }
-
-    // Maps: keys from the map name slug, fallback map_NNNNN; id from filename.
-    raw_maps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    let existing_map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
-    let existing_map_set: BTreeSet<Key> = existing_map_keys.iter().cloned().collect();
-    let mut map_allocator = KeyAllocator::new(existing_map_keys);
-    let map_schema =
-        project
-            .schema("maps")
-            .cloned()
-            .ok_or_else(|| VanillaError::MissingSchema {
-                table: "maps".to_owned(),
-            })?;
-    let mut pending_maps: Vec<(Key, MapDocument)> = Vec::with_capacity(raw_maps.len());
-    for (id, _path, map) in raw_maps {
-        let name = document_name(&map, &map_schema);
-        let map_prefix = fallback_prefix(&map_schema, "maps");
-        let base = KeyAllocator::base_key(&name, map_prefix, id);
-        let exists = existing_map_set.contains(&base);
-        let key = if exists {
-            if !report.conflicts.decide(true, policy) {
-                continue;
-            }
-            base
-        } else {
-            report.conflicts.decide(false, policy);
-            map_allocator.allocate(&name, map_prefix, id)
-        };
-        seed_lock(&mut project.lock, "maps", &key, id).map_err(|error| invalid("maps", error))?;
-        pending_maps.push((key, map));
-    }
-    report.counts.insert("maps".to_owned(), pending_maps.len());
 
     // Quests: key from the number in quests/NNNNN.txt, stored verbatim.
     raw_quests.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
@@ -1347,7 +1385,7 @@ fn export_selected_with_losses(
 ) -> Result<VanillaExport, VanillaError> {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
     let file_map = FileMap::for_project(project);
-    let losses = missing_file_losses(project, build);
+    let mut losses = missing_file_losses(project, build);
 
     // 1. Assign ids for every table first, so every reference lookup is final.
     for schema in &schemas {
@@ -1405,7 +1443,8 @@ fn export_selected_with_losses(
         };
         let layout_name = entry.layout.clone();
         let uses_eof = is_eof_pub_schema(schema, &layout_name);
-        let fallback_version = fallback_version_for_table(project, &file_map, &table, &layout_name);
+        let fallback_version = fallback_version_for_table(project, &file_map, &table, &layout_name)
+            .or_else(|| (table == "arenas").then_some(1));
         let chunk_size = allow_split
             .then(|| {
                 entry
@@ -1486,38 +1525,56 @@ fn export_selected_with_losses(
                 .unwrap_or(0);
             check_positional_record_limit(project, schema, &layout_name, &entry.file)
                 .map_err(|message| invalid(&table, message))?;
-            let mut slots: Vec<Option<Key>> = vec![None; max_id as usize];
-            if let Some(lock) = table_lock {
-                for (id, key) in lock.iter_by_id() {
-                    if id >= 1 {
-                        slots[(id - 1) as usize] = Some(key.clone());
+            let records = if table == "arenas" {
+                // Arenas carry their map reference; deleting one closes the
+                // gap instead of writing a blank arena into the EAF.
+                let mut pairs = Vec::new();
+                if let Some(lock) = table_lock {
+                    for (_id, key) in lock.iter_by_id() {
+                        let Some(record) = project.tables[&table].get(key) else {
+                            continue;
+                        };
+                        let converted = convert_record_refs(project, schema, &table, key, record)?;
+                        pairs.push((key.clone(), converted));
                     }
                 }
-            }
-            let mut records = Vec::with_capacity(slots.len());
-            for slot in slots {
-                match slot {
-                    Some(key) => {
-                        let record = project.tables[&table]
-                            .get(&key)
-                            .ok_or_else(|| invalid(&table, format!("missing record `{key}`")))?;
-                        records.push(convert_record_refs(project, schema, &table, &key, record)?);
-                    }
-                    None => {
-                        let blank = default_record(schema);
-                        let placeholder = Key::new("placeholder").map_err(|error| {
-                            invalid(&table, format!("placeholder key: {error}"))
-                        })?;
-                        records.push(convert_record_refs(
-                            project,
-                            schema,
-                            &table,
-                            &placeholder,
-                            &blank,
-                        )?);
+                crate::arenas::filter_eaf_records(project, schema, pairs, &mut losses)
+            } else {
+                let mut slots: Vec<Option<Key>> = vec![None; max_id as usize];
+                if let Some(lock) = table_lock {
+                    for (id, key) in lock.iter_by_id() {
+                        if id >= 1 {
+                            slots[(id - 1) as usize] = Some(key.clone());
+                        }
                     }
                 }
-            }
+                let mut records = Vec::with_capacity(slots.len());
+                for slot in slots {
+                    match slot {
+                        Some(key) => {
+                            let record = project.tables[&table].get(&key).ok_or_else(|| {
+                                invalid(&table, format!("missing record `{key}`"))
+                            })?;
+                            records
+                                .push(convert_record_refs(project, schema, &table, &key, record)?);
+                        }
+                        None => {
+                            let blank = default_record(schema);
+                            let placeholder = Key::new("placeholder").map_err(|error| {
+                                invalid(&table, format!("placeholder key: {error}"))
+                            })?;
+                            records.push(convert_record_refs(
+                                project,
+                                schema,
+                                &table,
+                                &placeholder,
+                                &blank,
+                            )?);
+                        }
+                    }
+                }
+                records
+            };
             emit_table_parts(
                 project,
                 schema,

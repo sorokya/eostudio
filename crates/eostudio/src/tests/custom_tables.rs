@@ -197,7 +197,7 @@ fn r12_custom_pets_end_to_end_with_ui_build_and_second_project_import() {
             .new_record_type_dialog
             .as_ref()
             .expect("New Record Type dialog opens");
-        assert_eq!(dialog.builds, [true; 4]);
+        assert_eq!(dialog.builds, [true; 5]);
         assert_eq!(dialog.numbering, Numbering::Positional);
         let name_edit = dialog.name_edit;
         h.focus_widget(name_edit);
@@ -243,7 +243,8 @@ fn r12_custom_pets_end_to_end_with_ui_build_and_second_project_import() {
                     BuildKind::Server,
                     BuildKind::Client,
                     BuildKind::Eoserv,
-                    BuildKind::Deep
+                    BuildKind::Deep,
+                    BuildKind::Reoserv
                 ][..]
             )
         );

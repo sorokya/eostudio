@@ -1246,6 +1246,7 @@ fn eoserv_table_for_ini(name: &str) -> Option<Option<&'static str>> {
         "home.ini" => Some(Some("inns")),
         "speech.ini" => Some(Some("talk")),
         "formulas.ini" => Some(None),
+        "arenas.ini" => Some(Some("arenas")),
         _ => None,
     }
 }

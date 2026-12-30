@@ -924,7 +924,7 @@ max = 10
 #[test]
 fn presets_validate_and_list_fields_and_roles() {
     assert_eq!(super::presets::preset_names()[0], "0.3.x");
-    assert_eq!(super::presets::TABLE_NAMES.len(), 10);
+    assert_eq!(super::presets::TABLE_NAMES.len(), 11);
     for preset in super::presets::preset_names() {
         let schemas = super::presets::load(preset);
         let tables: Vec<&str> = schemas.iter().map(|schema| schema.table.as_str()).collect();

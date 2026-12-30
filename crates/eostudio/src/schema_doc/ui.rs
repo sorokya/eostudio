@@ -898,6 +898,7 @@ pub(super) fn build(
         ("Client", BuildKind::Client),
         ("EOSERV", BuildKind::Eoserv),
         ("Deep", BuildKind::Deep),
+        ("REOSERV", BuildKind::Reoserv),
     ] {
         let check = ui.add(
             scrolls[TAB_LAYOUTS],
@@ -919,9 +920,9 @@ pub(super) fn build(
         );
         layout_builds_checks.push(check);
     }
-    let layout_builds_checks: [Handle<CheckBox<Msg>>; 4] = layout_builds_checks
+    let layout_builds_checks: [Handle<CheckBox<Msg>>; 5] = layout_builds_checks
         .try_into()
-        .expect("four build check boxes");
+        .expect("five build check boxes");
     let layout_header_label = ui.add(
         scrolls[TAB_LAYOUTS],
         label("File Header", true).bounds(0, 0, 100, 14),
@@ -2816,7 +2817,7 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
     let split_edit_w = 56;
     let builds_label_w = 44;
     let build_gap = 4;
-    let build_widths = [54, 50, 64, 44];
+    let build_widths = [54, 50, 64, 44, 68];
     let builds_span =
         build_widths.iter().sum::<i32>() + build_gap * (build_widths.len() as i32 - 1);
     let file_edit_w = ((full_w * 32) / 100).clamp(110, 250).min(
