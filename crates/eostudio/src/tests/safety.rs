@@ -148,15 +148,23 @@ fn build_outside_consent_is_remembered_and_changed_folder_asks_again() {
 
     h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
     h.paint();
-    let text = dialog_text(&mut h);
     let outside = temp.path.join("outside");
     let outside_text = outside.to_string_lossy();
+    let build_there = wait_for_button(&mut h, "Build There");
+    let text = dialog_text(&mut h);
     assert!(
         text.contains(&*outside_text)
-            && text.contains("which is outside the project folder. Build there?"),
+            && text.contains("outside the project folder:")
+            && text.contains("EO Studio asks once for each folder."),
         "question names the full folder and asks plainly:\n{text}"
     );
-    let build_there = wait_for_button(&mut h, "Build There");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.trim() == outside_text.as_ref()),
+        "the folder sits on its own line:\n{text}"
+    );
     h.click_widget(build_there);
     wait_until(&mut h, "allowed build to finish", |app| {
         app.build_state.active_token.is_none()
@@ -359,6 +367,10 @@ fn build_outside_question_for_sensitive_folders_is_stronger() {
                 || text.contains("Files on it may be replaced."),
             "stronger sentence: {text}"
         );
+        assert!(
+            text.contains("EO Studio asks once for each folder."),
+            "second line: {text}"
+        );
     }
     let text =
         crate::dialogs::output_consent::output_consent_message(std::slice::from_ref(&settings));
@@ -366,17 +378,19 @@ fn build_outside_question_for_sensitive_folders_is_stronger() {
         text.contains("This folder holds settings of other programs."),
         "settings sentence: {text}"
     );
+    assert!(text.contains("EO Studio asks once for each folder."));
 }
 
 #[test]
 fn build_outside_question_screenshots_classic_and_dark_1024x768() {
+    use eostudio_core::project::{OutsideOutput, OutsideOutputKind};
     for (label, scheme_name, file_suffix) in [
         ("classic", "Windows Standard", "classic"),
         ("classic-dark", "Classic Dark", "classic-dark"),
     ] {
         let temp = TempDir::new(&format!("r12-outside-shot-{label}"));
         let project = temp.path.join("project");
-        empty_project(&project, &[("vanilla", "../outside")]);
+        empty_project(&project, &[("vanilla", "build/vanilla")]);
         let config = temp.path.join("config");
         fs::create_dir_all(&config).expect("config dir");
         let settings = Settings {
@@ -388,15 +402,20 @@ fn build_outside_question_screenshots_classic_and_dark_1024x768() {
         let hooks = TestHooks::set(Some(config), Some(project.clone()));
         let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
         wait_for_open(&mut h);
-        h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
+        let message = crate::dialogs::output_consent::output_consent_message(&[OutsideOutput {
+            path: PathBuf::from("/srv/server"),
+            display: "/srv/server".to_owned(),
+            kind: OutsideOutputKind::Ordinary,
+        }]);
+        let owner = h.app().form;
+        let form =
+            crate::dialogs::output_consent::show_output_consent_dialog(h.ui(), owner, &message);
         h.paint();
-        let _ = wait_for_button(&mut h, "Build There");
         save_app_screenshot(
             &mut h,
             &format!("r12-safety-build-outside-{file_suffix}-1024x768.png"),
         );
-        let cancel = dialog_button(&mut h, "Cancel").expect("cancel");
-        h.click_widget(cancel);
+        h.ui().close(form);
         h.paint();
         drop(h);
         drop(hooks);
@@ -663,4 +682,62 @@ fn build_targets_only_consents_to_changed_outside_targets() {
     h.paint();
     drop(h);
     drop(hooks);
+}
+
+#[test]
+fn build_outside_question_screenshots_home_and_all_1024x768() {
+    use eostudio_core::project::{OutsideOutput, OutsideOutputKind};
+    for (label, scheme_name, file_suffix) in [
+        ("classic", "Windows Standard", "classic"),
+        ("classic-dark", "Classic Dark", "classic-dark"),
+    ] {
+        for kind in ["home", "build-all"] {
+            let temp = TempDir::new(&format!("r12-shot-{label}-{kind}"));
+            let project = temp.path.join("project");
+            empty_project(&project, &[("vanilla", "build/vanilla")]);
+            let config = temp.path.join("config");
+            fs::create_dir_all(&config).expect("config dir");
+            let settings = Settings {
+                theme: "Classic".to_owned(),
+                color_scheme: scheme_name.to_owned(),
+                ..Settings::default()
+            };
+            settings.save().expect("save review settings");
+            let hooks = TestHooks::set(Some(config), Some(project.clone()));
+            let mut h = Harness::<App>::new(1024, 768).expect("GPU adapter");
+            wait_for_open(&mut h);
+            let message = if kind == "home" {
+                crate::dialogs::output_consent::output_consent_message(&[OutsideOutput {
+                    path: PathBuf::from("/home/example"),
+                    display: "/home/example".to_owned(),
+                    kind: OutsideOutputKind::Home,
+                }])
+            } else {
+                crate::dialogs::output_consent::output_consent_message(&[
+                    OutsideOutput {
+                        path: PathBuf::from("/srv/eo/first"),
+                        display: "/srv/eo/first".to_owned(),
+                        kind: OutsideOutputKind::Ordinary,
+                    },
+                    OutsideOutput {
+                        path: PathBuf::from("/srv/eo/second"),
+                        display: "/srv/eo/second".to_owned(),
+                        kind: OutsideOutputKind::Ordinary,
+                    },
+                ])
+            };
+            let owner = h.app().form;
+            let form =
+                crate::dialogs::output_consent::show_output_consent_dialog(h.ui(), owner, &message);
+            h.paint();
+            save_app_screenshot(
+                &mut h,
+                &format!("r12-safety-build-outside-{kind}-{file_suffix}-1024x768.png"),
+            );
+            h.ui().close(form);
+            h.paint();
+            drop(h);
+            drop(hooks);
+        }
+    }
 }

@@ -12,59 +12,73 @@ use crate::shell::status;
 /// Plain question for one or more outside output folders.
 pub fn output_consent_message(outputs: &[OutsideOutput]) -> String {
     if let [only] = outputs {
-        return match only.kind {
-            OutsideOutputKind::Ordinary => format!(
-                "This project builds into {}, which is outside the project folder. Build there?",
-                only.display
-            ),
-            OutsideOutputKind::Home => format!(
-                "This project builds into your home folder, {}, which is outside the project folder. Files in it may be replaced. Build there?",
-                only.display
-            ),
-            OutsideOutputKind::DriveRoot => format!(
-                "This project builds into the root of a drive, {}, which is outside the project folder. Files on it may be replaced. Build there?",
-                only.display
-            ),
-            OutsideOutputKind::System => format!(
-                "This project builds into a system folder, {}, which is outside the project folder. Files in it may be replaced. Build there?",
-                only.display
-            ),
-            OutsideOutputKind::OtherPrograms => format!(
-                "This project builds into {}, which is outside the project folder. This folder holds settings of other programs. Build there?",
-                only.display
-            ),
+        let intro = match only.kind {
+            OutsideOutputKind::Ordinary | OutsideOutputKind::OtherPrograms => {
+                "This project builds into a folder outside the project folder:"
+            }
+            OutsideOutputKind::Home => {
+                "This project builds into your home folder, which is outside the project folder:"
+            }
+            OutsideOutputKind::DriveRoot => {
+                "This project builds into the root of a drive, which is outside the project folder:"
+            }
+            OutsideOutputKind::System => {
+                "This project builds into a system folder, which is outside the project folder:"
+            }
         };
+        let mut text = format!("{intro}\n{}\n", only.display);
+        match only.kind {
+            OutsideOutputKind::Ordinary => {}
+            OutsideOutputKind::Home => text.push_str("\nFiles in it may be replaced.\n"),
+            OutsideOutputKind::DriveRoot => {
+                text.push_str("\nFiles on it may be replaced.\n");
+            }
+            OutsideOutputKind::System => {
+                text.push_str("\nFiles in it may be replaced.\n");
+            }
+            OutsideOutputKind::OtherPrograms => {
+                text.push_str("\nThis folder holds settings of other programs.\n");
+            }
+        }
+        text.push_str("\nEO Studio asks once for each folder.\n\nBuild there?");
+        return text;
     }
-    let mut text = String::from("This project builds into folders outside the project folder:\n");
+    let mut text = String::from("This project builds into folders outside the project folder:\n\n");
     for output in outputs {
         text.push_str(&output.display);
         text.push('\n');
     }
-    if outputs.iter().any(|output| {
+    let sensitive = outputs.iter().any(|output| {
         matches!(
             output.kind,
             OutsideOutputKind::Home | OutsideOutputKind::DriveRoot | OutsideOutputKind::System
         )
-    }) {
+    });
+    let other_programs = outputs
+        .iter()
+        .any(|output| output.kind == OutsideOutputKind::OtherPrograms);
+    if sensitive || other_programs {
+        text.push('\n');
+    }
+    if sensitive {
         text.push_str(
-            "\nSome of these are your home folder, a drive root or system folders. Files in them may be replaced.\n",
+            "Some of these are your home folder, a drive root or system folders. Files in them may be replaced.\n",
         );
     }
-    if outputs
-        .iter()
-        .any(|output| output.kind == OutsideOutputKind::OtherPrograms)
-    {
-        text.push_str("\nSome of these folders hold settings of other programs.\n");
+    if other_programs {
+        text.push_str("Some of these folders hold settings of other programs.\n");
     }
-    text.push_str("\nBuild there?");
+    text.push_str("\nEO Studio asks once for each folder.\n\nBuild there?");
     text
 }
 
 pub fn show_output_consent_dialog(ui: &mut Ui<Msg>, owner: FormId, message: &str) -> FormId {
-    let width = 520;
-    let chars = message.chars().count().max(1) as i32;
-    let estimated_lines = (chars + 74) / 75;
-    let body_height = (estimated_lines * 16 + 10).clamp(48, 180);
+    let width = 540;
+    let estimated_lines: i32 = message
+        .lines()
+        .map(|line| line.chars().count().div_ceil(74).max(1) as i32)
+        .sum();
+    let body_height = (estimated_lines * 16 + 10).clamp(64, 300);
     let buttons_y = 16 + body_height + 14;
     let height = buttons_y + 23 + 12;
     let mut form = ui

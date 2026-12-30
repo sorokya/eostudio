@@ -127,16 +127,25 @@ order = ["iron_sword", "wooden_sword"]
   every target in order through `eostudio-formats::build::run`.
   Output folders inside the project are built without asking. A target whose
   output folder is outside the project asks the first time per project and
-  folder in the app (choosing the folder in Build Targets counts as consent,
-  and a changed folder asks again), with a stronger warning for the home
-  folder, a drive root or a system folder. The command line `build` stops with
-  exit code 1 and names the folder and `--allow-outside`; `export <project>
-  <out>` takes its folder as consent. Build and export files are written only
-  through checked relative paths below the output folder: absolute paths,
-  `.` and `..`, empty parts, Windows device names, control characters and
-  `.git` in any spelling are refused before anything is written, and links in
-  the output folder that lead outside it are not followed. The output folder
-  itself may be a link the user chose.
+  folder in the app; choosing a changed folder in Build Targets counts as
+  consent for that target only, while untouched outside targets still ask on
+  their first build. The warning is stronger for the home folder, a drive
+  root, a system folder, hidden folders below home, `~/Library` on macOS,
+  `AppData` on Windows and startup folders; those that hold another
+  program's settings say so. The command line `build` stops with exit code 1
+  and names the folder and `--allow-outside`; `export <project> <out>` takes
+  its folder as consent. An output folder that is or contains `.git` in any
+  spelling or link, the project folder itself, a parent of the project, or
+  one of the project's own data folders or files (`schema`, every schema
+  table folder, `maps`, `quests`, `gfx`, `client`, `passthrough`, `gui`,
+  `.eostudio`, `eostudio.toml`, `ids.lock.toml`, `formulas.toml`,
+  `music.toml`) is refused always, including with `--allow-outside` and for
+  export; the message suggests another folder such as `build/vanilla`. Build
+  and export files are written only through checked relative paths below the
+  output folder: absolute paths, `.` and `..`, empty parts, Windows device
+  names, control characters and `.git` in any spelling are refused before
+  anything is written, and links in the output folder that lead outside it
+  are not followed. The output folder itself may be a link the user chose.
   Validation errors block a build unless `--allow-errors` is given. A compact
   build (or `BuildOptions::renumber`) renumbers locked ids densely in key order
   and writes `migrations/id-mapping.json` plus guarded, transactional SQL
