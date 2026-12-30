@@ -31,6 +31,7 @@ use crate::msg::{
 const SCENES: &[&str] = &[
     "icon",
     "icon-32",
+    "icons/arena",
     "icons/back",
     "icons/build",
     "icons/git-commit",
@@ -46,8 +47,10 @@ const SCENES: &[&str] = &[
     "banner",
     "map-paint",
     "map-warps",
+    "arena-move",
     "shop-witch",
     "schema-field",
+    "schema-layers",
     "quest-graph",
     "npc-library",
     "git-map-diff",
@@ -63,6 +66,7 @@ const SCENES: &[&str] = &[
 ];
 
 const ICONS: &[(&str, eostudio::icons::Icon)] = &[
+    ("arena", eostudio::icons::Icon::Arena),
     ("back", eostudio::icons::Icon::Back),
     ("build", eostudio::icons::Icon::Build),
     ("git-commit", eostudio::icons::Icon::GitCommit),
@@ -80,6 +84,7 @@ const ICONS: &[(&str, eostudio::icons::Icon)] = &[
 const RECORDINGS: &[&str] = &[
     "map-paint",
     "map-warps",
+    "arena-move",
     "quest-typing",
     "paint-hat",
     "gui-try",
@@ -218,8 +223,10 @@ fn capture_scene(out: &Path, name: &str) {
         }
         "map-paint" => capture_map_paint(out),
         "map-warps" => capture_map_warps(out),
+        "arena-move" => capture_arena_move(out),
         "shop-witch" => capture_shop_witch(out),
         "schema-field" => capture_schema_field(out),
+        "schema-layers" => capture_schema_layers(out),
         "quest-graph" => capture_quest_graph(out),
         "npc-library" => capture_npc_library(out),
         "git-map-diff" => capture_git_map_diff(out),
@@ -1352,7 +1359,7 @@ fn open_demo(
     theme: &str,
     scheme: &str,
 ) -> (Harness<App>, TempDir, TestHooks, Arc<Project>) {
-    open_demo_with(label, width, height, theme, scheme, |_| {})
+    open_demo_prepared(label, width, height, theme, scheme, |_| {}, |_| {})
 }
 
 fn open_demo_with(
@@ -1362,6 +1369,29 @@ fn open_demo_with(
     theme: &str,
     scheme: &str,
     prepare: impl FnOnce(&Path),
+) -> (Harness<App>, TempDir, TestHooks, Arc<Project>) {
+    open_demo_prepared(label, width, height, theme, scheme, prepare, |_| {})
+}
+
+fn open_demo_with_project(
+    label: &str,
+    width: u32,
+    height: u32,
+    theme: &str,
+    scheme: &str,
+    prepare: impl FnOnce(&mut Project),
+) -> (Harness<App>, TempDir, TestHooks, Arc<Project>) {
+    open_demo_prepared(label, width, height, theme, scheme, |_| {}, prepare)
+}
+
+fn open_demo_prepared(
+    label: &str,
+    width: u32,
+    height: u32,
+    theme: &str,
+    scheme: &str,
+    prepare_dir: impl FnOnce(&Path),
+    prepare_project: impl FnOnce(&mut Project),
 ) -> (Harness<App>, TempDir, TestHooks, Arc<Project>) {
     let server = eostudio_testdata::server()
         .unwrap_or_else(|| panic!("site capture: server test data is missing"));
@@ -1376,9 +1406,12 @@ fn open_demo_with(
         &client_dir,
         &project_dir,
         "My World",
-        repair_site_project,
+        |project| {
+            repair_site_project(project);
+            prepare_project(project);
+        },
     );
-    prepare(&project_dir);
+    prepare_dir(&project_dir);
     let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     Settings {
         theme: theme.to_owned(),
@@ -2297,6 +2330,313 @@ fn capture_schema_field(out: &Path) {
     }
     d.hold_end(Duration::from_millis(2000));
     d.finish_recording_on_last_frame();
+}
+
+fn arena_doc_state<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::arena_doc::ArenaUi {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.arena.as_deref())
+        .expect("arena page open")
+}
+
+fn arena_screen_point(h: &Harness<App>, doc: &DocKey, tile: (i32, i32)) -> Point {
+    let arena = arena_doc_state(h, doc);
+    let overlay = h
+        .widget_rect(arena.overlay)
+        .expect("arena map overlay visible");
+    let (sx, sy) = arena.tile_screen_point(tile);
+    Point::new(overlay.x + sx, overlay.y + sy)
+}
+
+fn arena_list_row_point(h: &mut Harness<App>, doc: &DocKey, row: usize) -> Point {
+    let list = arena_doc_state(h, doc).list;
+    let rect = h.widget_rect(list).expect("arena places list visible");
+    let row_height = h.ui()[list]
+        .fixed_row_height()
+        .unwrap_or(crate::list_style::TEXT_ROW_HEIGHT);
+    let metrics = h.ui().theme_metrics();
+    let border = metrics.field_border.max(0);
+    let header = metrics.header_height;
+    Point::new(
+        rect.x + rect.width / 2,
+        rect.y + border + header + row as i32 * row_height + row_height / 2,
+    )
+}
+
+fn arena_tile_is_wall(project: &Project, map_key: &Key, tile: (i32, i32)) -> bool {
+    let Some(schema) = project.map_schema() else {
+        return false;
+    };
+    let Some(map) = project.map_documents.get(map_key) else {
+        return false;
+    };
+    let Some(value) = eostudio_core::map_model::spec_i32_at(map, schema, tile.0, tile.1) else {
+        return false;
+    };
+    let variant = eostudio_core::map_model::spec_variant(schema, value).unwrap_or("");
+    let glyph = eostudio_core::map_model::spec_attr_str(schema, value, "glyph").unwrap_or("");
+    variant.eq_ignore_ascii_case("wall") || glyph.eq_ignore_ascii_case("wall")
+}
+
+fn arena_tile_in_map(project: &Project, map_key: &Key, tile: (i32, i32)) -> bool {
+    let Some(schema) = project.map_schema() else {
+        return false;
+    };
+    let Some(map) = project.map_documents.get(map_key) else {
+        return false;
+    };
+    tile.0 >= 0
+        && tile.1 >= 0
+        && tile.0 <= eostudio_core::map_model::map_width(map, schema)
+        && tile.1 <= eostudio_core::map_model::map_height(map, schema)
+}
+
+fn capture_arena_move(out: &Path) {
+    let (mut h, _temp, _hooks, project) = open_demo_with_project(
+        "site-arena-move",
+        1024,
+        768,
+        "Classic",
+        "Windows Standard",
+        |project| {
+            let mut conflicts = eostudio_formats::ConflictCounts::default();
+            let mut warnings = Vec::new();
+            let mut losses =
+                eostudio_formats::loss::LossReport::new("site", "builtin arenas", "project");
+            let count = eostudio_formats::arenas::import_builtin_arenas(
+                project,
+                eostudio_formats::ConflictPolicy::Skip,
+                &mut conflicts,
+                &mut warnings,
+                &mut losses,
+            );
+            assert_eq!(count, 5, "the five original arenas are imported");
+        },
+    );
+    let arena_key = find_record(&project, "arenas", "PVP Main Arena");
+    let doc = DocKey::Record {
+        table: "arenas".to_owned(),
+        key: arena_key.clone(),
+    };
+    open_doc(&mut h, doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let project_panel = h.app().project_panel;
+    assert!(
+        h.ui().set_panel_auto_hidden(project_panel, true),
+        "Project tree collapses to its auto-hide strip"
+    );
+    h.paint();
+    h.paint();
+
+    let schema = project.schema("arenas").expect("arenas schema").clone();
+    let record = project.tables["arenas"][&arena_key].clone();
+    let places = eostudio_formats::arenas::extract(&schema, &record, 0).places;
+    let row = 1usize;
+    let place = places.get(row).copied().expect("second arena place");
+    let from_tile = (place.from_x as i32, place.from_y as i32);
+    let to_tile = (place.to_x as i32, place.to_y as i32);
+    let map_key = project
+        .lock
+        .table("maps")
+        .and_then(|lock| lock.key_of(46))
+        .cloned()
+        .or_else(|| arena_doc_state(&h, &doc).map_key.clone())
+        .expect("arena map");
+
+    // A nearby open tile, clear of every other marker and well inside the view.
+    let endpoints: Vec<(i32, i32)> = places
+        .iter()
+        .flat_map(|place| {
+            [
+                (place.from_x as i32, place.from_y as i32),
+                (place.to_x as i32, place.to_y as i32),
+            ]
+        })
+        .collect();
+    let overlay = h
+        .widget_rect(arena_doc_state(&h, &doc).overlay)
+        .expect("arena map overlay");
+    let mut target_tile = None;
+    for (dx, dy) in [
+        (2, 0),
+        (-2, 0),
+        (0, -2),
+        (0, 2),
+        (2, -2),
+        (-2, 2),
+        (3, 0),
+        (-3, 0),
+        (1, 0),
+        (-1, 0),
+        (0, -1),
+        (0, 1),
+    ] {
+        let candidate = (to_tile.0 + dx, to_tile.1 + dy);
+        if !arena_tile_in_map(&project, &map_key, candidate)
+            || arena_tile_is_wall(&project, &map_key, candidate)
+            || endpoints.contains(&candidate)
+        {
+            continue;
+        }
+        let point = arena_screen_point(&h, &doc, candidate);
+        if point.x > overlay.x + 24
+            && point.x < overlay.right() - 24
+            && point.y > overlay.y + 24
+            && point.y < overlay.bottom() - 24
+        {
+            target_tile = Some(candidate);
+            break;
+        }
+    }
+    let target_tile = target_tile.expect("an open, visible tile to drag the arena tile to");
+    let start_point = arena_screen_point(&h, &doc, to_tile);
+    assert!(
+        start_point.x > overlay.x
+            && start_point.x < overlay.right()
+            && start_point.y > overlay.y
+            && start_point.y < overlay.bottom(),
+        "blue arena tile {to_tile:?} is visible at {start_point:?} in {overlay:?}"
+    );
+    let target_point = arena_screen_point(&h, &doc, target_tile);
+    let list_point = arena_list_row_point(&mut h, &doc, row);
+    {
+        let list = arena_doc_state(&h, &doc).list;
+        assert_eq!(
+            h.ui()[list].selection(),
+            Some(0),
+            "the first place starts selected"
+        );
+    }
+
+    let mut d = Director::new(h, "arena-move", Some(out), None);
+    d.begin();
+    d.wait(Duration::from_millis(300));
+    // Select the second place in the list.
+    d.move_to(list_point, Duration::from_millis(620));
+    d.wait(Duration::from_millis(180));
+    d.click();
+    d.wait(Duration::from_millis(420));
+    {
+        let list = arena_doc_state(&d.h, &doc).list;
+        assert_eq!(
+            d.h.ui()[list].selection(),
+            Some(row),
+            "clicking the list selects its place"
+        );
+    }
+    // Pick up its blue arena tile and drag it to the open tile.
+    d.move_to(start_point, Duration::from_millis(760));
+    d.wait(Duration::from_millis(320));
+    d.drag(start_point, target_point, Duration::from_millis(1100));
+    d.wait(Duration::from_millis(650));
+    {
+        let open = d.h.app().open.as_ref().expect("project open");
+        let record = open.project.tables["arenas"][&arena_key].clone();
+        let schema = open.project.schema("arenas").expect("schema").clone();
+        let moved = eostudio_formats::arenas::extract(&schema, &record, 0).places[row];
+        assert_eq!(
+            (moved.from_x as i32, moved.from_y as i32),
+            from_tile,
+            "dragging the arena tile leaves the waiting tile alone"
+        );
+        assert_eq!(
+            (moved.to_x as i32, moved.to_y as i32),
+            target_tile,
+            "the arena tile moves to the dropped tile"
+        );
+    }
+    let list = arena_doc_state(&d.h, &doc).list;
+    assert_eq!(
+        d.h.ui()[list].item(row).text(2),
+        format!("{}, {}", target_tile.0, target_tile.1),
+        "the places list follows the drag"
+    );
+    // Rest on the updated list row, then hold the finished state.
+    d.move_to(list_point, Duration::from_millis(700));
+    d.wait(Duration::from_millis(500));
+    d.hold_end(Duration::from_millis(1500));
+    let dock = d.h.app().dock;
+    assert_eq!(
+        d.h.ui()[dock].is_panel_pinned("project"),
+        Some(false),
+        "the Project tab stays unpinned through the recording"
+    );
+    assert!(
+        !d.h.ui()[dock].is_flyout_open("project"),
+        "no Project fly-out opens during the recording"
+    );
+    d.finish_recording();
+}
+
+fn capture_schema_layers(out: &Path) {
+    let (mut h, _temp, _hooks, _project) = open_demo(
+        "site-schema-layers",
+        1280,
+        768,
+        "Classic",
+        "Windows Standard",
+    );
+    let schema_doc = DocKey::Schema("maps".to_owned());
+    open_doc(&mut h, schema_doc.clone());
+    w2_settle_thumbs(&mut h);
+    close_bottom_docks(&mut h);
+    let layers_tab = schema_doc_state(&h, &schema_doc)
+        .tab_captions
+        .iter()
+        .position(|caption| *caption == "Layers")
+        .expect("Maps schema has a Layers page");
+    h.send(Msg::Schema(crate::msg::SchemaMsg::TabSelected {
+        doc: schema_doc.clone(),
+        index: layers_tab,
+    }));
+    h.paint();
+    h.paint();
+    let add_objects = schema_doc_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .expect("layers page")
+        .add_objects_btn;
+    h.click_widget(add_objects);
+    h.paint();
+    h.paint();
+    let ok = schema_doc_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .expect("layers page")
+        .dialog
+        .as_ref()
+        .expect("Add Objects dialog")
+        .ok;
+    h.type_text("Lights");
+    h.paint();
+    h.paint();
+    h.click_widget(ok);
+    h.paint();
+    h.paint();
+    h.paint();
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        let schema = open.project.schema("maps").expect("maps schema");
+        let layer = schema.entity_layer("lights").expect("Lights layers added");
+        assert_eq!(layer.label, "Lights");
+        let layers = schema_doc_state(&h, &schema_doc)
+            .layers
+            .as_ref()
+            .expect("layers page");
+        let selected = layers.selected.as_ref().expect("new layer selected");
+        assert_eq!(
+            (selected.kind, selected.key.as_str()),
+            (crate::schema_doc::layers::LayerKind::Objects, "lights"),
+            "the new Lights object layer is selected"
+        );
+    }
+    let region = doc_region_with_tabs(&mut h, &schema_doc);
+    let d = Director::new(h, "schema-layers", Some(out), Some(region));
+    d.finish_still(out);
 }
 
 fn quest_named(project: &Project, name: &str) -> Key {
