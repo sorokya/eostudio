@@ -66,13 +66,38 @@ pub(super) fn null_config_path() -> &'static str {
 /// on macOS, Ctrl elsewhere, matching bevel's `Shortcut::command` and its
 /// text and grid controls.
 pub(super) fn command_modifiers() -> Modifiers {
+    Modifiers::command_modifier()
+}
+
+/// The platform command key itself (Command on macOS, Ctrl elsewhere).
+pub(super) fn command_key() -> InputKey {
     if cfg!(target_os = "macos") {
-        Modifiers {
-            logo: true,
-            ..Modifiers::NONE
-        }
+        InputKey::Super
     } else {
-        Modifiers::CTRL
+        InputKey::Control
+    }
+}
+
+/// Command+Shift modifiers, for shifted shortcuts.
+pub(super) fn command_shift_modifiers() -> Modifiers {
+    let mut modifiers = command_modifiers();
+    modifiers.shift = true;
+    modifiers
+}
+
+/// Command+Alt modifiers, for shortcuts such as Move Tab to Other Group.
+pub(super) fn command_alt_modifiers() -> Modifiers {
+    let mut modifiers = command_modifiers();
+    modifiers.alt = true;
+    modifiers
+}
+
+/// Presses Redo's shortcut: Command+Shift+Z on macOS, Ctrl+Y elsewhere.
+pub(super) fn press_redo(h: &mut Harness<App>) {
+    if cfg!(target_os = "macos") {
+        h.press_key(InputKey::Char('z'), command_shift_modifiers());
+    } else {
+        h.press_key(InputKey::Char('y'), command_modifiers());
     }
 }
 

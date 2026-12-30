@@ -167,7 +167,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
             Value::Int(min_old)
         );
     }
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -411,7 +411,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
 
     // Keyboard only from here on: Ctrl+, opens Go to anything; typing part of the NPC's
     // name filters it and Enter opens the NPC document.
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     assert!(h.app().search_state.open, "Ctrl+, opens Go to anything");
     let goto_pick = h.app().search_state.pick;
     assert!(h.ui()[goto_pick].is_open());
@@ -476,7 +476,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     }
 
     // Move to the first drop's item cell with the keyboard.
-    h.press_key(InputKey::Home, Modifiers::CTRL);
+    h.press_key(InputKey::Home, command_modifiers());
     assert_eq!(
         h.ui()[drops_grid].caret(),
         Some((0, 0)),
@@ -584,7 +584,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         );
     }
     assert_eq!(h.ui()[drops_grid].cell(0, 0), old_item_name);
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(

@@ -1528,9 +1528,8 @@ pub fn build_strings_document(
                 let doc = doc_key.clone();
                 move |event| {
                     if event.pressed
-                        && event.modifiers.ctrl
+                        && event.modifiers.command()
                         && !event.modifiers.alt
-                        && !event.modifiers.logo
                         && event.key == bevel::Key::Enter
                     {
                         Some(Msg::Strings(StringsMsg::TranslateNext { doc: doc.clone() }))
@@ -1573,9 +1572,8 @@ pub fn build_strings_document(
                 let doc = doc_key.clone();
                 move |event| {
                     if event.pressed
-                        && event.modifiers.ctrl
+                        && event.modifiers.command()
                         && !event.modifiers.alt
-                        && !event.modifiers.logo
                         && event.key == bevel::Key::Enter
                     {
                         Some(Msg::Strings(StringsMsg::TranslateNext { doc: doc.clone() }))

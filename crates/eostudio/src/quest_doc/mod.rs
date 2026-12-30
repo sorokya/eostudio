@@ -798,11 +798,10 @@ fn key_hook(doc: DocKey) -> impl Fn(&KeyEvent) -> Option<Msg> + 'static {
         if !event.pressed {
             return None;
         }
-        let ctrl = event.modifiers.ctrl;
+        let command = event.modifiers.command();
         let alt = event.modifiers.alt;
-        let logo = event.modifiers.logo;
         let shift = event.modifiers.shift;
-        if !ctrl && !alt && !logo {
+        if !event.modifiers.ctrl && !alt && !event.modifiers.logo {
             match event.key {
                 BevelKey::F(12) if shift => {
                     return Some(Msg::Quest(QuestMsg::FindReferences {
@@ -825,13 +824,13 @@ fn key_hook(doc: DocKey) -> impl Fn(&KeyEvent) -> Option<Msg> + 'static {
                 _ => {}
             }
         }
-        if ctrl && !alt && !logo && event.key == BevelKey::Enter {
+        if command && !alt && event.key == BevelKey::Enter {
             return Some(Msg::Quest(QuestMsg::ChangeAtCaret { doc: doc.clone() }));
         }
-        if ctrl && !alt && !logo && event.key == BevelKey::Char('.') {
+        if command && !alt && event.key == BevelKey::Char('.') {
             return Some(Msg::Quest(QuestMsg::QuickFix { doc: doc.clone() }));
         }
-        if alt && !ctrl && !logo && event.key == BevelKey::Down {
+        if alt && !event.modifiers.ctrl && !event.modifiers.logo && event.key == BevelKey::Down {
             return Some(Msg::Quest(QuestMsg::ChangeAtCaret { doc: doc.clone() }));
         }
         None
@@ -1507,10 +1506,7 @@ fn context_menu_items_for(
         );
         items.push(
             MenuItem::new(unique_access_caption("Change\u{2026}", &mut used))
-                .shortcut(bevel::Shortcut::new(
-                    bevel::Key::Enter,
-                    bevel::Modifiers::CTRL,
-                ))
+                .shortcut(crate::shortcuts::command_key(bevel::Key::Enter))
                 .on_click(Msg::Quest(QuestMsg::ChangeReference {
                     doc: doc.clone(),
                     span_start: chip.span.start,
@@ -3091,7 +3087,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                 if let Some(quest) = app.documents[index].quest.as_ref() {
                     ui.focus(quest.graph_canvas);
                 }
-                if event.clicks >= 2 && event.modifiers.ctrl {
+                if event.clicks >= 2 && event.modifiers.command() {
                     open_reference(app, ui, key, link.kind, &link.key);
                 } else if event.clicks >= 2 {
                     if let Some(chip) = chip {
@@ -3109,7 +3105,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                     } else {
                         open_reference(app, ui, key, link.kind, &link.key);
                     }
-                } else if event.modifiers.ctrl {
+                } else if event.modifiers.command() {
                     open_reference(app, ui, key, link.kind, &link.key);
                 }
                 return;

@@ -43,17 +43,6 @@ const GAP: i32 = 4;
 const PAD: i32 = 4;
 const LINK_GAP: i32 = 1;
 
-const SHORTCUTS: [(&str, &str); SHORTCUT_COUNT] = [
-    ("Ctrl+F", "Find"),
-    ("Ctrl+P", "Commands"),
-    ("Ctrl+S", "Save"),
-    ("Ctrl+W", "Close tab"),
-    ("F6", "Switch panes"),
-    ("F7", "Build"),
-    ("F8", "Next problem"),
-    ("F1", "Help"),
-];
-
 /// One recent document row.
 #[derive(Debug, Clone)]
 pub struct RecentDocEntry {
@@ -786,7 +775,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
 
     let mut shortcut_keys = Vec::new();
     let mut shortcut_descs = Vec::new();
-    for (key, desc) in SHORTCUTS {
+    for (key, desc) in crate::shortcuts::start_page_shortcuts() {
         shortcut_keys.push(
             ui.add(
                 panel_shortcuts,
@@ -1222,7 +1211,13 @@ pub fn layout_and_apply(
     {
         let gap = 12;
         let half = ((inner_w - gap) / 2).max(100);
-        let key_w = ui.text_size("Ctrl+Tab", true).width + 8;
+        let shortcuts = crate::shortcuts::start_page_shortcuts();
+        let key_w = shortcuts
+            .iter()
+            .map(|(key, _)| ui.text_size(key, true).width)
+            .max()
+            .unwrap_or(0)
+            + 8;
         let desc_w = (half - key_w - 4).max(30);
         for index in 0..SHORTCUT_COUNT {
             let col = index / 4;
@@ -1230,7 +1225,7 @@ pub fn layout_and_apply(
             let x = inner_x + col as i32 * (half + gap);
             let y = content_y + row as i32 * row_h;
             ui[page.shortcut_keys[index]].set_bounds(x, y, key_w, row_h);
-            let desc = fit_text(ui, SHORTCUTS[index].1, desc_w);
+            let desc = fit_text(ui, shortcuts[index].1, desc_w);
             ui[page.shortcut_descs[index]].set_caption(desc);
             ui[page.shortcut_descs[index]].set_bounds(x + key_w + 3, y, desc_w, row_h);
         }

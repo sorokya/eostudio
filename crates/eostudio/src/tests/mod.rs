@@ -44,6 +44,7 @@ mod schema_editor;
 mod sheets;
 mod shell;
 mod shops_inns;
+mod shortcut_audit;
 mod site;
 mod skill_masters;
 mod start;

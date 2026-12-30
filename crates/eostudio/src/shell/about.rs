@@ -143,54 +143,68 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             (*heading, heading_h, *text, text_height)
         })
         .collect();
-    let editors = [
+    let cmd = crate::shortcuts::command_name();
+    let editors: Vec<(&str, String)> = vec![
         (
             "Map Editor",
-            "Right- or middle-drag pans; wheel zooms; B Brush, E Eraser, G Fill, I Eye Dropper, S Select; Alt+Left/Right history; Enter follows a warp.",
+            "Right- or middle-drag pans; wheel zooms; B Brush, E Eraser, G Fill, I Eye Dropper, S Select; Alt+Left/Right history; Enter follows a warp.".to_owned(),
         ),
         (
             "Map Selection",
-            "Drag to select; Ctrl+C/X/V copy, cut, paste; Delete clears; drag a handle to resize or the middle to move; Esc cancels.",
+            format!(
+                "Drag to select; {cmd}+C/X/V copy, cut, paste; Delete clears; drag a handle to resize or the middle to move; Esc cancels."
+            ),
         ),
         (
             "Graphics Library",
-            "Double-click opens an entry; Add, Replace, Remove and Export act on the selected \
-             entry; Ctrl+C copies its picture, Ctrl+V pastes one; drop a PNG or BMP to add or \
-             replace.",
+            format!(
+                "Double-click opens an entry; Add, Replace, Remove and Export act on the selected \
+                 entry; {cmd}+C copies its picture, {cmd}+V pastes one; drop a PNG or BMP to add or \
+                 replace."
+            ),
         ),
         (
             "Paint Editor",
-            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, R Rectangle, Shift+R Filled Rectangle; [ ] size; + - zoom; 0 fit; PgUp/PgDn frame.",
+            "S Select, M Move, P Pencil, B Brush, E Eraser, F Fill, I Eye Dropper, L Line, R Rectangle, Shift+R Filled Rectangle; [ ] size; + - zoom; 0 fit; PgUp/PgDn frame.".to_owned(),
         ),
         (
             "Frame Grid",
-            "Arrow keys move; Shift+click selects a range; Ctrl+click toggles frames; Ctrl+A selects all; Ctrl+wheel zooms; drop a PNG on a frame to replace it.",
+            format!(
+                "Arrow keys move; Shift+click selects a range; {cmd}+click toggles frames; {cmd}+A selects all; {cmd}+wheel zooms; drop a PNG on a frame to replace it."
+            ),
         ),
         (
             "Quest Editor and Graph",
-            "Ctrl+click a state name to jump to it (a definition lists its references); right-click for commands; Ctrl+Space completes; F12 opens a reference; Shift+F12 finds references; F2 renames the state; Ctrl+Enter changes the reference; Ctrl+. offers quick fixes; Ctrl+Shift+I inserts a reference. On the graph, drag pans, + - zoom and 0 fits.",
+            format!(
+                "{cmd}+click a state name to jump to it (a definition lists its references); right-click for commands; Ctrl+Space completes; F12 opens a reference; Shift+F12 finds references; F2 renames the state; {cmd}+Enter changes the reference; {cmd}+. offers quick fixes; {insert} inserts a reference. On the graph, drag pans, + - zoom and 0 fits.",
+                insert = crate::shortcuts::insert_reference(),
+            ),
         ),
         (
             "Formulas",
-            "Ctrl+Space completes variables and functions; click a name to insert it; Ctrl+Z undoes one word at a time.",
+            format!(
+                "Ctrl+Space completes variables and functions; click a name to insert it; {cmd}+Z undoes one word at a time."
+            ),
         ),
         (
             "Client Strings",
-            "Pick source and translation languages; Ctrl+Enter saves and moves to the next missing line; Ctrl+Z undoes by word.",
+            format!(
+                "Pick source and translation languages; {cmd}+Enter saves and moves to the next missing line; {cmd}+Z undoes by word."
+            ),
         ),
         (
             "Help Pages",
-            "Insert Link picks a page by title; Title and Bold tag the line; Ctrl+Space completes tags; the preview follows the caret.",
+            "Insert Link picks a page by title; Title and Bold tag the line; Ctrl+Space completes tags; the preview follows the caret.".to_owned(),
         ),
         (
             "Schema Editor",
-            "Add Field asks for label, name, type, reference, group and file layout; dropdown cells keep invalid values with the reason.",
+            "Add Field asks for label, name, type, reference, group and file layout; dropdown cells keep invalid values with the reason.".to_owned(),
         ),
     ];
-    let editor_layout: Vec<(&str, &str, i32)> = editors
+    let editor_layout: Vec<(&str, String, i32)> = editors
         .into_iter()
         .map(|(heading, body)| {
-            let lines = wrapped_line_count(ui, body, right_width).max(1);
+            let lines = wrapped_line_count(ui, &body, right_width).max(1);
             (heading, body, lines * line_h)
         })
         .collect();
@@ -232,33 +246,100 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             .bounds(16, 86, 420, line_h + 2),
     );
     let shortcuts = [
-        ("Ctrl+N", "New project or record"),
-        ("Ctrl+O", "Open project"),
-        ("Ctrl+S / Ctrl+Shift+S", "Save project / save all"),
-        ("Ctrl+F, F3, Shift+F3", "Find, find next, find previous"),
-        ("Ctrl+P", "Search and run any command"),
-        ("Ctrl+,", "Go to a record or map"),
-        ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-        ("Ctrl+W / Ctrl+F4", "Close the active document"),
-        ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous document"),
-        ("F6 / Shift+F6", "Next / previous pane"),
         (
-            "Ctrl+A / Ctrl+Shift+H/J",
+            bevel::Shortcut::command('n').to_string(),
+            "New project or record",
+        ),
+        (bevel::Shortcut::command('o').to_string(), "Open project"),
+        (
+            format!(
+                "{} / {}",
+                bevel::Shortcut::command('s'),
+                crate::shortcuts::save_all()
+            ),
+            "Save project / save all",
+        ),
+        (
+            format!(
+                "{}, {}, {}",
+                bevel::Shortcut::command('f'),
+                bevel::Shortcut::key(bevel::Key::F(3)),
+                bevel::Shortcut::new(bevel::Key::F(3), bevel::Modifiers::SHIFT)
+            ),
+            "Find, find next, find previous",
+        ),
+        (
+            bevel::Shortcut::command('p').to_string(),
+            "Search and run any command",
+        ),
+        (
+            crate::shortcuts::go_to().to_string(),
+            "Go to a record or map",
+        ),
+        (
+            format!(
+                "{} / {}",
+                bevel::Shortcut::command('z'),
+                crate::shortcuts::redo()
+            ),
+            "Undo / redo",
+        ),
+        (
+            format!(
+                "{} / {}",
+                bevel::Shortcut::command('w'),
+                crate::shortcuts::command_key(bevel::Key::F(4))
+            ),
+            "Close the active document",
+        ),
+        (
+            format!(
+                "{} / {}",
+                bevel::Shortcut::new(bevel::Key::Tab, bevel::Modifiers::CTRL),
+                bevel::Shortcut::new(
+                    bevel::Key::Tab,
+                    bevel::Modifiers {
+                        shift: true,
+                        ..bevel::Modifiers::CTRL
+                    }
+                )
+            ),
+            "Next / previous document",
+        ),
+        ("F6 / Shift+F6".to_owned(), "Next / previous pane"),
+        (
+            format!(
+                "{} / {}",
+                bevel::Shortcut::command('a'),
+                crate::shortcuts::command_shift_plus("H/J")
+            ),
             "Select all map tiles / mirror selection",
         ),
-        ("F5", "Try It for the open Interface screen"),
-        ("F7", "Build the project"),
-        ("F8 / Shift+F8", "Next / previous problem"),
-        ("F2", "Rename the item in the Project tree"),
-        ("Ctrl+Enter", "Commit in the Git panel"),
-        ("Ctrl+Shift+T", "Reopen the last closed tab"),
-        ("Ctrl+Shift+L", "Show active document in the tree"),
-        ("Tab / Shift+Tab", "Next / previous grid cell"),
-        ("Enter", "Commit a grid cell and move down"),
-        ("Ctrl+D / Insert", "Duplicate / insert blank grid rows"),
-        ("Alt+Up / Alt+Down", "Move selected grid rows"),
-        ("Delete", "Remove selected grid rows"),
-        ("Esc", "Close a cell editor or leave the grid"),
+        ("F5".to_owned(), "Try It for the open Interface screen"),
+        ("F7".to_owned(), "Build the project"),
+        ("F8 / Shift+F8".to_owned(), "Next / previous problem"),
+        ("F2".to_owned(), "Rename the item in the Project tree"),
+        (
+            crate::shortcuts::command_key(bevel::Key::Enter).to_string(),
+            "Commit in the Git panel",
+        ),
+        (
+            crate::shortcuts::reopen_closed_tab().to_string(),
+            "Reopen the last closed tab",
+        ),
+        (
+            crate::shortcuts::show_in_project_tree().to_string(),
+            "Show active document in the tree",
+        ),
+        ("Tab / Shift+Tab".to_owned(), "Next / previous grid cell"),
+        ("Enter".to_owned(), "Commit a grid cell and move down"),
+        (
+            format!("{} / Insert", bevel::Shortcut::command('d')),
+            "Duplicate / insert blank grid rows",
+        ),
+        ("Alt+Up / Alt+Down".to_owned(), "Move selected grid rows"),
+        ("Delete".to_owned(), "Remove selected grid rows"),
+        ("Esc".to_owned(), "Close a cell editor or leave the grid"),
     ];
     let mut y = 110;
     for (keys, description) in shortcuts {

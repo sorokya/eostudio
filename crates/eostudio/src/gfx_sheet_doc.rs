@@ -1083,13 +1083,17 @@ pub fn build_gfx_sheet_document(
         Canvas::new()
             .focusable(true)
             .accessible_name("Frame grid")
-            .accessible_description("Arrow keys move the selection; Ctrl+click selects several frames; Ctrl+wheel zooms; drop a PNG on a frame to replace it.")
+            .accessible_description(format!(
+                "Arrow keys move the selection; {click} selects several frames; {wheel} zooms; drop a PNG on a frame to replace it.",
+                click = crate::shortcuts::command_plus("click"),
+                wheel = crate::shortcuts::command_plus("wheel"),
+            ))
             .bounds(0, 0, 600, 400)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Gfx(GfxMsg::SheetClick {
                     doc: mouse_key.clone(),
                     point: event.position,
-                    toggle: event.modifiers.ctrl,
+                    toggle: event.modifiers.command(),
                     range: event.modifiers.shift,
                 })),
                 MouseKind::Move => Some(Msg::Gfx(GfxMsg::SheetHover {
@@ -1114,9 +1118,12 @@ pub fn build_gfx_sheet_document(
                     return None;
                 }
                 let modifiers = event.modifiers;
-                if modifiers.alt || modifiers.logo {
+                if modifiers.alt
+                    || ((modifiers.ctrl || modifiers.logo) && !modifiers.command())
+                {
                     return None;
                 }
+                let command = modifiers.command();
                 let handled = match event.key {
                     bevel::Key::Left
                     | bevel::Key::Right
@@ -1124,9 +1131,9 @@ pub fn build_gfx_sheet_document(
                     | bevel::Key::Down
                     | bevel::Key::Home
                     | bevel::Key::End
-                        if !modifiers.ctrl => true,
-                    bevel::Key::Space => true,
-                    bevel::Key::Char('a') if modifiers.ctrl => true,
+                        if !command => true,
+                    bevel::Key::Space if !command => true,
+                    bevel::Key::Char('a') if command => true,
                     _ => false,
                 };
                 handled.then(|| {
@@ -1193,9 +1200,10 @@ pub fn build_gfx_sheet_document(
     );
     let hint_label = ui.add(
         side_panel,
-        bevel::Label::new(
-            "Arrow keys move; Ctrl+click selects more; drop a PNG on a frame to replace it.",
-        )
+        bevel::Label::new(format!(
+            "Arrow keys move; {}+click selects more; drop a PNG on a frame to replace it.",
+            crate::shortcuts::command_name()
+        ))
         .show_accel_char(false)
         .word_wrap(true)
         .text_color(ColorRole::GrayText)
@@ -1697,17 +1705,24 @@ impl App {
                     let hovered = point.and_then(|point| hit_frame(sheet_doc, point));
                     let hint = match point {
                         None => None,
-                        Some(_) => Some(match hovered.and_then(|index| sheet_doc.frames.get(index)) {
-                            Some(frame) => format!(
-                                "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} px \u{00b7} Ctrl+click selects more",
-                                hovered.unwrap_or(0) + 1,
-                                sheet_doc.frames.len(),
-                                frame.caption,
-                                frame.rect.width,
-                                frame.rect.height
-                            ),
-                            None => "Arrow keys select frames \u{00b7} Ctrl+click selects more \u{00b7} Ctrl+wheel zooms".to_owned(),
-                        }),
+                        Some(_) => Some(
+                            match hovered.and_then(|index| sheet_doc.frames.get(index)) {
+                                Some(frame) => format!(
+                                    "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} px \u{00b7} {} selects more",
+                                    hovered.unwrap_or(0) + 1,
+                                    sheet_doc.frames.len(),
+                                    frame.caption,
+                                    frame.rect.width,
+                                    frame.rect.height,
+                                    crate::shortcuts::command_plus("click"),
+                                ),
+                                None => format!(
+                                    "Arrow keys select frames \u{00b7} {} selects more \u{00b7} {} zooms",
+                                    crate::shortcuts::command_plus("click"),
+                                    crate::shortcuts::command_plus("wheel"),
+                                ),
+                            },
+                        ),
                     };
                     if sheet_doc.hovered != hovered {
                         sheet_doc.hovered = hovered;
@@ -1750,6 +1765,8 @@ impl App {
                     bevel::Key::End => target = len as i64 - 1,
                     bevel::Key::Space => {
                         let index = current.clamp(0, len as i64 - 1) as usize;
+                        // Ctrl+Space stays Ctrl on macOS too, where Command+Space
+                        // is Spotlight.
                         if event.modifiers.ctrl {
                             if !sheet_doc.selected.remove(&index)
                                 && !sheet_doc.selected.insert(index)
@@ -1765,7 +1782,7 @@ impl App {
                         refresh_selection(ui, sheet_doc, &project, &source);
                         return;
                     }
-                    bevel::Key::Char('a') if event.modifiers.ctrl => {
+                    bevel::Key::Char('a') if event.modifiers.command() => {
                         sheet_doc.selected = (0..len).collect();
                         refresh_selection(ui, sheet_doc, &project, &source);
                         return;
@@ -1829,7 +1846,7 @@ impl App {
                 let before_zoom = sheet_doc.zoom;
                 match event.kind {
                     MouseKind::Wheel(lines) if lines != 0 => {
-                        if event.modifiers.ctrl {
+                        if event.modifiers.command() {
                             let delta = if lines > 0 { 1 } else { -1 };
                             zoom_step_at(ui, sheet_doc, delta, event.position);
                         } else {

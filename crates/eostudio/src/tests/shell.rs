@@ -903,7 +903,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         key: unique_key.clone(),
     };
     let entry_count = h.app().search_state.entries.len();
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     assert!(h.app().search_state.open, "Ctrl+, opens Go to anything");
     let pick = h.app().search_state.pick;
     assert!(h.ui()[pick].is_open());
@@ -1089,7 +1089,7 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
 
     // Cancel keeps the dirty document open.
-    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    h.press_key(InputKey::F(4), command_modifiers());
     assert!(
         h.find::<Button<Msg>>("Save").is_some(),
         "closing a dirty document asks whether to save"
@@ -1109,7 +1109,7 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
     );
 
     // Don't Save reverts the unsaved edits and destroys the document panel.
-    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    h.press_key(InputKey::F(4), command_modifiers());
     assert!(h.find::<Button<Msg>>("Save").is_some());
     h.press_key(InputKey::Char('n'), Modifiers::NONE);
     assert!(h.find::<Button<Msg>>("Save").is_none());
@@ -1143,7 +1143,7 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
         coalesce: false,
     }));
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
-    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    h.press_key(InputKey::F(4), command_modifiers());
     assert!(h.find::<Button<Msg>>("Save").is_some());
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert!(h.find::<Button<Msg>>("Save").is_none());
@@ -4395,13 +4395,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
         h.ui().form_caption(form).expect("caption").ends_with(" *"),
         "second edit dirties the title again"
     );
-    h.press_key(
-        InputKey::Char('s'),
-        Modifiers {
-            shift: true,
-            ..Modifiers::CTRL
-        },
-    );
+    h.press_key(InputKey::Char('s'), command_shift_modifiers());
     let _ = h.render();
     assert!(
         !h.ui().form_caption(form).expect("caption").ends_with(" *"),
@@ -5135,7 +5129,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     let _ = h.render();
 
     // Ctrl+, opens record/map-first navigate mode; both share the same picker.
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     let _ = h.render();
     assert_eq!(
         h.app().search_state.mode,
@@ -5187,7 +5181,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
             .expect("a uniquely named item")
     };
     let (item_name, item_doc) = item;
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     let _ = h.render();
     h.type_text(&item_name);
     let _ = h.render();
@@ -5228,7 +5222,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     let _ = h.render();
     let first_row = h.ui()[pick].selected().expect("a selected recent entry");
     let first_entry = h
@@ -5342,7 +5336,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
     );
 
     // Go to sees the new name and not the old one.
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     let _ = h.render();
     h.type_text(&new_item_name);
     let _ = h.render();
@@ -5355,7 +5349,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     let _ = h.render();
     h.type_text(&old_item_name);
     let _ = h.render();
@@ -6310,14 +6304,7 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
     );
     assert_eq!(
         spec_for(CommandId::ReopenClosedTab).shortcut,
-        Some(bevel::Shortcut::new(
-            InputKey::Char('t'),
-            Modifiers {
-                ctrl: true,
-                shift: true,
-                ..Modifiers::NONE
-            }
-        ))
+        Some(crate::shortcuts::reopen_closed_tab())
     );
     let toolbar = h.app().toolbar;
     for (index, needle) in [
@@ -6557,7 +6544,7 @@ fn r2_find_review_screenshots_both_sizes() {
         let row1 = fb5_tree_label_point(&mut h, rows[0]).expect("first visible row point");
         let row2 = fb5_tree_label_point(&mut h, rows[1]).expect("second visible row point");
         h.click(row1);
-        h.hold(Modifiers::CTRL);
+        h.hold(command_modifiers());
         h.click(row2);
         h.hold(Modifiers::NONE);
         let _ = h.render();
@@ -7260,16 +7247,20 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
         .iter()
         .find(|text| text.contains("Shift+F12") && text.contains("F2"))
         .unwrap_or_else(|| panic!("quest editor help body: {labels:?}"));
+    let click_key = crate::shortcuts::command_plus("click");
+    let enter_key = crate::shortcuts::command_key(InputKey::Enter).to_string();
+    let quick_fix_key = crate::shortcuts::command_key(InputKey::Char('.')).to_string();
+    let insert_key = crate::shortcuts::insert_reference().to_string();
     for key in [
-        "Ctrl+click",
+        click_key.as_str(),
         "right-click",
         "Ctrl+Space",
         "F12",
         "Shift+F12",
         "F2",
-        "Ctrl+Enter",
-        "Ctrl+.",
-        "Ctrl+Shift+I",
+        enter_key.as_str(),
+        quick_fix_key.as_str(),
+        insert_key.as_str(),
     ] {
         assert!(
             quest.contains(key),

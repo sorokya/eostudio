@@ -2582,7 +2582,7 @@ fn r4_libraries_previews_and_library_zoom_pan_with_touchpad_and_pinch() {
         camera_before.x + f64::from(local.x) * 100.0 / f64::from(camera_before.zoom_percent()),
         camera_before.y + f64::from(local.y) * 100.0 / f64::from(camera_before.zoom_percent()),
     );
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     for _ in 0..5 {
         h.wheel_pixels(point, 0.0, -2.0);
     }
@@ -3305,11 +3305,13 @@ fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
         .into_iter()
         .map(|label| h.ui()[label].caption().to_owned())
         .collect();
+    let copy_key = bevel::Shortcut::command('c').to_string();
+    let paste_key = bevel::Shortcut::command('v').to_string();
     assert!(
         labels
             .iter()
-            .any(|text| text.contains("Ctrl+C") && text.contains("Ctrl+V")),
-        "Help > Keyboard and Mouse names Ctrl+C and Ctrl+V: {labels:?}"
+            .any(|text| text.contains(&copy_key) && text.contains(&paste_key)),
+        "Help > Keyboard and Mouse names copy and paste: {labels:?}"
     );
 }
 

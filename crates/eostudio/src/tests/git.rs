@@ -3718,7 +3718,7 @@ fn ctrl_enter_commits_only_inside_git_panel() {
     let tree = h.app().project_tree;
     h.focus_widget(tree);
     let _ = h.render();
-    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    h.press_key(InputKey::Enter, command_modifiers());
     let _ = h.render();
     assert!(h.has_focus(tree), "focus stays outside the Git panel");
     let message_edit = h.app().git.widgets.message_edit;
@@ -3737,7 +3737,7 @@ fn ctrl_enter_commits_only_inside_git_panel() {
     h.focus_widget(message_edit);
     let _ = h.render();
     assert!(h.has_focus(message_edit), "message box has focus");
-    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    h.press_key(InputKey::Enter, command_modifiers());
     wait_until(&mut h, "ctrl+enter commit", |app| {
         app.git.status_task.is_none()
             && app.git.status.is_empty()
@@ -3778,7 +3778,7 @@ fn ctrl_enter_commits_from_any_git_panel_control() {
     h.focus_widget(list);
     let _ = h.render();
     assert!(h.has_focus(list), "git list has focus");
-    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    h.press_key(InputKey::Enter, command_modifiers());
     wait_until(&mut h, "ctrl+enter from git list", |app| {
         app.git.status_task.is_none()
             && app.git.status.is_empty()

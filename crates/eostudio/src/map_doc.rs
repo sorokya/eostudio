@@ -3312,9 +3312,10 @@ fn context_status_variants(
     }
     if let Some(selection) = doc.edit.selection {
         let full = format!(
-            "Selection {}×{} · Ctrl+C/X/V · Del{scope_note}",
+            "Selection {}×{} · {} · Del{scope_note}",
             selection.width(),
-            selection.height()
+            selection.height(),
+            crate::shortcuts::command_plus("C/X/V"),
         );
         let variants = vec![
             full.clone(),
@@ -3970,7 +3971,7 @@ pub(crate) fn build_map_view_inner(
             right_panel,
             Button::new("")
                 .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
-                .hint("Zoom out (Ctrl+-)")
+                .hint(format!("Zoom out ({})", crate::shortcuts::zoom_out()))
                 .bounds(168, 3, 24, 22)
                 .on_click({
                     let target = target.clone();
@@ -3988,7 +3989,7 @@ pub(crate) fn build_map_view_inner(
             right_panel,
             Button::new("")
                 .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
-                .hint("Zoom in (Ctrl+=)")
+                .hint(format!("Zoom in ({})", crate::shortcuts::zoom_in()))
                 .bounds(228, 3, 24, 22)
                 .on_click({
                     let target = target.clone();
@@ -3999,7 +4000,10 @@ pub(crate) fn build_map_view_inner(
             right_panel,
             Button::new("")
                 .image(eostudio::icons::image(eostudio::icons::Icon::ZoomActual))
-                .hint("Actual size, 100% (Ctrl+0)")
+                .hint(format!(
+                    "Actual size, 100% ({})",
+                    crate::shortcuts::zoom_actual()
+                ))
                 .bounds(254, 3, 24, 22)
                 .on_click({
                     let target = target.clone();
@@ -4926,8 +4930,8 @@ pub fn handle_key(
     if !event.pressed {
         return None;
     }
-    let ctrl_only = event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo;
-    if ctrl_only {
+    let command_only = event.modifiers.command() && !event.modifiers.alt;
+    if command_only {
         match event.key {
             BevelKey::Char('=' | '+') => zoom_in(ui, doc, map, project, source),
             BevelKey::Char('-') => zoom_out(ui, doc, map, project, source),

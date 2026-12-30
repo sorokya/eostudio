@@ -4601,7 +4601,7 @@ fn r2_maps_live_strokes_finalize_on_every_interruption() {
         h.pointer_move(point);
         h.pointer_down();
         let _ = h.render();
-        h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+        press_redo(&mut h);
         let _ = h.render();
         assert!(
             map_doc_at(&h, &doc).edit.active_stroke.is_none(),
@@ -7409,10 +7409,7 @@ fn r2_mappaint_palette_ctrl_click_mix_recent_width_hover_uses_and_hint() {
         map_doc_at(&h, &doc).edit.graphic_selected(&ground.key),
         second
     );
-    h.hold(Modifiers {
-        ctrl: true,
-        ..Modifiers::NONE
-    });
+    h.hold(command_modifiers());
     h.click(cell_point(1));
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -7423,10 +7420,7 @@ fn r2_mappaint_palette_ctrl_click_mix_recent_width_hover_uses_and_hint() {
         "first Ctrl+click mixes the selected tile with the clicked one"
     );
     // Removing all but one mix entry leaves a plain selection.
-    h.hold(Modifiers {
-        ctrl: true,
-        ..Modifiers::NONE
-    });
+    h.hold(command_modifiers());
     h.click(cell_point(2));
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -7441,10 +7435,7 @@ fn r2_mappaint_palette_ctrl_click_mix_recent_width_hover_uses_and_hint() {
         first
     );
     // Add the second tile again, then a plain click leaves the mix.
-    h.hold(Modifiers {
-        ctrl: true,
-        ..Modifiers::NONE
-    });
+    h.hold(command_modifiers());
     h.click(cell_point(2));
     h.hold(Modifiers::NONE);
     let _ = h.render();

@@ -850,9 +850,8 @@ impl Application for App {
                     )));
                 }
                 (event.pressed
-                    && event.modifiers.ctrl
+                    && event.modifiers.command()
                     && !event.modifiers.alt
-                    && !event.modifiers.logo
                     && event.key == bevel::Key::Enter
                     && git_key_focus.load(Ordering::Relaxed))
                 .then_some(Msg::Git(crate::msg::GitMsg::Commit))

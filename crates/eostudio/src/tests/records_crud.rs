@@ -542,7 +542,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     let maps_node = h.ui()[tree].find("table:maps").expect("Maps table node");
     h.ui()[tree].select(Some(maps_node));
     h.focus_widget(tree);
-    h.press_key(InputKey::Char('n'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('n'), command_modifiers());
     let _ = h.render();
     let (width_edit, height_edit, validation, ok) = {
         let dialog = h

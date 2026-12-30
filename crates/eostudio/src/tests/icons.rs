@@ -206,20 +206,44 @@ fn fb2_toolbar_map_and_record_screenshots() {
     }
     // Tooltips carry the name and keyboard shortcut.
     for (index, name, shortcut) in [
-        (crate::shell::toolbar::TOOL_BRUSH, "Brush", "(B)"),
-        (crate::shell::toolbar::TOOL_ERASER, "Eraser", "(E)"),
-        (crate::shell::toolbar::TOOL_FILL, "Fill", "(G)"),
-        (crate::shell::toolbar::TOOL_EYEDROPPER, "Eye Dropper", "(I)"),
-        (crate::shell::toolbar::TOOL_SELECT, "Select", "(S)"),
-        (crate::shell::toolbar::ZOOM_OUT, "Zoom out", "(Ctrl+-)"),
-        (crate::shell::toolbar::ZOOM_IN, "Zoom in", "(Ctrl+=)"),
+        (crate::shell::toolbar::TOOL_BRUSH, "Brush", "(B)".to_owned()),
+        (
+            crate::shell::toolbar::TOOL_ERASER,
+            "Eraser",
+            "(E)".to_owned(),
+        ),
+        (crate::shell::toolbar::TOOL_FILL, "Fill", "(G)".to_owned()),
+        (
+            crate::shell::toolbar::TOOL_EYEDROPPER,
+            "Eye Dropper",
+            "(I)".to_owned(),
+        ),
+        (
+            crate::shell::toolbar::TOOL_SELECT,
+            "Select",
+            "(S)".to_owned(),
+        ),
+        (
+            crate::shell::toolbar::ZOOM_OUT,
+            "Zoom out",
+            format!("({})", crate::shortcuts::zoom_out()),
+        ),
+        (
+            crate::shell::toolbar::ZOOM_IN,
+            "Zoom in",
+            format!("({})", crate::shortcuts::zoom_in()),
+        ),
         (
             crate::shell::toolbar::ZOOM_ACTUAL,
             "Actual size",
-            "(Ctrl+0)",
+            format!("({})", crate::shortcuts::zoom_actual()),
         ),
-        (crate::shell::toolbar::BACK, "Back", "(Alt+Left)"),
-        (crate::shell::toolbar::FORWARD, "Forward", "(Alt+Right)"),
+        (crate::shell::toolbar::BACK, "Back", "(Alt+Left)".to_owned()),
+        (
+            crate::shell::toolbar::FORWARD,
+            "Forward",
+            "(Alt+Right)".to_owned(),
+        ),
     ] {
         let hint = h.ui()[toolbar].button_hint(index).unwrap_or("");
         assert!(
@@ -227,7 +251,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
             "toolbar hint {index} names {name}: {hint}"
         );
         assert!(
-            hint.contains(shortcut),
+            hint.contains(&shortcut),
             "toolbar hint {index} names shortcut {shortcut}: {hint}"
         );
     }

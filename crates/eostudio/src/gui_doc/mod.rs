@@ -3099,68 +3099,26 @@ pub(crate) fn handle_design_event(
     }
 }
 
-fn tool_menu_item(
-    caption: &str,
-    shortcut: Option<bevel::Shortcut>,
-    doc: &DocKey,
-    action: GuiToolAction,
-) -> bevel::MenuItem<Msg> {
+fn tool_menu_item(caption: &str, doc: &DocKey, action: GuiToolAction) -> bevel::MenuItem<Msg> {
     let mut item = bevel::MenuItem::new(caption).on_click(Msg::Gui(GuiMsg::Tool {
         doc: doc.clone(),
         action,
     }));
-    if let Some(shortcut) = shortcut {
+    if let Some(shortcut) = crate::shortcuts::gui_tool_shortcut(action) {
         item = item.shortcut(shortcut);
     }
     item
 }
 
-fn ctrl_shift(c: char) -> bevel::Shortcut {
-    bevel::Shortcut::new(
-        bevel::Key::Char(c),
-        bevel::Modifiers {
-            ctrl: true,
-            shift: true,
-            ..bevel::Modifiers::NONE
-        },
-    )
-}
-
 fn designer_context_menu(doc: &DocKey) -> bevel::Menu<Msg> {
     bevel::Menu::new()
-        .item(tool_menu_item(
-            "Cu&t",
-            Some(bevel::Shortcut::ctrl('x')),
-            doc,
-            GuiToolAction::Cut,
-        ))
-        .item(tool_menu_item(
-            "&Copy",
-            Some(bevel::Shortcut::ctrl('c')),
-            doc,
-            GuiToolAction::Copy,
-        ))
-        .item(tool_menu_item(
-            "&Paste",
-            Some(bevel::Shortcut::ctrl('v')),
-            doc,
-            GuiToolAction::Paste,
-        ))
-        .item(tool_menu_item(
-            "&Duplicate",
-            Some(bevel::Shortcut::ctrl('d')),
-            doc,
-            GuiToolAction::Duplicate,
-        ))
-        .item(tool_menu_item(
-            "&Delete",
-            Some(bevel::Shortcut::key(bevel::Key::Delete)),
-            doc,
-            GuiToolAction::Delete,
-        ))
+        .item(tool_menu_item("Cu&t", doc, GuiToolAction::Cut))
+        .item(tool_menu_item("&Copy", doc, GuiToolAction::Copy))
+        .item(tool_menu_item("&Paste", doc, GuiToolAction::Paste))
+        .item(tool_menu_item("&Duplicate", doc, GuiToolAction::Duplicate))
+        .item(tool_menu_item("&Delete", doc, GuiToolAction::Delete))
         .item(tool_menu_item(
             "Save Selection as &Part\u{2026}",
-            None,
             doc,
             GuiToolAction::SaveSelectionAsPart,
         ))
@@ -3168,40 +3126,26 @@ fn designer_context_menu(doc: &DocKey) -> bevel::Menu<Msg> {
         .submenu(
             "&Align",
             bevel::Menu::new()
-                .item(tool_menu_item(
-                    "Align &Left",
-                    Some(ctrl_shift('l')),
-                    doc,
-                    GuiToolAction::AlignLeft,
-                ))
+                .item(tool_menu_item("Align &Left", doc, GuiToolAction::AlignLeft))
                 .item(tool_menu_item(
                     "Align &Center",
-                    Some(ctrl_shift('e')),
                     doc,
                     GuiToolAction::AlignCenter,
                 ))
                 .item(tool_menu_item(
                     "Align &Right",
-                    Some(ctrl_shift('r')),
                     doc,
                     GuiToolAction::AlignRight,
                 ))
                 .separator()
-                .item(tool_menu_item(
-                    "Align &Top",
-                    Some(ctrl_shift('t')),
-                    doc,
-                    GuiToolAction::AlignTop,
-                ))
+                .item(tool_menu_item("Align &Top", doc, GuiToolAction::AlignTop))
                 .item(tool_menu_item(
                     "Align &Middle",
-                    Some(ctrl_shift('m')),
                     doc,
                     GuiToolAction::AlignMiddle,
                 ))
                 .item(tool_menu_item(
                     "Align &Bottom",
-                    Some(ctrl_shift('b')),
                     doc,
                     GuiToolAction::AlignBottom,
                 )),
@@ -3209,64 +3153,43 @@ fn designer_context_menu(doc: &DocKey) -> bevel::Menu<Msg> {
         .submenu(
             "Make &Same Size",
             bevel::Menu::new()
-                .item(tool_menu_item(
-                    "Same &Width",
-                    Some(ctrl_shift('w')),
-                    doc,
-                    GuiToolAction::SameWidth,
-                ))
+                .item(tool_menu_item("Same &Width", doc, GuiToolAction::SameWidth))
                 .item(tool_menu_item(
                     "Same &Height",
-                    Some(ctrl_shift('h')),
                     doc,
                     GuiToolAction::SameHeight,
                 ))
-                .item(tool_menu_item(
-                    "Same &Size",
-                    Some(ctrl_shift('s')),
-                    doc,
-                    GuiToolAction::SameSize,
-                )),
+                .item(tool_menu_item("Same &Size", doc, GuiToolAction::SameSize)),
         )
         .submenu(
             "S&pace",
             bevel::Menu::new()
                 .item(tool_menu_item(
                     "Space &Across",
-                    Some(ctrl_shift('a')),
                     doc,
                     GuiToolAction::SpaceAcross,
                 ))
-                .item(tool_menu_item(
-                    "Space &Down",
-                    Some(ctrl_shift('v')),
-                    doc,
-                    GuiToolAction::SpaceDown,
-                )),
+                .item(tool_menu_item("Space &Down", doc, GuiToolAction::SpaceDown)),
         )
         .separator()
         .item(tool_menu_item(
             "Bring to &Front",
-            Some(ctrl_shift(']')),
             doc,
             GuiToolAction::BringFront,
         ))
         .item(tool_menu_item(
             "Send to &Back",
-            Some(ctrl_shift('[')),
             doc,
             GuiToolAction::SendBack,
         ))
         .separator()
         .item(tool_menu_item(
             "&Reset Part to Client Default",
-            None,
             doc,
             GuiToolAction::ResetPart,
         ))
         .item(tool_menu_item(
             "Reset Screen to Client &Default",
-            None,
             doc,
             GuiToolAction::ResetScreen,
         ))
@@ -4181,7 +4104,7 @@ fn handle_parts_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: Mous
         return;
     }
     let part = element.id.clone();
-    let shift = event.modifiers.shift || event.modifiers.ctrl;
+    let shift = event.modifiers.shift || event.modifiers.command();
     if let Some(document) = doc_mut(app, key)
         && let Some(doc) = document.gui.as_mut()
     {

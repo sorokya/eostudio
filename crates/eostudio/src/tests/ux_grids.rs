@@ -1335,7 +1335,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(crafts(&h), original, "Undo restores the cut craft row");
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     assert_eq!(h.ui()[grid].rows(), original_len - 1);
     let remaining_len = original_len - 1;
@@ -1366,7 +1366,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.ui()[grid].rows(), original_len - 1);
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     assert_eq!(crafts(&h), after_paste);
 
@@ -1498,7 +1498,7 @@ fn ux_grids_copy_paste_keeps_stored_drop_rates_and_ignores_chance_with_rate() {
     h.press_key(InputKey::Char('z'), command_modifiers());
     settle(&mut h);
     assert_eq!(rates(&h), vec![100, 100, 100]);
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     assert_eq!(rates(&h), original);
 

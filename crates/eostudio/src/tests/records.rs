@@ -163,7 +163,7 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
         old_value
     );
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     assert_eq!(
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
         Value::Ref(RefValue::Key(class_key))
@@ -472,7 +472,7 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
         "project load did not deliver a message"
     );
     // Open the NPC using only the keyboard.
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     h.type_text(&npc_filter);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     let npc_doc = DocKey::Record {

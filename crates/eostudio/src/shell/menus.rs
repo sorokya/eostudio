@@ -194,28 +194,13 @@ pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
     menu
 }
 
-fn format_item(
-    caption: &str,
-    shortcut: Option<bevel::Shortcut>,
-    action: crate::msg::GuiToolAction,
-) -> MenuItem<Msg> {
+fn format_item(caption: &str, action: crate::msg::GuiToolAction) -> MenuItem<Msg> {
     let mut item =
         MenuItem::new(caption).on_click(Msg::Gui(crate::msg::GuiMsg::ToolActive(action)));
-    if let Some(shortcut) = shortcut {
+    if let Some(shortcut) = crate::shortcuts::gui_tool_shortcut(action) {
         item = item.shortcut(shortcut);
     }
     item
-}
-
-fn format_shortcut(c: char) -> bevel::Shortcut {
-    bevel::Shortcut::new(
-        bevel::Key::Char(c),
-        bevel::Modifiers {
-            ctrl: true,
-            shift: true,
-            ..bevel::Modifiers::NONE
-        },
-    )
 }
 
 fn set_menu_enabled(menu: &mut Menu<Msg>, enabled: bool) {
@@ -233,97 +218,36 @@ fn format_menu(enabled: bool) -> Menu<Msg> {
         .submenu(
             "&Align",
             Menu::new()
-                .item(format_item(
-                    "Align &Left",
-                    Some(format_shortcut('l')),
-                    A::AlignLeft,
-                ))
-                .item(format_item(
-                    "Align &Center",
-                    Some(format_shortcut('e')),
-                    A::AlignCenter,
-                ))
-                .item(format_item(
-                    "Align &Right",
-                    Some(format_shortcut('r')),
-                    A::AlignRight,
-                ))
+                .item(format_item("Align &Left", A::AlignLeft))
+                .item(format_item("Align &Center", A::AlignCenter))
+                .item(format_item("Align &Right", A::AlignRight))
                 .separator()
-                .item(format_item(
-                    "Align &Top",
-                    Some(format_shortcut('t')),
-                    A::AlignTop,
-                ))
-                .item(format_item(
-                    "Align &Middle",
-                    Some(format_shortcut('m')),
-                    A::AlignMiddle,
-                ))
-                .item(format_item(
-                    "Align &Bottom",
-                    Some(format_shortcut('b')),
-                    A::AlignBottom,
-                )),
+                .item(format_item("Align &Top", A::AlignTop))
+                .item(format_item("Align &Middle", A::AlignMiddle))
+                .item(format_item("Align &Bottom", A::AlignBottom)),
         )
         .submenu(
             "Make &Same Size",
             Menu::new()
-                .item(format_item(
-                    "Same &Width",
-                    Some(format_shortcut('w')),
-                    A::SameWidth,
-                ))
-                .item(format_item(
-                    "Same &Height",
-                    Some(format_shortcut('h')),
-                    A::SameHeight,
-                ))
-                .item(format_item(
-                    "Same &Size",
-                    Some(format_shortcut('q')),
-                    A::SameSize,
-                )),
+                .item(format_item("Same &Width", A::SameWidth))
+                .item(format_item("Same &Height", A::SameHeight))
+                .item(format_item("Same &Size", A::SameSize)),
         )
         .submenu(
             "S&pace",
             Menu::new()
-                .item(format_item(
-                    "Space &Across",
-                    Some(format_shortcut('a')),
-                    A::SpaceAcross,
-                ))
-                .item(format_item(
-                    "Space &Down",
-                    Some(format_shortcut('d')),
-                    A::SpaceDown,
-                )),
+                .item(format_item("Space &Across", A::SpaceAcross))
+                .item(format_item("Space &Down", A::SpaceDown)),
         )
         .separator()
-        .item(format_item(
-            "Bring to &Front",
-            Some(format_shortcut(']')),
-            A::BringFront,
-        ))
-        .item(format_item(
-            "Send to &Back",
-            Some(format_shortcut('[')),
-            A::SendBack,
-        ))
+        .item(format_item("Bring to &Front", A::BringFront))
+        .item(format_item("Send to &Back", A::SendBack))
         .separator()
-        .item(format_item(
-            "&Duplicate",
-            Some(bevel::Shortcut::ctrl('d')),
-            A::Duplicate,
-        ))
+        .item(format_item("&Duplicate", A::Duplicate))
         .separator()
-        .item(format_item(
-            "Reset &Part to Client Default",
-            None,
-            A::ResetPart,
-        ))
+        .item(format_item("Reset &Part to Client Default", A::ResetPart))
         .item(format_item(
             "Reset Screen to Client &Default",
-            None,
             A::ResetScreen,
         ));
     set_menu_enabled(&mut menu, enabled);

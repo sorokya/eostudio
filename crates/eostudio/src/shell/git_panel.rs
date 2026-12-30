@@ -410,7 +410,10 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         Button::new("&Commit")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitCommit))
             .enabled(false)
-            .hint("Commit staged changes (Ctrl+Enter)")
+            .hint(format!(
+                "Commit staged changes ({})",
+                crate::shortcuts::command_key(bevel::Key::Enter)
+            ))
             .bounds(330, 33, 88, 23)
             .on_click(Msg::Git(GitMsg::Commit)),
     );

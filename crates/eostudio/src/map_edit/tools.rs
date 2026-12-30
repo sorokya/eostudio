@@ -52,17 +52,24 @@ impl Tool {
         }
     }
 
-    pub fn hint(self) -> &'static str {
+    pub fn hint(self) -> String {
         match self {
-            Self::Brush => "Brush: paint the active layer with the current palette entry (B)",
-            Self::Eraser => "Eraser: clear cells on the active layer with the brush shape (E)",
-            Self::Fill => "Fill: flood-fill contiguous equal cells on the active layer (G)",
+            Self::Brush => {
+                "Brush: paint the active layer with the current palette entry (B)".to_owned()
+            }
+            Self::Eraser => {
+                "Eraser: clear cells on the active layer with the brush shape (E)".to_owned()
+            }
+            Self::Fill => {
+                "Fill: flood-fill contiguous equal cells on the active layer (G)".to_owned()
+            }
             Self::EyeDropper => {
-                "Eye Dropper: pick the tile's palette entry or entity properties (I)"
+                "Eye Dropper: pick the tile's palette entry or entity properties (I)".to_owned()
             }
-            Self::Select => {
-                "Select: drag or click tiles for copy, cut, paste and mirror (S). Mirror: Ctrl+Shift+H/J; graphics are not flipped."
-            }
+            Self::Select => format!(
+                "Select: drag or click tiles for copy, cut, paste and mirror (S). Mirror: {}; graphics are not flipped.",
+                crate::shortcuts::command_shift_plus("H/J"),
+            ),
         }
     }
 

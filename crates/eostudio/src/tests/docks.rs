@@ -871,7 +871,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
 
     // Window > Split Editor via its Ctrl+\ shortcut.
     h.ui().focus(dock);
-    h.press_key(InputKey::Char('\\'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('\\'), command_modifiers());
     let _ = h.render();
     let status_handle = h.app().status;
     let status_text = h.ui()[status_handle].text(0).unwrap_or("").to_owned();
@@ -1095,14 +1095,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
     assert!(h.ui()[dock].is_document_area_split());
 
     h.ui().focus(dock);
-    h.press_key(
-        InputKey::Right,
-        Modifiers {
-            ctrl: true,
-            alt: true,
-            ..Modifiers::NONE
-        },
-    );
+    h.press_key(InputKey::Right, command_alt_modifiers());
     let _ = h.render();
     assert_eq!(h.ui()[dock].document_group_of(&id1), Some(0));
     assert_eq!(h.ui()[dock].active_document_id(), Some(id1.as_str()));
@@ -1180,14 +1173,7 @@ fn w3_docs_split_pinned_preview_close_move_keyboard_and_workspace_restore() {
 
     // Ctrl+Shift+\ closes the split and merges the groups.
     h.ui().focus(dock);
-    h.press_key(
-        InputKey::Char('\\'),
-        Modifiers {
-            ctrl: true,
-            shift: true,
-            ..Modifiers::NONE
-        },
-    );
+    h.press_key(InputKey::Char('\\'), command_shift_modifiers());
     let _ = h.render();
     assert!(
         !h.ui()[dock].is_document_area_split(),
@@ -1377,14 +1363,7 @@ fn r2_find_tabs_close_all_keeps_pinned_close_others_and_reopen() {
     assert!(!remaining.contains(&d2), "other tab closed");
 
     // Reopen Closed Tab returns the last closed tab.
-    h.press_key(
-        InputKey::Char('t'),
-        Modifiers {
-            ctrl: true,
-            shift: true,
-            ..Modifiers::NONE
-        },
-    );
+    h.press_key(InputKey::Char('t'), command_shift_modifiers());
     let _ = h.render();
     assert!(
         h.app().documents.iter().any(|document| document.key == d2),

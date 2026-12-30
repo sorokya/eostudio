@@ -321,13 +321,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::SaveAll => {
             let mut s = spec(
                 "Save &All",
-                Some(Shortcut::new(
-                    bevel::Key::Char('s'),
-                    bevel::Modifiers {
-                        shift: true,
-                        ..bevel::Modifiers::CTRL
-                    },
-                )),
+                Some(crate::shortcuts::save_all()),
                 Some(icon::SAVE_ALL),
                 None,
                 Menu(MenuMsg::SaveAll),
@@ -372,7 +366,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::Redo => {
             let mut s = spec(
                 "&Redo",
-                Some(Shortcut::new(bevel::Key::Char('y'), bevel::Modifiers::CTRL)),
+                Some(crate::shortcuts::redo()),
                 Some(icon::REDO),
                 None,
                 Menu(MenuMsg::Redo),
@@ -449,13 +443,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::MirrorLeftRight => {
             let mut s = spec(
                 "Mirror &Left-Right",
-                Some(Shortcut::new(
-                    bevel::Key::Char('h'),
-                    bevel::Modifiers {
-                        shift: true,
-                        ..bevel::Modifiers::CTRL
-                    },
-                )),
+                Some(crate::shortcuts::mirror_left_right()),
                 Some(icon::SELECT),
                 None,
                 Menu(MenuMsg::MirrorLeftRight),
@@ -466,13 +454,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::MirrorTopBottom => {
             let mut s = spec(
                 "Mirror &Top-Bottom",
-                Some(Shortcut::new(
-                    bevel::Key::Char('j'),
-                    bevel::Modifiers {
-                        shift: true,
-                        ..bevel::Modifiers::CTRL
-                    },
-                )),
+                Some(crate::shortcuts::mirror_top_bottom()),
                 Some(icon::SELECT),
                 None,
                 Menu(MenuMsg::MirrorTopBottom),
@@ -552,7 +534,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::GoTo => {
             let mut s = spec(
                 "&Go To\u{2026}",
-                Some(Shortcut::ctrl(',')),
+                Some(crate::shortcuts::go_to()),
                 None,
                 None,
                 Menu(MenuMsg::GoTo),
@@ -563,13 +545,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::InsertReference => {
             let mut s = spec(
                 "Insert &Reference\u{2026}",
-                Some(Shortcut::new(
-                    bevel::Key::Char('i'),
-                    bevel::Modifiers {
-                        shift: true,
-                        ..bevel::Modifiers::CTRL
-                    },
-                )),
+                Some(crate::shortcuts::insert_reference()),
                 None,
                 None,
                 Menu(MenuMsg::InsertReference),
@@ -629,7 +605,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::ZoomIn => {
             let mut s = spec(
                 "Zoom &In",
-                Some(Shortcut::ctrl('=')),
+                Some(crate::shortcuts::zoom_in()),
                 Some(icon::ZOOM_IN),
                 None,
                 View(ViewMsg::MapZoomIn),
@@ -640,7 +616,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::ZoomOut => {
             let mut s = spec(
                 "Zoom &Out",
-                Some(Shortcut::ctrl('-')),
+                Some(crate::shortcuts::zoom_out()),
                 Some(icon::ZOOM_OUT),
                 None,
                 View(ViewMsg::MapZoomOut),
@@ -651,7 +627,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::ZoomActual => {
             let mut s = spec(
                 "&Actual Size",
-                Some(Shortcut::ctrl('0')),
+                Some(crate::shortcuts::zoom_actual()),
                 Some(icon::ZOOM_ACTUAL),
                 None,
                 View(ViewMsg::MapZoomActual),
@@ -937,26 +913,14 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         ),
         CommandId::ReopenClosedTab => spec(
             "&Reopen Closed Tab",
-            Some(Shortcut::new(
-                bevel::Key::Char('t'),
-                bevel::Modifiers {
-                    shift: true,
-                    ..bevel::Modifiers::CTRL
-                },
-            )),
+            Some(crate::shortcuts::reopen_closed_tab()),
             None,
             None,
             Menu(MenuMsg::ReopenClosedTab),
         ),
         CommandId::ShowInProjectTree => spec(
             "Show in Project &Tree",
-            Some(Shortcut::new(
-                bevel::Key::Char('l'),
-                bevel::Modifiers {
-                    shift: true,
-                    ..bevel::Modifiers::CTRL
-                },
-            )),
+            Some(crate::shortcuts::show_in_project_tree()),
             None,
             None,
             Menu(MenuMsg::ShowInProjectTree),
@@ -984,10 +948,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::SplitEditor => {
             let mut s = spec(
                 "&Split Editor",
-                Some(Shortcut::new(
-                    bevel::Key::Char('\\'),
-                    bevel::Modifiers::CTRL,
-                )),
+                Some(crate::shortcuts::split_editor()),
                 None,
                 None,
                 Menu(MenuMsg::SplitEditor),
@@ -998,13 +959,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::CloseSplit => {
             let mut s = spec(
                 "&Close Split",
-                Some(Shortcut::new(
-                    bevel::Key::Char('\\'),
-                    bevel::Modifiers {
-                        shift: true,
-                        ..bevel::Modifiers::CTRL
-                    },
-                )),
+                Some(crate::shortcuts::close_split()),
                 None,
                 None,
                 Menu(MenuMsg::CloseSplit),
@@ -1015,14 +970,7 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
         CommandId::MoveTabToOtherGroup => {
             let mut s = spec(
                 "Move Tab to &Other Group",
-                Some(Shortcut::new(
-                    bevel::Key::Right,
-                    bevel::Modifiers {
-                        ctrl: true,
-                        alt: true,
-                        ..bevel::Modifiers::NONE
-                    },
-                )),
+                Some(crate::shortcuts::move_tab_to_other_group()),
                 None,
                 None,
                 Menu(MenuMsg::MoveTabToOtherGroup),

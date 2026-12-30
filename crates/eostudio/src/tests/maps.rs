@@ -170,7 +170,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         tile_before,
         "wheel out keeps the world tile under the pointer"
     );
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.wheel(wheel, 1);
     h.hold(Modifiers::NONE);
     let zoomed = h.app().documents[index].map.as_ref().unwrap();
@@ -201,37 +201,38 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     h.send(Msg::View(ViewMsg::MapZoomIn));
     assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 125);
     h.focus_widget(viewport);
-    h.press_key(BevelKey::Char('0'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('0'), command_modifiers());
     assert_eq!(
         h.app().documents[index].map.as_ref().unwrap().zoom,
         100,
         "Ctrl+0 returns to actual size"
     );
-    h.press_key(BevelKey::Char('='), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('='), command_modifiers());
     assert_eq!(
         h.app().documents[index].map.as_ref().unwrap().zoom,
         125,
         "Ctrl+= zooms in"
     );
-    h.press_key(BevelKey::Char('-'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('-'), command_modifiers());
     assert_eq!(
         h.app().documents[index].map.as_ref().unwrap().zoom,
         100,
         "Ctrl+- zooms out"
     );
-    h.press_key(BevelKey::Char('+'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('+'), command_modifiers());
     assert_eq!(
         h.app().documents[index].map.as_ref().unwrap().zoom,
         125,
         "Ctrl++ zooms in"
     );
-    h.press_key(BevelKey::Char('0'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('0'), command_modifiers());
     assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
     let toolbar = h.app().toolbar;
+    let zoom_in_key = crate::shortcuts::zoom_in().to_string();
     assert!(
         h.ui()[toolbar]
             .button_hint(crate::shell::toolbar::ZOOM_IN)
-            .is_some_and(|hint| hint.contains("Ctrl+=")),
+            .is_some_and(|hint| hint.contains(&zoom_in_key)),
         "toolbar zoom-in tooltip names its shortcut"
     );
     click_toolbar_button(&mut h, crate::shell::toolbar::ZOOM_OUT);
@@ -3325,7 +3326,10 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
         .unwrap_or("")
         .to_owned();
     let main_text = h.ui()[main].text(0).unwrap_or("").to_owned();
-    let full_selection = "Selection 3×3 · Ctrl+C/X/V · Del · Layers: All Layers";
+    let full_selection = format!(
+        "Selection 3×3 · {} · Del · Layers: All Layers",
+        crate::shortcuts::command_plus("C/X/V")
+    );
     assert!(
         strip.contains("Selection 3×3") && strip != full_selection,
         "the narrow strip shortens the selection hint: {strip:?}"

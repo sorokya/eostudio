@@ -2931,7 +2931,7 @@ impl App {
                 if let Some(cancel) = cancel {
                     edit_outcome = Some(cancel);
                     changed = true;
-                } else if event.pressed && !event.modifiers.ctrl {
+                } else if event.pressed && !event.modifiers.command() {
                     let state = &mut self.documents[index]
                         .client_drawing
                         .as_mut()

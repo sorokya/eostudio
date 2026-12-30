@@ -1646,7 +1646,7 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
     assert!(before_frame.is_some());
 
     // Many tiny Ctrl+touchpad steps do not zoom yet; crossing 15 px is one step.
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     for _ in 0..5 {
         h.wheel_pixels(global, 0.0, -2.0);
     }

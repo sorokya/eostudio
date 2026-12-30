@@ -397,7 +397,7 @@ pub(crate) fn form_key(
         }
         let tree_focused = tree_focused.load(Ordering::Relaxed);
         let quest_focused = quest_focused.load(Ordering::Relaxed);
-        if event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
+        if event.modifiers.command() && !event.modifiers.alt {
             match event.key {
                 bevel::Key::Char('=' | '+') => return Some(Msg::View(ViewMsg::MapZoomIn)),
                 bevel::Key::Char('-') => return Some(Msg::View(ViewMsg::MapZoomOut)),
@@ -2599,7 +2599,7 @@ impl App {
                         &caption,
                         TreeAction::New,
                         true,
-                        Some(Shortcut::ctrl('n')),
+                        Some(Shortcut::command('n')),
                     ))
                     .separator();
             }
@@ -2645,7 +2645,7 @@ impl App {
         }
         let enter = Some(Shortcut::key(bevel::Key::Enter));
         let del = Some(Shortcut::key(bevel::Key::Delete));
-        let ctrl_n = Some(Shortcut::ctrl('n'));
+        let ctrl_n = Some(Shortcut::command('n'));
         let mut menu = Menu::new();
         if is_openable {
             menu = menu.item(action_item("&Open", TreeAction::Open, true, enter));

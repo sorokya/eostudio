@@ -1272,8 +1272,8 @@ pub fn handle_key(
             _ => return false,
         }
     }
-    let ctrl_only = modifiers.ctrl && !modifiers.alt && !modifiers.logo;
-    if ctrl_only {
+    let command_only = modifiers.command() && !modifiers.alt;
+    if command_only {
         match event.key {
             BevelKey::Char('c' | 'C') => {
                 copy_or_cut_selection(app, ui, doc_key, false);
