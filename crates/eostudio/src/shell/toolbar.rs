@@ -1,7 +1,7 @@
 //! The application main toolbar: file/edit commands followed by the active
 //! map document's tool, view, zoom and history controls.
 
-use bevel::{Handle, ImageList, Menu, MenuItem, ToolBar, ToolButton, Ui};
+use bevel::{Handle, ImageList, Menu, MenuItem, Shortcut, ToolBar, ToolButton, Ui};
 
 use crate::art::icon;
 use crate::map_doc::{MapDocument, ZOOM_DEFAULT, ZOOM_LEVELS};
@@ -129,21 +129,21 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
         .button(
             ToolButton::new("Open")
                 .image(icon::OPEN)
-                .hint("Open Project (Ctrl+O)")
+                .hint(format!("Open Project ({})", Shortcut::command('o')))
                 .on_click(|| Msg::Menu(MenuMsg::OpenProject)),
         )
         .button(
             ToolButton::new("Save")
                 .image(icon::SAVE)
                 .enabled(false)
-                .hint("Save Project (Ctrl+S)")
+                .hint(format!("Save Project ({})", Shortcut::command('s')))
                 .on_click(|| Msg::Menu(MenuMsg::Save)),
         )
         .button(
             ToolButton::new("Search")
                 .image(icon::FIND)
                 .enabled(false)
-                .hint("Find in project (Ctrl+F)")
+                .hint(format!("Find in project ({})", Shortcut::command('f')))
                 .on_click(|| Msg::Menu(MenuMsg::Find)),
         )
         .button(
@@ -157,35 +157,35 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
             ToolButton::new("Undo")
                 .image(icon::UNDO)
                 .enabled(false)
-                .hint("Undo (Ctrl+Z)")
+                .hint(format!("Undo ({})", Shortcut::command('z')))
                 .on_click(|| Msg::Menu(MenuMsg::Undo)),
         )
         .button(
             ToolButton::new("Redo")
                 .image(icon::REDO)
                 .enabled(false)
-                .hint("Redo (Ctrl+Y)")
+                .hint(format!("Redo ({})", crate::shortcuts::redo()))
                 .on_click(|| Msg::Menu(MenuMsg::Redo)),
         )
         .button(
             ToolButton::new("Cut")
                 .image(icon::CUT)
                 .enabled(false)
-                .hint("Cut (Ctrl+X)")
+                .hint(format!("Cut ({})", Shortcut::command('x')))
                 .on_click(|| Msg::Menu(MenuMsg::Cut)),
         )
         .button(
             ToolButton::new("Copy")
                 .image(icon::COPY)
                 .enabled(false)
-                .hint("Copy (Ctrl+C)")
+                .hint(format!("Copy ({})", Shortcut::command('c')))
                 .on_click(|| Msg::Menu(MenuMsg::Copy)),
         )
         .button(
             ToolButton::new("Paste")
                 .image(icon::PASTE)
                 .enabled(false)
-                .hint("Paste (Ctrl+V)")
+                .hint(format!("Paste ({})", Shortcut::command('v')))
                 .on_click(|| Msg::Menu(MenuMsg::Paste)),
         )
         .button(
@@ -255,19 +255,22 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
         .button(
             ToolButton::new("Zoom Out")
                 .image(icon::ZOOM_OUT)
-                .hint("Zoom out (Ctrl+-)")
+                .hint(format!("Zoom out ({})", crate::shortcuts::zoom_out()))
                 .on_click(|| Msg::View(ViewMsg::MapZoomOut)),
         )
         .button(
             ToolButton::new("Zoom In")
                 .image(icon::ZOOM_IN)
-                .hint("Zoom in (Ctrl+=)")
+                .hint(format!("Zoom in ({})", crate::shortcuts::zoom_in()))
                 .on_click(|| Msg::View(ViewMsg::MapZoomIn)),
         )
         .button(
             ToolButton::new("Actual Size")
                 .image(icon::ZOOM_ACTUAL)
-                .hint("Actual size, 100% (Ctrl+0)")
+                .hint(format!(
+                    "Actual size, 100% ({})",
+                    crate::shortcuts::zoom_actual()
+                ))
                 .on_click(|| Msg::View(ViewMsg::MapZoomActual)),
         )
         .button(ToolButton::separator())

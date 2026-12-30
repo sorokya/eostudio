@@ -22,17 +22,6 @@ const MARGIN: i32 = 10;
 const GAP: i32 = 6;
 const PAD: i32 = 6;
 const SHORTCUT_COUNT: usize = 8;
-const SHORTCUTS: [(&str, &str); SHORTCUT_COUNT] = [
-    ("Ctrl+F", "Find"),
-    ("Ctrl+P", "Commands"),
-    ("Ctrl+S", "Save"),
-    ("Ctrl+W", "Close tab"),
-    ("F6", "Switch panes"),
-    ("F7", "Build"),
-    ("F8", "Next problem"),
-    ("F1", "Help"),
-];
-
 fn short_hint(text: &str) -> String {
     const MAX: usize = 80;
     if text.chars().count() <= MAX {
@@ -183,7 +172,10 @@ pub fn show_welcome(
         Button::new("&New Project\u{2026}")
             .image(icons::image(Icon::New))
             .bounds(0, 0, 152, 28)
-            .hint("Create a new EO Studio project (Ctrl+N)")
+            .hint(format!(
+                "Create a new EO Studio project ({})",
+                bevel::Shortcut::command('n')
+            ))
             .on_click(Msg::Menu(MenuMsg::NewProject)),
     );
     let open_button = ui.add(
@@ -191,7 +183,10 @@ pub fn show_welcome(
         Button::new("&Open Project\u{2026}")
             .image(icons::image(Icon::Open))
             .bounds(0, 0, 156, 28)
-            .hint("Open an existing project folder (Ctrl+O)")
+            .hint(format!(
+                "Open an existing project folder ({})",
+                bevel::Shortcut::command('o')
+            ))
             .on_click(Msg::Menu(MenuMsg::OpenProject)),
     );
     let import_button = ui.add(
@@ -298,10 +293,9 @@ pub fn show_welcome(
         .bounds(PAD, 0, 300, 32),
     );
 
-    let shortcuts = SHORTCUTS;
     let mut shortcut_keys = Vec::new();
     let mut shortcut_descs = Vec::new();
-    for (key, desc) in shortcuts {
+    for (key, desc) in crate::shortcuts::start_page_shortcuts() {
         shortcut_keys.push(
             ui.add(
                 panel_shortcuts,
@@ -517,7 +511,13 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
 
     // Shortcuts in two compact columns.
     let half = ((col_w - PAD * 2 - 12) / 2).max(100);
-    let key_w = ui.text_size("Ctrl+W", true).width + 8;
+    let shortcuts = crate::shortcuts::start_page_shortcuts();
+    let key_w = shortcuts
+        .iter()
+        .map(|(key, _)| ui.text_size(key, true).width)
+        .max()
+        .unwrap_or(0)
+        + 8;
     let desc_w = (half - key_w - 3).max(30);
     for index in 0..SHORTCUT_COUNT {
         let col = index / 4;
@@ -525,7 +525,7 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
         let x = PAD + col as i32 * (half + 12);
         let sy = PAD + caption_h + 4 + row as i32 * row_h;
         ui[layout.shortcut_keys[index]].set_bounds(x, sy, key_w, row_h);
-        let desc = crate::shell::start::fit_text(ui, SHORTCUTS[index].1, desc_w);
+        let desc = crate::shell::start::fit_text(ui, shortcuts[index].1, desc_w);
         ui[layout.shortcut_descs[index]].set_caption(desc);
         ui[layout.shortcut_descs[index]].set_bounds(x + key_w + 3, sy, desc_w, row_h);
     }

@@ -50,7 +50,11 @@ impl QuestIssue {
         if self.fixes.is_empty() {
             self.message.clone()
         } else {
-            format!("{}\nCtrl+. for quick fixes", self.message)
+            format!(
+                "{}\n{}+. for quick fixes",
+                self.message,
+                crate::shortcuts::command_name()
+            )
         }
     }
 }

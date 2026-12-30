@@ -1083,7 +1083,11 @@ pub fn build_gfx_sheet_document(
         Canvas::new()
             .focusable(true)
             .accessible_name("Frame grid")
-            .accessible_description("Arrow keys move the selection; Ctrl+click selects several frames; Ctrl+wheel zooms; drop a PNG on a frame to replace it.")
+            .accessible_description(format!(
+                "Arrow keys move the selection; {click} selects several frames; {wheel} zooms; drop a PNG on a frame to replace it.",
+                click = crate::shortcuts::command_plus("click"),
+                wheel = crate::shortcuts::command_plus("wheel"),
+            ))
             .bounds(0, 0, 600, 400)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Gfx(GfxMsg::SheetClick {
@@ -1196,9 +1200,10 @@ pub fn build_gfx_sheet_document(
     );
     let hint_label = ui.add(
         side_panel,
-        bevel::Label::new(
-            "Arrow keys move; Ctrl+click selects more; drop a PNG on a frame to replace it.",
-        )
+        bevel::Label::new(format!(
+            "Arrow keys move; {}+click selects more; drop a PNG on a frame to replace it.",
+            crate::shortcuts::command_name()
+        ))
         .show_accel_char(false)
         .word_wrap(true)
         .text_color(ColorRole::GrayText)
@@ -1700,17 +1705,24 @@ impl App {
                     let hovered = point.and_then(|point| hit_frame(sheet_doc, point));
                     let hint = match point {
                         None => None,
-                        Some(_) => Some(match hovered.and_then(|index| sheet_doc.frames.get(index)) {
-                            Some(frame) => format!(
-                                "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} px \u{00b7} Ctrl+click selects more",
-                                hovered.unwrap_or(0) + 1,
-                                sheet_doc.frames.len(),
-                                frame.caption,
-                                frame.rect.width,
-                                frame.rect.height
-                            ),
-                            None => "Arrow keys select frames \u{00b7} Ctrl+click selects more \u{00b7} Ctrl+wheel zooms".to_owned(),
-                        }),
+                        Some(_) => Some(
+                            match hovered.and_then(|index| sheet_doc.frames.get(index)) {
+                                Some(frame) => format!(
+                                    "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} px \u{00b7} {} selects more",
+                                    hovered.unwrap_or(0) + 1,
+                                    sheet_doc.frames.len(),
+                                    frame.caption,
+                                    frame.rect.width,
+                                    frame.rect.height,
+                                    crate::shortcuts::command_plus("click"),
+                                ),
+                                None => format!(
+                                    "Arrow keys select frames \u{00b7} {} selects more \u{00b7} {} zooms",
+                                    crate::shortcuts::command_plus("click"),
+                                    crate::shortcuts::command_plus("wheel"),
+                                ),
+                            },
+                        ),
                     };
                     if sheet_doc.hovered != hovered {
                         sheet_doc.hovered = hovered;
