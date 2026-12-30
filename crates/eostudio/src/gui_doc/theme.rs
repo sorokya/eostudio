@@ -186,6 +186,7 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
             .hide_selection(false)
             .show_header(true)
             .images(ImageList::new(14, 14))
+            .blend_selected_images(false)
             .column(Column::new("Name").width(120))
             .column(Column::new("Color").width(86))
             .column(Column::new("Used By").width(76))
@@ -203,6 +204,7 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
             .hide_selection(false)
             .show_header(true)
             .images(ImageList::new(14, 14))
+            .blend_selected_images(false)
             .column(Column::new("Style").width(96))
             .column(Column::new("Face").width(74))
             .column(Column::new("Size").width(34))
@@ -502,23 +504,7 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
 }
 
 pub(crate) fn swatch_image(color: Color) -> Image {
-    let size = 14u32;
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let edge = x == 0 || y == 0 || x == size - 1 || y == size - 1;
-            let inner = x == 1 && y == 1;
-            let (r, g, b) = if edge {
-                (48, 48, 48)
-            } else if inner {
-                (255, 255, 255)
-            } else {
-                (color.r, color.g, color.b)
-            };
-            rgba.extend_from_slice(&[r, g, b, 255]);
-        }
-    }
-    Image::from_rgba(size, size, rgba).expect("valid swatch image")
+    Image::color_swatch(color, 14)
 }
 
 static SAMPLE_FONTS: OnceLock<(Option<Font>, Option<Font>)> = OnceLock::new();
