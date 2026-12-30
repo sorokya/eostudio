@@ -21,3 +21,7 @@ targets = [
 allow-dirty = ["ci"]
 # Pull requests build and upload all packages without releasing.
 pr-run-mode = "upload"
+
+# dist 0.30.4 asks for macos-14, which GitHub no longer offers.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
