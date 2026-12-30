@@ -8238,6 +8238,9 @@ impl App {
                 record_target(&open.project, &key)
                     .map(|target| (target, Arc::clone(&open.project), Arc::clone(&open.refs)))
             }) else {
+                // The record is gone: close its tab.
+                self.documents.remove(index);
+                ui.remove_panel(panel);
                 continue;
             };
             let mut editor = self.build_record_editor_on(ui, root, &key, &target, &project, &refs);
