@@ -3079,7 +3079,7 @@ fn r3_quest_references_are_live_in_text() {
     assert_eq!(
         shortcut_for("Change…").as_deref(),
         Some(
-            bevel::Shortcut::new(InputKey::Enter, Modifiers::CTRL)
+            bevel::Shortcut::new(InputKey::Enter, command_modifiers())
                 .to_string()
                 .as_str()
         ),
@@ -3119,7 +3119,7 @@ fn r3_quest_references_are_live_in_text() {
     );
 
     let center = chip_center(&mut h, memo, &source, &token);
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(center);
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -3138,7 +3138,7 @@ fn r3_quest_references_are_live_in_text() {
     // Ctrl+Enter with the caret on the reference opens the picker too.
     h.focus_widget(memo);
     h.ui()[memo].set_caret(token_char);
-    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    h.press_key(InputKey::Enter, command_modifiers());
     let _ = h.render();
     assert!(
         h.app().quest_pick_session.is_some(),
@@ -3317,7 +3317,7 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
     // Ctrl+. with a single quick fix applies it (opens the picker for Choose Item…).
     h.focus_widget(memo);
     h.ui()[memo].set_caret(number_char);
-    h.press_key(InputKey::Char('.'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('.'), command_modifiers());
     let _ = h.render();
     assert!(
         h.app().quest_pick_session.is_some(),
@@ -3479,14 +3479,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
     let end_char = before_insert.chars().count();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(end_char);
-    h.press_key(
-        InputKey::Char('i'),
-        Modifiers {
-            ctrl: true,
-            shift: true,
-            ..Modifiers::NONE
-        },
-    );
+    h.press_key(InputKey::Char('i'), command_shift_modifiers());
     let _ = h.render();
     let session = h
         .app()
@@ -3793,7 +3786,7 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
     let end_char = body[..line_end].chars().count();
     h.focus_widget(memo);
     h.ui()[memo].select(start_char, end_char);
-    h.press_key(InputKey::Char('/'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('/'), command_modifiers());
     let _ = h.render();
     assert!(
         quest_current(&h, &doc).contains("\t// action End()"),
@@ -4596,7 +4589,7 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
     assert_eq!(h.ui().tooltip_text(), None, "the graph has no tooltip");
     let tip = h.app().status_hint.clone().unwrap_or_default();
     assert!(tip.contains(&npc_name), "graph link status text: {tip}");
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(point);
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -5027,8 +5020,8 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     let goto_point = text_point_at(&mut h, memo, &source, "finish");
     h.pointer_move(goto_point);
     assert_ne!(h.cursor(), bevel::Cursor::Hand, "plain hover is not a link");
-    h.hold(Modifiers::CTRL);
-    h.key_down(InputKey::Control, Modifiers::CTRL);
+    h.hold(command_modifiers());
+    h.key_down(command_key(), command_modifiers());
     h.pointer_move(goto_point);
     let _ = h.render();
     assert_eq!(h.cursor(), bevel::Cursor::Hand, "Ctrl+hover uses a hand");
@@ -5063,7 +5056,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
         (link_color.r, link_color.g, link_color.b),
         "releasing Ctrl removes the underline"
     );
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.pointer_move(goto_point);
     assert_eq!(
         h.cursor(),
@@ -5107,7 +5100,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
         (link_color.r, link_color.g, link_color.b),
         "unknown state is not underlined"
     );
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(missing_point);
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -5119,7 +5112,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     // Ctrl+click a goto target jumps to the definition with the name selected and the
     // destination comfortably in view, and Alt+Left returns to the clicked reference.
     let goto_point = text_point_at(&mut h, memo, &source, "finish");
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(goto_point);
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -5156,7 +5149,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
 
     // Ctrl+click a SetState("...") name jumps to the same definition.
     let setstate_point = text_point_at(&mut h, memo, &source, "\"finish\"");
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(setstate_point);
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -5168,7 +5161,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
 
     // On a definition, Ctrl+click opens the references list.
     let definition_point = text_point_at(&mut h, memo, &source, "state finish");
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(definition_point);
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -5463,7 +5456,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     assert_eq!(
         chip_shortcut("Change\u{2026}").as_deref(),
         Some(
-            bevel::Shortcut::new(InputKey::Enter, Modifiers::CTRL)
+            bevel::Shortcut::new(InputKey::Enter, command_modifiers())
                 .to_string()
                 .as_str()
         )
@@ -5581,7 +5574,7 @@ state finish\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n",
 
     // Underlined state while Ctrl is held.
     let state_point = text_point_at(&mut h, memo, &source, "finish");
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.pointer_move(state_point);
     let _ = h.render();
     assert_eq!(h.cursor(), bevel::Cursor::Hand);
@@ -5713,18 +5706,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     };
     assert_eq!(
         shortcut("Insert Reference\u{2026}").as_deref(),
-        Some(
-            bevel::Shortcut::new(
-                InputKey::Char('i'),
-                Modifiers {
-                    ctrl: true,
-                    shift: true,
-                    ..Modifiers::NONE
-                }
-            )
-            .to_string()
-            .as_str()
-        )
+        Some(crate::shortcuts::insert_reference().to_string().as_str())
     );
     assert_eq!(
         shortcut("Undo").as_deref(),
@@ -5732,11 +5714,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     );
     assert_eq!(
         shortcut("Redo").as_deref(),
-        Some(
-            bevel::Shortcut::new(InputKey::Char('y'), Modifiers::CTRL)
-                .to_string()
-                .as_str()
-        )
+        Some(crate::shortcuts::redo().to_string().as_str())
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();

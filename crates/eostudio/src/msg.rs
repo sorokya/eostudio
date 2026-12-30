@@ -87,6 +87,34 @@ pub enum GuiToolAction {
     SaveSelectionAsPart,
 }
 
+impl GuiToolAction {
+    /// Every designer action, for shortcut audits.
+    #[cfg(test)]
+    pub const ALL: &'static [Self] = &[
+        Self::AlignLeft,
+        Self::AlignCenter,
+        Self::AlignRight,
+        Self::AlignTop,
+        Self::AlignMiddle,
+        Self::AlignBottom,
+        Self::SameWidth,
+        Self::SameHeight,
+        Self::SameSize,
+        Self::SpaceAcross,
+        Self::SpaceDown,
+        Self::BringFront,
+        Self::SendBack,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::Duplicate,
+        Self::Delete,
+        Self::ResetPart,
+        Self::ResetScreen,
+        Self::SaveSelectionAsPart,
+    ];
+}
+
 /// Which half of the picture picker is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuiPickerMode {

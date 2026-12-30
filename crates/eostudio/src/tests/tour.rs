@@ -1855,7 +1855,7 @@ fn m47_v1_screenshot_tour() {
             coalesce: false,
         }));
         let _ = h.render();
-        h.press_key(InputKey::F(4), Modifiers::CTRL);
+        h.press_key(InputKey::F(4), command_modifiers());
         let _ = h.render();
         let _ = h.render();
         if h.find::<Button<Msg>>("Save").is_some() {
@@ -3916,7 +3916,7 @@ fn ux_audit_tour() {
             tour.skip("Command palette", "Ctrl+P did not open the palette");
         }
 
-        h.press_key(InputKey::Char(','), Modifiers::CTRL);
+        h.press_key(InputKey::Char(','), command_modifiers());
         ux_tour_settle(&mut h);
         h.type_text("wraith");
         w2_settle_thumbs(&mut h);
@@ -5758,7 +5758,7 @@ fn ux_audit_tour() {
             coalesce: false,
         }));
         ux_tour_settle(&mut h);
-        h.press_key(InputKey::F(4), Modifiers::CTRL);
+        h.press_key(InputKey::F(4), command_modifiers());
         ux_tour_settle(&mut h);
         if m11_dialog_button(&mut h, "Save").is_some() {
             tour.shot(

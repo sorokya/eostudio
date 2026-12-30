@@ -4335,7 +4335,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
     h.focus_widget(detail_editor);
     h.type_text("Probeer later");
     let _ = h.render();
-    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    h.press_key(InputKey::Enter, command_modifiers());
     let _ = h.render();
     let dutch = project_edf(&current_project(&h), "strings/dat007.toml");
     assert_eq!(
@@ -4921,7 +4921,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
         "typing goes into the message part"
     );
     // Both parts are filled: Ctrl+Enter moves to the next missing row.
-    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    h.press_key(InputKey::Enter, command_modifiers());
     let _ = h.render();
     assert_eq!(selected(&h), Some(1), "moves to the next untranslated row");
     assert!(
@@ -4933,7 +4933,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
     h.focus_widget(target_title_editor);
     h.type_text("Nog een titel");
     let _ = h.render();
-    h.press_key(InputKey::Enter, Modifiers::CTRL);
+    h.press_key(InputKey::Enter, command_modifiers());
     let _ = h.render();
     assert_eq!(selected(&h), Some(1));
     assert!(

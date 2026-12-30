@@ -183,7 +183,7 @@ fn shop_craft_slot_cells_edit_add_pick_undo_save_and_snapshot() {
     }
     assert_eq!(h.ui()[crafts_grid].cell(new_craft_index, 1), "");
     assert_eq!(h.ui()[crafts_grid].cell(new_craft_index, 2), "");
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(

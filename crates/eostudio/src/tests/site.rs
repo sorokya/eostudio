@@ -920,12 +920,12 @@ impl Director {
     }
 
     fn ctrl_down(&mut self) {
-        self.h.hold(Modifiers::CTRL);
-        self.h.key_down(InputKey::Control, Modifiers::CTRL);
+        self.h.hold(command_modifiers());
+        self.h.key_down(command_key(), command_modifiers());
     }
 
     fn ctrl_up(&mut self) {
-        self.h.key_up(InputKey::Control, Modifiers::CTRL);
+        self.h.key_up(command_key(), command_modifiers());
         self.h.hold(Modifiers::NONE);
     }
 

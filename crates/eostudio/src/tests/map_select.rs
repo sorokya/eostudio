@@ -1078,7 +1078,7 @@ fn r2_mb_selection_drag_move_copy_click_and_select_all() {
     // Ctrl+drag copies the contents and keeps the source.
     send_edit(&mut h, &doc, MapEditMsg::ClearSelection);
     drag_tiles(&mut h, &doc, (1, 1), (2, 2));
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     drag_tiles(&mut h, &doc, (1, 2), (3, 3));
     h.hold(Modifiers::NONE);
     let copied_map = project_map(&h, &key);
@@ -1537,14 +1537,7 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
     let before = project_map(&h, &key);
 
     focus_view(&mut h, &doc);
-    h.press_key(
-        BevelKey::Char('h'),
-        Modifiers {
-            ctrl: true,
-            shift: true,
-            ..Modifiers::NONE
-        },
-    );
+    h.press_key(BevelKey::Char('h'), command_shift_modifiers());
     let _ = h.render();
     let mirrored = project_map(&h, &key);
     assert_eq!(
@@ -1602,14 +1595,7 @@ fn r2_mb_mirror_turns_tiles_directions_and_wall_layers() {
 
     // Top-bottom also swaps the wall layers and turns Down into Left.
     focus_view(&mut h, &doc);
-    h.press_key(
-        BevelKey::Char('j'),
-        Modifiers {
-            ctrl: true,
-            shift: true,
-            ..Modifiers::NONE
-        },
-    );
+    h.press_key(BevelKey::Char('j'), command_shift_modifiers());
     let _ = h.render();
     let flipped = project_map(&h, &key);
     assert_eq!(
@@ -2366,7 +2352,7 @@ fn r2_mb_mirror_commands_are_grey_without_selection_or_paste_and_use_new_shortcu
     let top_bottom = spec_for(CommandId::MirrorTopBottom);
     let shortcut = top_bottom.shortcut.expect("Mirror Top-Bottom shortcut");
     assert_eq!(shortcut.key, bevel::Key::Char('j'));
-    assert!(shortcut.modifiers.ctrl && shortcut.modifiers.shift);
+    assert!(shortcut.modifiers.command() && shortcut.modifiers.shift);
     let left_right = spec_for(CommandId::MirrorLeftRight);
     assert_eq!(
         left_right.shortcut.expect("Mirror Left-Right shortcut").key,

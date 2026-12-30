@@ -264,7 +264,7 @@ fn r2_records_picker_create_assigns_and_undoes_in_one_step() {
             "undo removes the shop created by the picker"
         );
     }
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -386,7 +386,7 @@ fn r2_review_int_id_create_reserves_numbers_for_both_fields() {
             "undo removes the reserved number with the created map"
         );
     }
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -597,7 +597,7 @@ fn r2_records_grid_picker_create_returns_to_the_same_cell_in_one_undo_step() {
                 .contains_key(&item_key)
         );
     }
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -853,7 +853,7 @@ fn r2_records_attach_to_npc_sets_type_and_link_and_asks_before_replacing() {
             old_link
         );
     }
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -1073,7 +1073,7 @@ fn r2_review_attach_to_shop_creates_new_npc_and_keeps_shop_open() {
             .contains_key(&npc_key),
         "undo removes the NPC created with the attachment"
     );
-    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    press_redo(&mut h);
     settle(&mut h);
     {
         let open = h.app().open.as_ref().unwrap();

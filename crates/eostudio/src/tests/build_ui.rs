@@ -1956,7 +1956,7 @@ fn ux_dialogs_screenshot_tour() {
             coalesce: false,
         }));
         let _ = h.render();
-        h.press_key(InputKey::F(4), Modifiers::CTRL);
+        h.press_key(InputKey::F(4), command_modifiers());
         let _ = h.render();
         shot(&mut h, "unsaved-document");
         h.press_key(InputKey::Escape, Modifiers::NONE);

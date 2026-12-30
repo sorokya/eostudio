@@ -339,7 +339,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     if let Some(node) = h.ui()[tree].find("table:maps") {
         h.ui()[tree].select(Some(node));
         h.focus_widget(tree);
-        h.press_key(InputKey::Char('n'), Modifiers::CTRL);
+        h.press_key(InputKey::Char('n'), command_modifiers());
         let _ = h.render();
         let _ = h.render();
         if let Some((width_edit, height_edit, ok)) = h

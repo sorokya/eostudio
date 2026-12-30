@@ -181,7 +181,7 @@ fn review_shots(h: &mut Harness<App>, suffix: &str) {
     }
 
     // Go to popup over records and maps.
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     h.type_text("potion");
     settle(h);
     shot(h, &format!("{suffix}-goto"));
@@ -1280,7 +1280,7 @@ fn ux_tree_goto_and_graphics_management() {
 
     // Go to: entries show plain category details; only duplicate display names
     // add a disambiguator (key or map number) in the dimmed column.
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     settle(&mut h);
     assert!(h.app().search_state.open, "Ctrl+, opens Go to");
     assert!(!h.app().search_state.entries.is_empty());
@@ -2038,7 +2038,7 @@ fn r2_fix_duplicate_details_use_schema_words_in_tree_and_search() {
     }
 
     // Search uses the same helper and keeps its kind prefix.
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     settle(&mut h);
     h.type_text("Potion");
     settle(&mut h);
@@ -2295,7 +2295,7 @@ fn r2_find_tree_multi_select_delete_duplicate_and_open() {
 
     // Ctrl+click selects two rows; Delete shows one dialog and is one undo step.
     h.click(alpha_point);
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(beta_point);
     h.hold(Modifiers::NONE);
     let _ = h.render();
@@ -2335,7 +2335,7 @@ fn r2_find_tree_multi_select_delete_duplicate_and_open() {
     let alpha_point = tree_label_point(&mut h, alpha).expect("alpha point");
     let beta_point = tree_label_point(&mut h, beta).expect("beta point");
     h.click(alpha_point);
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(beta_point);
     h.hold(Modifiers::NONE);
     let before_len = h.app().open.as_ref().unwrap().project.tables["items"].len();
@@ -2356,7 +2356,7 @@ fn r2_find_tree_multi_select_delete_duplicate_and_open() {
     let alpha_point = tree_label_point(&mut h, alpha).expect("alpha point");
     let beta_point = tree_label_point(&mut h, beta).expect("beta point");
     h.click(alpha_point);
-    h.hold(Modifiers::CTRL);
+    h.hold(command_modifiers());
     h.click(beta_point);
     h.hold(Modifiers::NONE);
     m47_v1_close_all_docs(&mut h);
@@ -2395,21 +2395,14 @@ fn r2_find_tree_show_in_tree_and_status_has_no_raw_key() {
     };
     h.send(Msg::Document(DocumentMsg::Open(alpha_doc.clone())));
     let _ = h.render();
-    h.press_key(
-        InputKey::Char('l'),
-        Modifiers {
-            ctrl: true,
-            shift: true,
-            ..Modifiers::NONE
-        },
-    );
+    h.press_key(InputKey::Char('p'), command_shift_modifiers());
     let _ = h.render();
     assert_eq!(
         h.ui()[tree]
             .selection()
             .and_then(|node| h.ui()[tree].key(node).map(str::to_owned)),
         Some("record:items:alpha".to_owned()),
-        "Ctrl+Shift+L selects the active document in the Project tree"
+        "Cmd/Ctrl+Shift+P selects the active document in the Project tree"
     );
     assert!(h.has_focus(tree), "Show in Project Tree focuses the tree");
 
@@ -2543,7 +2536,7 @@ fn r2_fix2_duplicate_numbering_is_the_same_record_in_tree_and_search() {
         Some("1 of 2")
     );
 
-    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.press_key(InputKey::Char(','), command_modifiers());
     settle(&mut h);
     h.type_text("Same");
     settle(&mut h);
