@@ -294,3 +294,26 @@ fn ico_holds_16_24_32_48_256_and_matches_the_pngs() {
         }
     }
 }
+
+#[test]
+fn dist_share_tree_matches_the_icon_assets() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let assets = root.join("assets");
+    let share = root.join("share");
+    let desktop = fs::read(share.join("applications/eostudio.desktop"))
+        .expect("share/applications/eostudio.desktop is readable");
+    let source = fs::read(assets.join("eostudio.desktop")).expect("assets/eostudio.desktop");
+    assert_eq!(desktop, source, "the dist desktop entry matches the asset");
+    for size in [16u32, 24, 32, 48, 64, 128, 256] {
+        let copied = fs::read(
+            share
+                .join("icons/hicolor")
+                .join(format!("{size}x{size}"))
+                .join("apps/eostudio.png"),
+        )
+        .unwrap_or_else(|error| panic!("read {size}px share icon: {error}"));
+        let source = fs::read(assets.join(format!("eostudio-{size}.png")))
+            .unwrap_or_else(|error| panic!("read {size}px asset icon: {error}"));
+        assert_eq!(copied, source, "{size}px share icon matches the asset");
+    }
+}

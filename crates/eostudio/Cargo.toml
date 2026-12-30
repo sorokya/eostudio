@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Source-controlled data studio for Endless Online"
 publish = false
 
 [[bin]]
@@ -12,6 +14,10 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[package.metadata.dist]
+dist = true
+include = ["share"]
 
 [dependencies]
 bevel = { workspace = true, features = ["theme-xp", "theme-vista"] }
@@ -26,6 +32,10 @@ serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 notify.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# `AttachConsole` lets the release GUI build print `--version` in a terminal.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
 eostudio-testdata = { path = "../eostudio-testdata" }

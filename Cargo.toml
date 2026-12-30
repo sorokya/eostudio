@@ -19,6 +19,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
+repository = "https://github.com/sorokya/eostudio"
 
 [workspace.lints.cargo]
 unused_workspace_dependencies = "allow"
@@ -54,3 +55,7 @@ strip = true
 inherits = "release"
 strip = false
 debug = 1
+
+# The profile cargo-dist builds releases with.
+[profile.dist]
+inherits = "release"
