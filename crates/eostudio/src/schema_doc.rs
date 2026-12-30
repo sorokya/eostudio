@@ -252,6 +252,8 @@ pub struct SchemaDoc {
     pub remove_group_btn: Handle<Button<Msg>>,
 
     // Enums tab.
+    pub enum_layers_link: Handle<LinkLabel<Msg>>,
+    pub enum_tile_link_visible: bool,
     pub enum_pick_label: Handle<Label>,
     pub enum_combo: Handle<ComboBox<Msg>>,
     pub enum_name_label: Handle<Label>,
@@ -1556,6 +1558,28 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
             };
             state.active_tab = index.min(state.tab_captions.len().saturating_sub(1));
             ui[state.pages].set_active_page(state.active_tab);
+        }
+        SchemaMsg::OpenLayers { doc } => {
+            let Some(state) = schema_doc_mut(app, &doc) else {
+                return;
+            };
+            let tab = state
+                .tab_captions
+                .iter()
+                .position(|caption| *caption == "Layers")
+                .unwrap_or(1)
+                .min(state.tab_captions.len().saturating_sub(1));
+            state.active_tab = tab;
+            ui[state.pages].set_active_page(tab);
+            if let Some(layers) = state.layers.as_mut()
+                && let Some(row) = layers
+                    .rows
+                    .iter()
+                    .position(|row| row.kind == layers::LayerKind::TileTypes)
+            {
+                layers.selected = Some(layers.rows[row].clone());
+            }
+            refresh_schema_doc(app, ui, &doc);
         }
         SchemaMsg::SelectField { doc, row } => {
             let Some(state) = schema_doc_mut(app, &doc) else {

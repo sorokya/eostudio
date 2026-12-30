@@ -2807,3 +2807,74 @@ fn r12_tile_types_have_one_add_button_and_clear_layer_actions() {
         }
     }
 }
+
+#[test]
+fn r12_enums_tile_types_link_goes_to_layers() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-enums-link", 1024, 768)
+    else {
+        eprintln!("skipping r12_enums_tile_types_link_goes_to_layers: no test data");
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 3);
+    let tile_row = schema_state(&h, &doc)
+        .enum_names
+        .iter()
+        .position(|name| name == "TileSpec")
+        .expect("TileSpec enum");
+    send_schema(
+        &mut h,
+        SchemaMsg::SelectEnum {
+            doc: doc.clone(),
+            row: tile_row,
+        },
+    );
+    let link = {
+        let state = schema_state(&h, &doc);
+        assert!(state.enum_tile_link_visible);
+        let link = state.enum_layers_link;
+        let caption = h.ui()[link].caption().to_owned();
+        assert!(
+            caption.contains("Layers"),
+            "link explains where tile types are easier to edit: {caption:?}"
+        );
+        assert_eq!(
+            h.ui()[link].hint_text(),
+            "Open the Layers page to edit tile types"
+        );
+        assert!(h.widget_rect(link).is_some(), "link is shown for TileSpec");
+        link
+    };
+    h.click_widget(link);
+    settle(&mut h);
+    {
+        let state = schema_state(&h, &doc);
+        assert_eq!(state.active_tab, 1, "link opens the Layers page");
+        let layers = state.layers.as_ref().unwrap();
+        assert_eq!(
+            layers.selected.as_ref().map(|row| row.kind),
+            Some(crate::schema_doc::layers::LayerKind::TileTypes),
+            "link selects the tile types layer"
+        );
+    }
+
+    // Other choice lists keep the Enums page unchanged and show no link.
+    tab(&mut h, &doc, 3);
+    let other_row = schema_state(&h, &doc)
+        .enum_names
+        .iter()
+        .position(|name| name != "TileSpec")
+        .expect("another enum");
+    send_schema(
+        &mut h,
+        SchemaMsg::SelectEnum {
+            doc: doc.clone(),
+            row: other_row,
+        },
+    );
+    let state = schema_state(&h, &doc);
+    assert!(!state.enum_tile_link_visible);
+    assert!(h.widget_rect(state.enum_layers_link).is_none());
+}

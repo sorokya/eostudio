@@ -2,8 +2,8 @@
 
 use bevel::{
     Button, Canvas, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn, Handle, Image,
-    ImageList, Label, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl, Panel, Point,
-    Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
+    ImageList, Label, LinkLabel, ListBox, ListItem, ListView, ListViewStyle, Memo, PageControl,
+    Panel, Point, Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
@@ -430,6 +430,15 @@ pub(super) fn build(
                     })
                 }
             }),
+    );
+    let enum_layers_link = ui.add(
+        tab_scroll(TAB_ENUMS),
+        LinkLabel::new("Tile types are easier to edit on the Layers page")
+            .hint("Open the Layers page to edit tile types")
+            .bounds(0, 0, 360, 16)
+            .on_click(Msg::Schema(SchemaMsg::OpenLayers {
+                doc: doc_key.clone(),
+            })),
     );
     let enum_name_label = ui.add(
         tab_scroll(TAB_ENUMS),
@@ -1005,6 +1014,8 @@ pub(super) fn build(
         new_group: String::new(),
         add_group_btn,
         remove_group_btn,
+        enum_layers_link,
+        enum_tile_link_visible: false,
         enum_pick_label,
         enum_combo,
         enum_name_label,
@@ -1718,6 +1729,26 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     if state.selected_enum >= state.enum_names.len() {
         state.selected_enum = state.enum_names.len().saturating_sub(1);
     }
+    let tile_enum = state
+        .is_map_schema
+        .then(|| {
+            schema.map.as_ref().and_then(|map| {
+                map.grid_layers
+                    .iter()
+                    .find(|layer| layer.role.as_deref() == Some("spec"))
+                    .or_else(|| map.grid_layers.first())
+                    .map(|layer| layer.enum_name.clone())
+            })
+        })
+        .flatten();
+    let tile_link = tile_enum.as_deref().is_some_and(|tile_enum| {
+        state
+            .enum_names
+            .get(state.selected_enum)
+            .is_some_and(|name| name == tile_enum)
+    });
+    state.enum_tile_link_visible = tile_link;
+    ui[state.enum_layers_link].set_visible(tile_link);
     set_combo(ui, state.enum_combo, &state.enum_names, state.selected_enum);
     let enum_def = state.selected_enum_def(schema).cloned();
     if enum_def.is_some() {
@@ -2538,7 +2569,13 @@ fn layout_groups(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
 fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32) {
     let margin = 8;
     let full_w = (content_w - margin * 2).max(240);
-    let top_y = 4;
+    let offset = if state.enum_tile_link_visible { 22 } else { 0 };
+    let top_y = 4 + offset;
+    if state.enum_tile_link_visible {
+        set_bounds!(ui, state.enum_layers_link, margin, 4, full_w, 16);
+    } else {
+        set_bounds!(ui, state.enum_layers_link, 0, 0, 1, 1);
+    }
     let combo_w = (full_w * 28 / 100).clamp(120, 220);
     let choice_label_w = 68;
     let name_label_w = 40;
@@ -2609,8 +2646,8 @@ fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32)
         22,
     );
 
-    set_bounds!(ui, state.values_label, margin, 32, full_w, 14);
-    let add_y = 50;
+    set_bounds!(ui, state.values_label, margin, 32 + offset, full_w, 14);
+    let add_y = 50 + offset;
     let value_label_w = 42;
     let number_label_w = 56;
     let number_edit_w = 60;
@@ -2670,7 +2707,7 @@ fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32)
         22,
     );
 
-    let grid_y = 76;
+    let grid_y = 76 + offset;
     let bottom_h = (h - grid_y - 8 - 218 - 4).clamp(72, 140);
     let grid_h = (h - 4 - bottom_h - 8 - grid_y).max(80);
     set_bounds!(ui, state.values_grid, margin, grid_y, full_w, grid_h);

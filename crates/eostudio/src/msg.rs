@@ -802,6 +802,10 @@ pub enum SchemaMsg {
         doc: DocKey,
         index: usize,
     },
+    /// The Tile Types note on the Enums page opens the map Layers page.
+    OpenLayers {
+        doc: DocKey,
+    },
     SelectField {
         doc: DocKey,
         row: usize,
