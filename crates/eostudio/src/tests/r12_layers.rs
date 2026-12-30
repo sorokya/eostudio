@@ -277,6 +277,90 @@ fn click_map_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
     h.paint();
 }
 
+fn assert_map_panel_matches_schema(h: &mut Harness<App>, map_doc: &DocKey) {
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    settle(h);
+    let open = h.app().open.as_ref().expect("project open");
+    let schema = open.project.schema("maps").expect("maps schema").clone();
+    let map_key = match map_doc {
+        DocKey::Map(key) => key.clone(),
+        _ => panic!("not a map document"),
+    };
+    let map = open
+        .project
+        .map_documents
+        .get(&map_key)
+        .expect("map")
+        .clone();
+    let expected: Vec<(crate::map_edit::layers::LayerId, String)> =
+        crate::map_edit::layers::layer_entries(&schema, Some(&map))
+            .into_iter()
+            .map(|entry| (entry.id, entry.label))
+            .collect();
+    let (actual, canvas, spec, marker, active, active_layer) = {
+        let state = m47_v1_map_doc(h, map_doc).expect("map document");
+        let layers = state.layers_ui.as_ref().expect("layer panel");
+        let active = layers.active_layer();
+        let active_layer = state.edit.active_layer.clone();
+        let canvas = h.widget_rect(layers.canvas).expect("layer canvas");
+        let spec = h.widget_rect(layers.spec_slider).expect("spec slider");
+        let marker = h.widget_rect(layers.marker_slider).expect("marker slider");
+        (
+            layers.row_names(),
+            canvas,
+            spec,
+            marker,
+            active,
+            active_layer,
+        )
+    };
+    assert_eq!(actual, expected, "panel rows match every schema layer");
+    assert_eq!(
+        active.as_ref(),
+        Some(&active_layer),
+        "active row is current"
+    );
+    let expected_height = crate::map_edit::layers::HEADER_HEIGHT
+        + expected.len() as i32 * crate::map_edit::layers::ROW_HEIGHT;
+    assert_eq!(canvas.height, expected_height, "all rows have room");
+    assert!(
+        spec.y > canvas.bottom(),
+        "spec slider sits below the layers"
+    );
+    assert!(marker.y > spec.bottom(), "marker slider sits below Specs");
+}
+
+fn click_map_panel_row(h: &mut Harness<App>, map_doc: &DocKey, row: usize) {
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    settle(h);
+    let (canvas, scroll) = {
+        let state = m47_v1_map_doc(h, map_doc).expect("map document");
+        let layers = state.layers_ui.as_ref().expect("layer panel");
+        (layers.canvas, layers.scroll)
+    };
+    let scroll_rect = h.widget_rect(scroll).expect("layer scroll box");
+    let canvas_rect = h.widget_rect(canvas).expect("layer canvas");
+    let row_y = canvas_rect.y
+        + crate::map_edit::layers::HEADER_HEIGHT
+        + row as i32 * crate::map_edit::layers::ROW_HEIGHT
+        + crate::map_edit::layers::ROW_HEIGHT / 2;
+    if row_y < scroll_rect.y || row_y >= scroll_rect.bottom() {
+        let want = (row_y - scroll_rect.y - scroll_rect.height / 2).max(0);
+        h.ui()[scroll].scroll_to(Point::new(0, want));
+        settle(h);
+    }
+    let canvas_rect = h.widget_rect(canvas).expect("layer canvas");
+    let point = Point::new(
+        canvas_rect.x + crate::map_edit::layers::TOGGLE_ZONE + 8,
+        canvas_rect.y
+            + crate::map_edit::layers::HEADER_HEIGHT
+            + row as i32 * crate::map_edit::layers::ROW_HEIGHT
+            + crate::map_edit::layers::ROW_HEIGHT / 2,
+    );
+    h.click(point);
+    settle(h);
+}
+
 #[test]
 fn r12_whole_way_schema_map_save_build_import() {
     let Some((mut h, temp, _hooks, project)) = open_review_project("r12-whole", 1024, 768) else {
@@ -1094,4 +1178,559 @@ fn r12_remove_builtin_layer_asks_counts_maps_and_undo_restores_data() {
             Some(&warps_before)
         );
     }
+}
+
+#[test]
+fn r12_map_layer_panel_follows_schema_and_scrolls() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r12-map-panel", 1024, 768)
+    else {
+        eprintln!("skipping r12_map_layer_panel_follows_schema_and_scrolls: no test data");
+        return;
+    };
+    let map_key = project
+        .map_documents
+        .iter()
+        .find(|(_, map)| {
+            map.graphic_layers
+                .get("ground")
+                .is_some_and(|layer| !layer.rows.is_empty())
+        })
+        .map(|(key, _)| key.clone())
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let map_doc = DocKey::Map(map_key.clone());
+    let schema_doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &schema_doc, 1);
+    let activate_schema = |h: &mut Harness<App>| {
+        h.send(Msg::Document(DocumentMsg::Activate(schema_doc.clone())));
+        settle(h);
+    };
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    let all_labels: Vec<String> = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .row_names()
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    assert!(
+        all_labels.iter().any(|label| label == "Signs"),
+        "Signs is in the panel: {all_labels:?}"
+    );
+    assert!(
+        all_labels.iter().any(|label| label == "Warps"),
+        "Warps is in the panel: {all_labels:?}"
+    );
+
+    // External schema edit on disk: add a picture layer and wait for reload.
+    let root = h.app().open.as_ref().unwrap().path.clone();
+    let root_text = root.to_string_lossy().into_owned();
+    let mut disk =
+        eostudio_core::project::Project::load(&eostudio_core::project::NativeFs, &root_text)
+            .expect("load project from disk");
+    let mut refs = eostudio_core::index::RefIndex::build(&disk);
+    let disk_layer = eostudio_core::schema_edit::default_graphic_layer(
+        "disk_spark".into(),
+        "Disk Spark".into(),
+        "gfx003".into(),
+    );
+    eostudio_core::schema_edit::SchemaCommand::add_graphic_layer(
+        &disk,
+        disk_layer,
+        Some("emf".into()),
+    )
+    .expect("disk layer command")
+    .apply(&mut disk, &mut refs)
+    .expect("apply disk layer");
+    let schema_path = root.join("schema/maps.toml");
+    unshare_file(&schema_path);
+    fs::write(
+        &schema_path,
+        disk.schema_files
+            .get("maps")
+            .expect("schema source")
+            .clone(),
+    )
+    .expect("write external schema");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let loaded = h
+            .app()
+            .open
+            .as_ref()
+            .and_then(|open| open.project.schema("maps"))
+            .is_some_and(|schema| schema.graphic_layer("disk_spark").is_some());
+        if loaded {
+            break;
+        }
+        assert!(Instant::now() < deadline, "external schema edit reloaded");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        h.paint();
+    }
+    settle(&mut h);
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    let disk_row = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .row_names()
+        .iter()
+        .position(|(id, _)| *id == crate::map_edit::layers::LayerId::Graphic("disk_spark".into()))
+        .expect("disk layer row");
+    click_map_panel_row(&mut h, &map_doc, disk_row);
+    assert_eq!(
+        m47_v1_map_doc(&h, &map_doc).unwrap().edit.active_layer,
+        crate::map_edit::layers::LayerId::Graphic("disk_spark".into())
+    );
+
+    // Add a picture layer through the dialog.
+    activate_schema(&mut h);
+    let add_picture = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_picture_btn;
+    h.click_widget(add_picture);
+    settle(&mut h);
+    h.type_text("Aura");
+    settle(&mut h);
+    let ok = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    settle(&mut h);
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    let aura_row = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .row_names()
+        .iter()
+        .position(|(id, _)| *id == crate::map_edit::layers::LayerId::Graphic("aura".into()))
+        .expect("aura row");
+    click_map_panel_row(&mut h, &map_doc, aura_row);
+    assert_eq!(
+        m47_v1_map_doc(&h, &map_doc).unwrap().edit.active_layer,
+        crate::map_edit::layers::LayerId::Graphic("aura".into())
+    );
+
+    // Hide Ground, then rename Aura's label and key: visibility and active follow the layer.
+    let (ground_row, ground_eye) = {
+        let rows = m47_v1_map_doc(&h, &map_doc)
+            .unwrap()
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .row_names();
+        let index = rows
+            .iter()
+            .position(|(id, _)| *id == crate::map_edit::layers::LayerId::Graphic("ground".into()))
+            .expect("ground row");
+        let rect = h
+            .widget_rect(
+                m47_v1_map_doc(&h, &map_doc)
+                    .unwrap()
+                    .layers_ui
+                    .as_ref()
+                    .unwrap()
+                    .canvas,
+            )
+            .unwrap();
+        (
+            index,
+            Point::new(
+                rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+                rect.y
+                    + crate::map_edit::layers::HEADER_HEIGHT
+                    + index as i32 * crate::map_edit::layers::ROW_HEIGHT
+                    + crate::map_edit::layers::ROW_HEIGHT / 2,
+            ),
+        )
+    };
+    h.click(ground_eye);
+    settle(&mut h);
+    assert!(
+        !m47_v1_map_doc(&h, &map_doc)
+            .unwrap()
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .row_visible(ground_row)
+    );
+    let schema_row = |h: &Harness<App>, kind: crate::schema_doc::layers::LayerKind, key: &str| {
+        schema_state(h, &schema_doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .position(|row| row.kind == kind && row.key == key)
+            .expect("schema layer row")
+    };
+    let aura_schema_row = schema_row(&h, crate::schema_doc::layers::LayerKind::Picture, "aura");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: schema_doc.clone(),
+            row: aura_schema_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: schema_doc.clone(),
+            key: "name".into(),
+            value: "Aura Glow".into(),
+        },
+    );
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: schema_doc.clone(),
+            key: "key".into(),
+            value: "aura_glow".into(),
+        },
+    );
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    assert_eq!(
+        m47_v1_map_doc(&h, &map_doc).unwrap().edit.active_layer,
+        crate::map_edit::layers::LayerId::Graphic("aura_glow".into()),
+        "active follows a key rename"
+    );
+    let ground_visible = |h: &Harness<App>| {
+        let state = m47_v1_map_doc(h, &map_doc).unwrap();
+        let layers = state.layers_ui.as_ref().unwrap();
+        let rows = layers.row_names();
+        let index = rows
+            .iter()
+            .position(|(id, _)| *id == crate::map_edit::layers::LayerId::Graphic("ground".into()))
+            .unwrap();
+        layers.row_visible(index)
+    };
+    assert!(!ground_visible(&h), "Ground stays hidden after rename");
+
+    // Reorder the active layer; active and visibility stay with their layers.
+    let aura_order = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .schema("maps")
+        .unwrap()
+        .graphic_layer("aura_glow")
+        .unwrap()
+        .order;
+    let before_row = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .active_row_index()
+        .unwrap();
+    let aura_schema_row = schema_row(
+        &h,
+        crate::schema_doc::layers::LayerKind::Picture,
+        "aura_glow",
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: schema_doc.clone(),
+            row: aura_schema_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerAction {
+            doc: schema_doc.clone(),
+            action: crate::msg::SchemaLayerAction::Up,
+        },
+    );
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    let after_row = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .active_row_index()
+        .unwrap();
+    assert_eq!(before_row, after_row, "moving a layer keeps its panel row");
+    assert_ne!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("maps")
+            .unwrap()
+            .graphic_layer("aura_glow")
+            .unwrap()
+            .order,
+        aura_order,
+        "the drawing order changed"
+    );
+    assert_eq!(
+        m47_v1_map_doc(&h, &map_doc).unwrap().edit.active_layer,
+        crate::map_edit::layers::LayerId::Graphic("aura_glow".into())
+    );
+    assert!(!ground_visible(&h), "Ground stays hidden after reorder");
+    click_map_panel_row(&mut h, &map_doc, after_row);
+    assert_eq!(
+        m47_v1_map_doc(&h, &map_doc).unwrap().edit.active_layer,
+        crate::map_edit::layers::LayerId::Graphic("aura_glow".into())
+    );
+
+    // Add, rename and remove an objects layer; undo and redo keep the panel in step.
+    activate_schema(&mut h);
+    let add_objects = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_objects_btn;
+    h.click_widget(add_objects);
+    settle(&mut h);
+    h.type_text("Orbs");
+    settle(&mut h);
+    let ok = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    settle(&mut h);
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    let orbs_row = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .row_names()
+        .iter()
+        .position(|(id, _)| *id == crate::map_edit::layers::LayerId::Entity("orbs".into()))
+        .expect("orbs row");
+    click_map_panel_row(&mut h, &map_doc, orbs_row);
+    let orbs_schema_row = schema_row(&h, crate::schema_doc::layers::LayerKind::Objects, "orbs");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: schema_doc.clone(),
+            row: orbs_schema_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSetting {
+            doc: schema_doc.clone(),
+            key: "name".into(),
+            value: "Glow Orbs".into(),
+        },
+    );
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    activate_schema(&mut h);
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerAction {
+            doc: schema_doc.clone(),
+            action: crate::msg::SchemaLayerAction::Remove,
+        },
+    );
+    assert!(schema_state(&h, &schema_doc).pending.is_some());
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    assert!(
+        !m47_v1_map_doc(&h, &map_doc)
+            .unwrap()
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .row_names()
+            .iter()
+            .any(|(_, label)| label == "Glow Orbs")
+    );
+    h.send(Msg::Document(DocumentMsg::Activate(schema_doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    assert!(
+        m47_v1_map_doc(&h, &map_doc)
+            .unwrap()
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .row_names()
+            .iter()
+            .any(|(_, label)| label == "Glow Orbs"),
+        "undo restores the layer row"
+    );
+    activate_schema(&mut h);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    settle(&mut h);
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    assert!(
+        !m47_v1_map_doc(&h, &map_doc)
+            .unwrap()
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .row_names()
+            .iter()
+            .any(|(_, label)| label == "Glow Orbs"),
+        "redo removes it again"
+    );
+    activate_schema(&mut h);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+
+    // Ten extra layers at 1024x768: all rows present and no sideways scrolling.
+    activate_schema(&mut h);
+    for index in 0..10 {
+        let add = schema_state(&h, &schema_doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .add_picture_btn;
+        h.click_widget(add);
+        settle(&mut h);
+        h.type_text(&format!("Extra {index}"));
+        settle(&mut h);
+        let ok = schema_state(&h, &schema_doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .dialog
+            .as_ref()
+            .unwrap()
+            .ok;
+        h.click_widget(ok);
+        settle(&mut h);
+    }
+    assert_map_panel_matches_schema(&mut h, &map_doc);
+    let rows = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .row_names();
+    for index in 0..10 {
+        assert!(
+            rows.iter()
+                .any(|(_, label)| label == &format!("Extra {index}")),
+            "Extra {index} is in the panel"
+        );
+    }
+    let scroll = m47_v1_map_doc(&h, &map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .scroll;
+    assert!(
+        !h.ui()[scroll].scroll_bars().1,
+        "no horizontal layer scrollbar"
+    );
+
+    // A short window scrolls vertically, and a row below the fold is still clickable.
+    let Some((mut short, _short_temp, _short_hooks, short_project)) =
+        open_review_project("r12-map-panel-short", 1024, 480)
+    else {
+        return;
+    };
+    let short_map_key = short_project
+        .map_documents
+        .keys()
+        .next()
+        .cloned()
+        .expect("a map");
+    let short_map_doc = DocKey::Map(short_map_key);
+    let short_schema_doc = DocKey::Schema("maps".to_owned());
+    short.send(Msg::Document(DocumentMsg::Open(short_map_doc.clone())));
+    settle(&mut short);
+    short.send(Msg::Document(DocumentMsg::Open(short_schema_doc.clone())));
+    settle(&mut short);
+    tab(&mut short, &short_schema_doc, 1);
+    for index in 0..10 {
+        let add = schema_state(&short, &short_schema_doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .add_picture_btn;
+        short.click_widget(add);
+        settle(&mut short);
+        short.type_text(&format!("Extra {index}"));
+        settle(&mut short);
+        let ok = schema_state(&short, &short_schema_doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .dialog
+            .as_ref()
+            .unwrap()
+            .ok;
+        short.click_widget(ok);
+        settle(&mut short);
+    }
+    assert_map_panel_matches_schema(&mut short, &short_map_doc);
+    let short_scroll = m47_v1_map_doc(&short, &short_map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .scroll;
+    assert!(
+        short.ui()[short_scroll].scroll_bars().0,
+        "the tall layer list gets a vertical scrollbar in a short window"
+    );
+    assert!(
+        !short.ui()[short_scroll].scroll_bars().1,
+        "still no sideways scrollbar"
+    );
+    let last_row = m47_v1_map_doc(&short, &short_map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .row_names()
+        .len()
+        - 1;
+    click_map_panel_row(&mut short, &short_map_doc, last_row);
+    let last_id = m47_v1_map_doc(&short, &short_map_doc)
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .row_names()[last_row]
+        .0
+        .clone();
+    assert_eq!(
+        m47_v1_map_doc(&short, &short_map_doc)
+            .unwrap()
+            .edit
+            .active_layer,
+        last_id
+    );
+    assert!(
+        short.ui()[short_scroll].position().y > 0,
+        "clicking a low row scrolls it into view"
+    );
 }
