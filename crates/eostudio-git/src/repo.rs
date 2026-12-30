@@ -224,19 +224,39 @@ type PendingIndexEntry = Option<(gix::ObjectId, Stat, Mode)>;
 type ResolvedBlob = Option<(gix::ObjectId, Mode, Vec<u8>)>;
 type RestoredBlob = Option<(Mode, Vec<u8>)>;
 
-/// Removes every `[filter "<name>"]` section from a repository's in-memory
-/// configuration, so gix's automatic status and diff reads cannot start an
-/// external filter program. Explicit stage and discard operations still use
-/// the repository's configured filters, as Git does.
+/// Removes `[filter "<name>"]` sections that come from the repository itself
+/// (local and worktree config, and files included from them), so gix's
+/// automatic status and diff reads cannot start repository-configured filter
+/// programs. The user's own global filters stay. The `lfs` filter is handled
+/// without starting a program by comparing the pointer's sha256 and size.
 fn remove_filter_driver_sections(repo: &mut gix::Repository) -> Result<()> {
+    use gix::config::Source;
     let mut snapshot = repo.config_snapshot_mut();
     let ids: Vec<gix::config::file::SectionId> = snapshot
         .sections_and_ids()
-        .filter(|(section, _)| section.header().name() == b"filter".as_bstr())
+        .filter(|(section, _)| {
+            section.header().name() == b"filter".as_bstr()
+                && matches!(section.meta().source, Source::Local | Source::Worktree)
+        })
         .map(|(_, id)| id)
         .collect();
     for id in ids {
         snapshot.remove_section_by_id(id);
+    }
+    let lfs_ids: Vec<gix::config::file::SectionId> = snapshot
+        .sections_and_ids()
+        .filter(|(section, _)| {
+            section.header().name() == b"filter".as_bstr()
+                && section.header().subsection_name() == Some(b"lfs".as_bstr())
+        })
+        .map(|(_, id)| id)
+        .collect();
+    for id in lfs_ids {
+        if let Some(mut section) = snapshot.section_mut_by_id(id) {
+            section.remove("clean");
+            section.remove("smudge");
+            section.remove("process");
+        }
     }
     snapshot.commit()?;
     Ok(())
@@ -509,21 +529,34 @@ impl GitRepo {
                     if mode.contains(Mode::SYMLINK) {
                         continue;
                     }
-                    if let Some(attributes) = attributes.as_mut() {
-                        match clean_filter_check(
-                            attributes,
-                            &mut attr_outcome,
-                            &path,
-                            mode,
-                            auto_crlf,
-                        ) {
-                            FilterCheck::NoConversion | FilterCheck::ExternalFilter => continue,
-                            FilterCheck::Convert => {}
-                        }
-                    }
+                    let filter = if let Some(attributes) = attributes.as_mut() {
+                        clean_filter_check(attributes, &mut attr_outcome, &path, mode, auto_crlf)
+                    } else if auto_crlf {
+                        FilterCheck::Convert
+                    } else {
+                        FilterCheck::NoConversion
+                    };
                     let full = self.root.join(&path);
                     if crate::safety::path_is_outside_project(&self.root, &full) {
                         continue;
+                    }
+                    match filter {
+                        FilterCheck::NoConversion | FilterCheck::ExternalFilter => continue,
+                        FilterCheck::Lfs => {
+                            let Ok(raw) = std::fs::read(&full) else {
+                                continue;
+                            };
+                            let Ok(blob) = read_repo.find_blob(id) else {
+                                continue;
+                            };
+                            if (raw == blob.data || crate::lfs::matches(&blob.data, &raw))
+                                && let Some(entry) = entries.get_mut(&path)
+                            {
+                                entry.unstaged = None;
+                            }
+                            continue;
+                        }
+                        FilterCheck::Convert => {}
                     }
                     let Ok(raw) = std::fs::read(&full) else {
                         continue;
@@ -1729,6 +1762,7 @@ enum FilterCheck {
     NoConversion,
     Convert,
     ExternalFilter,
+    Lfs,
 }
 
 /// What the clean filter for `path` would do: a built-in text/eol/ident/
@@ -1750,6 +1784,9 @@ fn clean_filter_check(
     for attr in outcome.iter_selected() {
         match attr.assignment.name.as_str() {
             "filter" => match attr.assignment.state {
+                StateRef::Value(value) if value.as_bstr() == b"lfs".as_bstr() => {
+                    return FilterCheck::Lfs;
+                }
                 StateRef::Set | StateRef::Value(_) => return FilterCheck::ExternalFilter,
                 StateRef::Unset | StateRef::Unspecified => {}
             },
@@ -1786,30 +1823,44 @@ fn clean_filter_check(
     }
 }
 
-/// Whether `path` can be filtered with the built-in pipeline without starting
-/// an external filter driver program.
-pub(crate) fn diff_filter_is_safe(
+pub(crate) enum DiffFilter {
+    BuiltIn,
+    Lfs,
+    Skip,
+}
+
+/// How the diff should treat `path` without starting an external filter
+/// program: with the built-in text pipeline, as an LFS pointer compare, or
+/// unchanged raw bytes.
+pub(crate) fn diff_filter_mode(
     attributes: &mut Option<gix::AttributeStack<'_>>,
     outcome: &mut gix::attrs::search::Outcome,
     path: &str,
     mode: Mode,
-) -> bool {
+) -> DiffFilter {
     use gix::attrs::StateRef;
     let Some(attributes) = attributes.as_mut() else {
-        return true;
+        return DiffFilter::BuiltIn;
     };
     let Ok(platform) = attributes.at_entry(path, Some(mode)) else {
-        return false;
+        return DiffFilter::Skip;
     };
     platform.matching_attributes(outcome);
+    let mut lfs = false;
     for attr in outcome.iter_selected() {
-        if attr.assignment.name.as_str() == "filter"
-            && matches!(attr.assignment.state, StateRef::Set | StateRef::Value(_))
-        {
-            return false;
+        if attr.assignment.name.as_str() == "filter" {
+            match attr.assignment.state {
+                StateRef::Value(value) if value.as_bstr() == b"lfs".as_bstr() => lfs = true,
+                StateRef::Set | StateRef::Value(_) => return DiffFilter::Skip,
+                StateRef::Unset | StateRef::Unspecified => {}
+            }
         }
     }
-    true
+    if lfs {
+        DiffFilter::Lfs
+    } else {
+        DiffFilter::BuiltIn
+    }
 }
 
 pub(crate) fn clean_through_pipeline(

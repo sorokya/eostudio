@@ -7,6 +7,7 @@
 
 pub mod diff;
 pub mod error;
+pub mod lfs;
 pub mod map_diff;
 pub mod project;
 pub mod repo;

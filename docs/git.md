@@ -38,6 +38,17 @@ with LF line-ending rules for canonical project text (`* text=auto eol=lf`) and
 verbatim handling for quest sources and passthrough files. Existing projects
 are not changed when opened.
 
+## Read-only Git views and filters
+
+Status, diff and other read-only Git views in EO Studio never start a filter
+program configured by the repository itself (local or worktree config,
+including files those include), and they keep the user's global filter setup.
+The `lfs` filter is handled internally instead of by a program: an LFS
+pointer in the index is compared with the working file by SHA-256 and size,
+so unchanged LFS content stays clean even when its modification time changes.
+Explicit stage, discard and merge operations still use the filters the
+repository configures, as Git does.
+
 ## What the driver does
 
 `eostudio-cli merge-ids <base> <ours> <theirs> [<marker-size> <path>]`:

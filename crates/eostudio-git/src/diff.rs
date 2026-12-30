@@ -222,13 +222,20 @@ impl<'a> Snapshot<'a> {
                         "working-tree-encoding",
                     ],
                 );
-                if !crate::repo::diff_filter_is_safe(
+                match crate::repo::diff_filter_mode(
                     &mut filter.attributes,
                     &mut attr_outcome,
                     path,
                     gix::index::entry::Mode::FILE,
                 ) {
-                    return Ok(Some(bytes));
+                    crate::repo::DiffFilter::Skip => return Ok(Some(bytes)),
+                    crate::repo::DiffFilter::Lfs => {
+                        if crate::lfs::parse_pointer(&bytes).is_some() {
+                            return Ok(Some(bytes));
+                        }
+                        return Ok(Some(crate::lfs::pointer_bytes(&bytes)));
+                    }
+                    crate::repo::DiffFilter::BuiltIn => {}
                 }
                 let filter_state: &gix::index::State = &filter.index;
                 Ok(Some(clean_through_pipeline(
