@@ -1871,6 +1871,9 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         SchemaMsg::LayerColorPick { doc, target } => {
             layers::open_color_picker(app, ui, &doc, &target);
         }
+        SchemaMsg::LayerIconPick { doc } => {
+            layers::open_icon_picker(app, ui, &doc);
+        }
         SchemaMsg::LayerSymbolPick { doc, target } => {
             layers::open_symbol_picker(app, ui, &doc, &target);
         }

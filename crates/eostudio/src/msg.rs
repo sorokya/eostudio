@@ -1071,6 +1071,10 @@ pub enum SchemaMsg {
         doc: DocKey,
         target: String,
     },
+    /// The palette icon button asks for the graphic picker.
+    LayerIconPick {
+        doc: DocKey,
+    },
     /// A symbol button or cell asks for the symbol picker.
     LayerSymbolPick {
         doc: DocKey,

@@ -2468,3 +2468,147 @@ fn r12_layer_opacity_shows_percent_and_keeps_stored_values() {
         assert_eq!(shown, 50);
     }
 }
+
+#[test]
+fn r12_layer_words_help_and_palette_icon_picker() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-words-icon", 1024, 768)
+    else {
+        eprintln!("skipping r12_layer_words_help_and_palette_icon_picker: no test data");
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let objects_row = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .position(|row| row.kind == crate::schema_doc::layers::LayerKind::Picture)
+        .expect("picture layer");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: objects_row,
+        },
+    );
+    let (
+        pass_label,
+        align_label,
+        resoff_label,
+        celloff_label,
+        order_label,
+        thresh_label,
+        frames_label,
+        fill_label,
+    ) = {
+        let layers = schema_state(&h, &doc).layers.as_ref().unwrap();
+        (
+            layers.pic_pass_label,
+            layers.pic_align_label,
+            layers.pic_resoff_label,
+            layers.pic_celloff_label,
+            layers.pic_order_label,
+            layers.pic_thresh_label,
+            layers.pic_frames_label,
+            layers.pic_fill_label,
+        )
+    };
+    assert_eq!(h.ui()[pass_label].caption(), "Drawn:");
+    assert_eq!(h.ui()[align_label].caption(), "Position on tile:");
+    let resoff_hint = h.ui()[resoff_label].hint_text().to_owned();
+    let celloff_hint = h.ui()[celloff_label].hint_text().to_owned();
+    let order_hint = h.ui()[order_label].hint_text().to_owned();
+    let thresh_hint = h.ui()[thresh_label].hint_text().to_owned();
+    let frames_hint = h.ui()[frames_label].hint_text().to_owned();
+    let fill_hint = h.ui()[fill_label].hint_text().to_owned();
+    let hints = [
+        ("Graphic offset", resoff_hint),
+        ("Row offset", celloff_hint),
+        ("Order in pass", order_hint),
+        ("Frame width", thresh_hint),
+        ("Frames", frames_hint),
+        ("Fill field", fill_hint),
+    ];
+    for (name, hint) in &hints {
+        assert!(!hint.is_empty(), "{name} has a one-line help tooltip");
+        assert!(
+            hint.chars().count() <= 80 && !hint.contains('\n'),
+            "{name} hint is one line of at most 80 characters: {hint:?}"
+        );
+    }
+    assert!(
+        hints[0].1.contains("stored tile"),
+        "Graphic offset help matches the renderer's stored-value offset"
+    );
+
+    // Palette icon uses the graphic picker, and Clear removes it.
+    let icon_btn = schema_state(&h, &doc).layers.as_ref().unwrap().pic_icon_btn;
+    let clear_btn = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .pic_icon_clear_btn;
+    assert!(h.ui()[clear_btn].is_enabled());
+    h.click_widget(clear_btn);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let layer = schema
+            .graphic_layer(
+                &schema_state(&h, &doc)
+                    .layers
+                    .as_ref()
+                    .unwrap()
+                    .selected
+                    .as_ref()
+                    .unwrap()
+                    .key,
+            )
+            .unwrap();
+        assert_eq!(layer.icon, None);
+    }
+    assert!(!h.ui()[clear_btn].is_enabled());
+    h.click_widget(icon_btn);
+    settle(&mut h);
+    assert!(
+        h.app().gfx_picker.is_some(),
+        "palette icon button opens the graphic picker"
+    );
+    h.send(Msg::Gfx(crate::msg::GfxMsg::PickerSelect(0)));
+    h.send(Msg::Gfx(crate::msg::GfxMsg::PickerResult(
+        bevel::ModalResult::Ok,
+    )));
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let key = schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .selected
+            .as_ref()
+            .unwrap()
+            .key
+            .clone();
+        let layer = schema.graphic_layer(&key).unwrap();
+        let icon = layer.icon.as_deref().expect("picked palette icon");
+        assert!(
+            icon.starts_with(&format!("{}:", layer.gfx)),
+            "icon stores the layer library and resource: {icon}"
+        );
+        let gfx_name = open.project.gfx_display_name(&layer.gfx);
+        let raw_prefix = format!("{}:", layer.gfx);
+        let caption = h.ui()[icon_btn].caption().to_owned();
+        assert!(
+            caption.contains(&gfx_name) && !caption.contains(&raw_prefix),
+            "button shows the graphic name, not raw file:id: {caption}"
+        );
+    }
+    assert!(h.ui()[clear_btn].is_enabled());
+}

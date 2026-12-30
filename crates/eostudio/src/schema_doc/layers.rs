@@ -176,7 +176,8 @@ pub(crate) struct LayersState {
     pub(crate) pic_fill_combo: Handle<ComboBox<Msg>>,
     pub(crate) pic_fill_options: Vec<(String, String)>,
     pub(crate) pic_icon_label: Handle<Label>,
-    pub(crate) pic_icon_edit: Handle<Edit<Msg>>,
+    pub(crate) pic_icon_btn: Handle<Button<Msg>>,
+    pub(crate) pic_icon_clear_btn: Handle<Button<Msg>>,
     pub(crate) pic_spechidden_check: Handle<CheckBox<Msg>>,
     pub(crate) pic_store_label: Handle<Label>,
     pub(crate) pic_store_combo: Handle<ComboBox<Msg>>,
@@ -376,11 +377,11 @@ pub(crate) fn build(
             .bounds(350, 48, 240, 21)
             .on_change(combo_values(doc_key, "gfx", gfx_values)),
     );
-    let pic_pass_label = ui.add(scroll, label("Draw pass:", false).bounds(236, 80, 110, 14));
+    let pic_pass_label = ui.add(scroll, label("Drawn:", false).bounds(236, 80, 110, 14));
     let pic_pass_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Draw pass")
+            .accessible_name("Drawn")
             .style(ComboStyle::DropDownList)
             .items([
                 "Ground",
@@ -402,12 +403,12 @@ pub(crate) fn build(
     );
     let pic_align_label = ui.add(
         scroll,
-        label("Align on tile:", false).bounds(236, 106, 110, 14),
+        label("Position on tile:", false).bounds(236, 106, 110, 14),
     );
     let pic_align_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Align on tile")
+            .accessible_name("Position on tile")
             .style(ComboStyle::DropDownList)
             .items(["Top Left", "Bottom Center", "Bottom Left"])
             .hint("Where the picture sits relative to the tile")
@@ -520,12 +521,15 @@ pub(crate) fn build(
     );
     let pic_order_label = ui.add(
         scroll,
-        label("Order in pass:", false).bounds(532, 324, 100, 14),
+        label("Order in pass:", false)
+            .hint("Draw order inside the same drawn pass; lower values draw first")
+            .bounds(532, 324, 100, 14),
     );
     let pic_order_spin = ui.add(
         scroll,
         SpinEdit::new()
             .accessible_name("Order in pass")
+            .hint("Draw order inside the same drawn pass; lower values draw first")
             .range(-100000, 100000)
             .bounds(636, 318, 54, 21)
             .on_change({
@@ -541,12 +545,15 @@ pub(crate) fn build(
     );
     let pic_resoff_label = ui.add(
         scroll,
-        label("Graphic offset:", false).bounds(248, 350, 100, 14),
+        label("Graphic offset:", false)
+            .hint("Offset added to the stored tile number to find its graphic")
+            .bounds(248, 350, 100, 14),
     );
     let pic_resoff_spin = ui.add(
         scroll,
         SpinEdit::new()
             .accessible_name("Graphic offset")
+            .hint("Offset added to the stored tile number to find its graphic")
             .range(-32768, 32768)
             .bounds(360, 344, 70, 21)
             .on_change({
@@ -560,11 +567,17 @@ pub(crate) fn build(
                 }
             }),
     );
-    let pic_celloff_label = ui.add(scroll, label("Row offset:", false).bounds(450, 350, 78, 14));
+    let pic_celloff_label = ui.add(
+        scroll,
+        label("Row offset:", false)
+            .hint("Row difference between the map cell and the stored tile row")
+            .bounds(450, 350, 78, 14),
+    );
     let pic_celloff_spin = ui.add(
         scroll,
         SpinEdit::new()
             .accessible_name("Row offset")
+            .hint("Row difference between the map cell and the stored tile row")
             .range(-8, 8)
             .bounds(534, 344, 56, 21)
             .on_change({
@@ -580,12 +593,15 @@ pub(crate) fn build(
     );
     let pic_thresh_label = ui.add(
         scroll,
-        label("Frame width:", false).bounds(248, 376, 100, 14),
+        label("Frame width:", false)
+            .hint("Bitmaps wider than this split into the frames below")
+            .bounds(248, 376, 100, 14),
     );
     let pic_thresh_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Animation frame width")
+            .accessible_name("Frame width threshold")
+            .hint("Bitmaps wider than this split into the frames below")
             .range(0, 4096)
             .bounds(360, 370, 70, 21)
             .on_change({
@@ -599,11 +615,17 @@ pub(crate) fn build(
                 }
             }),
     );
-    let pic_frames_label = ui.add(scroll, label("Frames:", false).bounds(450, 376, 60, 14));
+    let pic_frames_label = ui.add(
+        scroll,
+        label("Frames:", false)
+            .hint("Number of animation frames across the bitmap width")
+            .bounds(450, 376, 60, 14),
+    );
     let pic_frames_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Animation frames")
+            .accessible_name("Frames")
+            .hint("Number of animation frames across the bitmap width")
             .range(0, 64)
             .bounds(534, 370, 56, 21)
             .on_change({
@@ -619,7 +641,9 @@ pub(crate) fn build(
     );
     let pic_fill_label = ui.add(
         scroll,
-        label("Fill field:", false).bounds(248, 402, 100, 14),
+        label("Fill field:", false)
+            .hint("Map header field supplying the tile for empty cells")
+            .bounds(248, 402, 100, 14),
     );
     let fill_value = schema
         .and_then(map_layout_format)
@@ -645,6 +669,7 @@ pub(crate) fn build(
         scroll,
         ComboBox::new()
             .accessible_name("Fill field")
+            .hint("Map header field supplying the tile for empty cells")
             .style(ComboStyle::DropDownList)
             .items(fill_labels)
             .bounds(360, 396, 170, 21)
@@ -652,14 +677,31 @@ pub(crate) fn build(
     );
     let pic_icon_label = ui.add(
         scroll,
-        label("Palette icon:", false).bounds(248, 428, 100, 14),
+        label("Palette icon:", false)
+            .hint("Graphic shown for this layer in the map palette")
+            .bounds(248, 428, 100, 14),
     );
-    let pic_icon_edit = ui.add(
+    let pic_icon_btn = ui.add(
         scroll,
-        Edit::new("")
+        Button::new("Choose\u{2026}")
             .accessible_name("Palette icon")
-            .bounds(360, 422, 170, 21)
-            .on_change(setting_msg(doc_key, "icon")),
+            .hint("Choose the graphic shown in the palette")
+            .bounds(360, 422, 128, 21)
+            .on_click(Msg::Schema(SchemaMsg::LayerIconPick {
+                doc: doc_key.clone(),
+            })),
+    );
+    let pic_icon_clear_btn = ui.add(
+        scroll,
+        Button::new("Clear")
+            .accessible_name("Clear palette icon")
+            .hint("Remove the palette icon")
+            .bounds(492, 422, 54, 21)
+            .on_click(Msg::Schema(SchemaMsg::LayerSetting {
+                doc: doc_key.clone(),
+                key: "icon".into(),
+                value: String::new(),
+            })),
     );
     let pic_spechidden_check = ui.add(
         scroll,
@@ -970,7 +1012,8 @@ pub(crate) fn build(
         pic_fill_combo,
         pic_fill_options: fill_options,
         pic_icon_label,
-        pic_icon_edit,
+        pic_icon_btn,
+        pic_icon_clear_btn,
         pic_spechidden_check,
         pic_store_label,
         pic_store_combo,
@@ -1184,7 +1227,8 @@ fn show_picture(ui: &mut Ui<Msg>, state: &mut LayersState, visible: bool) {
     ui[state.pic_fill_label].set_visible(visible);
     ui[state.pic_fill_combo].set_visible(visible);
     ui[state.pic_icon_label].set_visible(visible);
-    ui[state.pic_icon_edit].set_visible(visible);
+    ui[state.pic_icon_btn].set_visible(visible);
+    ui[state.pic_icon_clear_btn].set_visible(visible);
     ui[state.pic_spechidden_check].set_visible(visible);
     ui[state.pic_store_label].set_visible(visible);
     ui[state.pic_store_combo].set_visible(visible);
@@ -1297,10 +1341,15 @@ fn refresh_picture(
     if ui[state.pic_fill_combo].selection() != fill_index {
         ui[state.pic_fill_combo].select(fill_index);
     }
-    let icon = layer.icon.clone().unwrap_or_default();
-    if ui[state.pic_icon_edit].text() != icon && !ui.has_focus(state.pic_icon_edit) {
-        ui[state.pic_icon_edit].set_text(icon);
+    let icon_caption = layer
+        .icon
+        .as_deref()
+        .map(|icon| icon_display_label(project, icon))
+        .unwrap_or_else(|| "Choose\u{2026}".to_owned());
+    if ui[state.pic_icon_btn].caption() != icon_caption {
+        ui[state.pic_icon_btn].set_caption(icon_caption);
     }
+    ui[state.pic_icon_clear_btn].set_enabled(layer.icon.is_some());
     if ui[state.pic_spechidden_check].is_checked() != layer.spec_hidden {
         ui[state.pic_spechidden_check].set_checked(layer.spec_hidden);
     }
@@ -1723,14 +1772,16 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, state: &LayersState, content_w: i32, h: i
         21
     );
     set!(state.pic_icon_label, ax, adv_y + 116, 88, 14);
+    let icon_btn_w = (rw - 12 - 92 - 54 - 4 - 12).max(80);
+    set!(state.pic_icon_btn, ax + 92, adv_y + 110, icon_btn_w, 21);
     set!(
-        state.pic_icon_edit,
-        ax + 92,
+        state.pic_icon_clear_btn,
+        ax + 92 + icon_btn_w + 4,
         adv_y + 110,
-        (half_w - 94).max(80),
+        54,
         21
     );
-    set!(state.pic_spechidden_check, ax2, adv_y + 112, 150, 18);
+    set!(state.pic_spechidden_check, ax2, adv_y + 136, 150, 18);
     set!(state.pic_store_label, ax, adv_y + 140, 88, 14);
     set!(state.pic_store_combo, ax + 92, adv_y + 134, 150, 21);
 
@@ -2387,6 +2438,14 @@ fn opacity_stored_from_percent(percent: i32) -> u8 {
     }
 }
 
+fn icon_display_label(project: &Project, icon: &str) -> String {
+    if let Some((file, resource)) = icon.rsplit_once(':') {
+        format!("{} #{}", project.gfx_display_name(file), resource)
+    } else {
+        icon.to_owned()
+    }
+}
+
 fn parse_color_hex(text: &str) -> Option<Color> {
     let hex = text.trim().strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -2449,6 +2508,59 @@ enum ColorTarget {
     Marker,
     Dialog,
     Tile(usize),
+}
+
+/// Opens the graphic picker for the selected picture layer's palette icon.
+pub(crate) fn open_icon_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some((LayerKind::Picture, key)) =
+        schema_doc_mut(app, doc_key).and_then(|state| selected_layer(state))
+    else {
+        return;
+    };
+    app.open_schema_layer_icon_picker(ui, doc_key.clone(), key);
+}
+
+/// Writes a picked palette icon to a picture layer and refreshes the page.
+pub(crate) fn apply_layer_icon(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    layer_key: &str,
+    icon: Option<String>,
+) {
+    let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+        return;
+    };
+    let Some(mut layer) = project
+        .schema("maps")
+        .and_then(|schema| schema.graphic_layer(layer_key))
+        .cloned()
+    else {
+        return;
+    };
+    if layer.icon == icon {
+        return;
+    }
+    layer.icon = icon;
+    let layer_key = layer_key.to_owned();
+    let command = super::with_project_command(app, "maps", move |project, _| {
+        SchemaCommand::update_graphic_layer(project, &layer_key, layer.clone(), None)
+    });
+    match command {
+        Ok(command) => {
+            super::run_command(
+                app,
+                ui,
+                doc_key,
+                "maps",
+                command,
+                "edit palette icon",
+                |_| {},
+            );
+            super::refresh_schema_doc(app, ui, doc_key);
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
 }
 
 /// Opens the application's color dialog for one of the Layers page swatches.
