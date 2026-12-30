@@ -334,7 +334,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
     if let Some((arena_key, _)) = arena {
         menu = menu.item(
             MenuItem::new("Open Arena")
-                .image(icon::MAPS)
+                .image(icon::ARENA)
                 .on_click(Msg::Arena(crate::arena_doc::ArenaMsg::OpenForMap {
                     map: map_key.clone(),
                 })),
@@ -347,7 +347,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
     {
         menu = menu.item(
             MenuItem::new("New Arena...")
-                .image(icon::MAPS)
+                .image(icon::ARENA)
                 .on_click(Msg::Arena(crate::arena_doc::ArenaMsg::NewForMap {
                     map: map_key.clone(),
                 })),

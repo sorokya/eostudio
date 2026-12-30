@@ -679,6 +679,10 @@ pub(crate) fn apply_arena_import(
     };
     let mut count = 0usize;
     let mut seen_maps: BTreeMap<i64, Key> = BTreeMap::new();
+    let existing_by_map: BTreeMap<i64, Key> = project_arenas(project)
+        .into_iter()
+        .map(|(key, map_id, _)| (map_id, key))
+        .collect();
     for (map_id, mut spec) in imported {
         if let Some(first) = seen_maps.get(&map_id) {
             losses.push(LossEntry::new(
@@ -734,7 +738,13 @@ pub(crate) fn apply_arena_import(
         let base_key = map_key_for_id(project, map_id).unwrap_or_else(|| {
             eostudio_core::keys::KeyAllocator::base_key(&name, "arena", fallback_id)
         });
-        let key = if existing_set.contains(&base_key) {
+        let existing_key = existing_by_map.get(&map_id).cloned();
+        let key = if let Some(existing_key) = existing_key {
+            if !conflicts.decide(true, policy) {
+                continue;
+            }
+            existing_key
+        } else if existing_set.contains(&base_key) {
             if !conflicts.decide(true, policy) {
                 continue;
             }

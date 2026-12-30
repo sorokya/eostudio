@@ -243,7 +243,7 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
         )
         .button(
             ToolButton::check("Arena")
-                .image(icon::MAPS)
+                .image(icon::ARENA)
                 .hint("Arena: show this map's arena places and links")
                 .on_click(|| Msg::View(ViewMsg::ToggleMapArena)),
         )

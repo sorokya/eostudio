@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use bevel::{
     Align, Bevel, Button, Canvas, CheckBox, ColorRole, Column, Cursor, Edit, GroupBox, Handle,
-    KeyEvent, Label, ListItem, ListView, MouseButton, MouseEvent, MouseKind, Panel, Point,
-    SpinEdit, Ui, Viewport,
+    KeyEvent, Label, ListItem, ListView, MouseButton, MouseEvent, MouseKind, Panel, Point, Rect,
+    SpinEdit, Ui, Viewport, WidgetId,
 };
 use eostudio::thumbs::ThumbService;
 use eostudio_core::edit::{Command, FieldPath, RecordRef};
@@ -24,9 +24,9 @@ use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldType, Role, Schema};
 use eostudio_formats::arenas as arena_format;
 use eostudio_formats::arenas::Place;
+use eostudio_render::Clock;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{MapRenderOptions, MapSceneCache, tile_to_view, view_to_tile};
-use eostudio_render::{BitmapRef, Blend, Clock, Rgba8, Sprite};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -215,15 +215,12 @@ pub struct ArenaUi {
     pub pick_button: Handle<Button<Msg>>,
     pub map_label: Handle<Label>,
     pub enabled_check: Handle<CheckBox<Msg>>,
-    pub enabled_help: Handle<Label>,
     pub time_label: Handle<Label>,
     pub time_edit: Handle<Edit<Msg>>,
     pub time_unit: Handle<Label>,
-    pub time_help: Handle<Label>,
     pub fighters_label: Handle<Label>,
     pub fighters_spin: Handle<SpinEdit<Msg>>,
-    pub fighters_help: Handle<Label>,
-    pub places_help: Handle<Label>,
+    pub legend: Handle<Canvas<Msg>>,
     pub list: Handle<ListView<Msg>>,
     pub from_x_label: Handle<Label>,
     pub from_y_label: Handle<Label>,
@@ -242,6 +239,8 @@ pub struct ArenaUi {
     pub map_key: Option<Key>,
     pub auto_fit: bool,
     pub grid_backdrop: bool,
+    pub selection_initialized: bool,
+    pub help_entries: Vec<(WidgetId, String, String)>,
     pub selected_place: Option<usize>,
     pub hover_place: Option<usize>,
     pub hover_tile: Option<(i32, i32)>,
@@ -252,8 +251,6 @@ pub struct ArenaUi {
     drag: Option<PlaceDrag>,
     drag_tile: Option<(i32, i32)>,
     pan: Option<PanDrag>,
-    waiting_ref: BitmapRef,
-    arena_ref: BitmapRef,
     clock: Clock,
 }
 
@@ -371,67 +368,6 @@ fn place_center(project: &Project, map_key: &Key) -> (i32, i32) {
     (map_width(map, schema) / 2, map_height(map, schema) / 2)
 }
 
-fn marker_art(waiting: bool) -> Rgba8 {
-    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
-    let inside = |x: i32, y: i32, inset: i32| {
-        if !(0..64).contains(&x) || !(0..32).contains(&y) {
-            return false;
-        }
-        let dx = ((2 * x + 1) - 64).abs();
-        let dy = ((2 * y + 1) - 32).abs();
-        dx + 2 * dy <= 64 - inset * 4
-    };
-    let waiting_color = [255u8, 176, 32];
-    let arena_color = [72u8, 180, 255];
-    let dark = [24u8, 24, 34];
-    for y in 0..32i32 {
-        for x in 0..64i32 {
-            if waiting {
-                // A bold ring: coloured inside the outer diamond and outside
-                // the inner one, with a dark edge on both sides.
-                let outer = inside(x, y, 0);
-                let inner = inside(x, y, 10);
-                if !outer {
-                    continue;
-                }
-                let outer_edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    .into_iter()
-                    .any(|(dx, dy)| !inside(x + dx, y + dy, 0));
-                let inner_edge = inside(x, y, 9) && !inner;
-                let pixel = if outer_edge || inner_edge {
-                    dark
-                } else if inner {
-                    continue;
-                } else {
-                    waiting_color
-                };
-                image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
-            } else {
-                // A filled blue diamond with a white cross: a solid shape
-                // instead of the waiting tile's hollow ring.
-                if !inside(x, y, 0) {
-                    continue;
-                }
-                let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    .into_iter()
-                    .any(|(dx, dy)| !inside(x + dx, y + dy, 0));
-                let cross = (((x - 32).abs() <= 1 && (y - 16).abs() <= 8)
-                    || ((y - 16).abs() <= 1 && (x - 32).abs() <= 15))
-                    && inside(x, y, 4);
-                let pixel = if edge {
-                    dark
-                } else if cross {
-                    [255, 255, 255]
-                } else {
-                    arena_color
-                };
-                image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
-            }
-        }
-    }
-    image
-}
-
 /// Builds the arena page widgets under `root` (called from the record editor
 /// builder for arena records).
 #[allow(clippy::too_many_arguments)]
@@ -463,7 +399,7 @@ pub(crate) fn build_ui(
         Button::new("Add Place")
             .accessible_name("Add Place")
             .hint("Click the waiting tile, then the arena tile (Esc cancels)")
-            .bounds(8, GROUP_TOP, 92, 23)
+            .bounds(8, GROUP_TOP, 88, 23)
             .on_click(Msg::Arena(ArenaMsg::AddPlace { doc: doc.clone() })),
     );
     let delete_button = ui.add(
@@ -471,14 +407,22 @@ pub(crate) fn build_ui(
         Button::new("Delete")
             .accessible_name("Delete Place")
             .hint("Remove the selected place")
-            .bounds(106, GROUP_TOP, 68, 23)
+            .bounds(102, GROUP_TOP, 64, 23)
             .on_click(Msg::Arena(ArenaMsg::DeletePlace { doc: doc.clone() })),
+    );
+    let legend = ui.add(
+        map_group,
+        Canvas::new()
+            .accessible_name("Arena marker legend")
+            .mouse_transparent(true)
+            .focusable(false)
+            .bounds(174, GROUP_TOP + 1, 180, 18),
     );
     let live_label = ui.add(
         map_group,
         Label::new("")
             .show_accel_char(false)
-            .bounds(180, GROUP_TOP + 4, 280, LABEL_H),
+            .bounds(8, GROUP_TOP + 24, 280, LABEL_H),
     );
     let viewport = ui.add(
         map_group,
@@ -486,7 +430,7 @@ pub(crate) fn build_ui(
             .accessible_name("Arena map")
             .align(Align::None)
             .focusable(false)
-            .bounds(4, GROUP_TOP + 29, 492, 240),
+            .bounds(4, GROUP_TOP + 42, 492, 240),
     );
     let overlay = ui.add(
         map_group,
@@ -497,7 +441,7 @@ pub(crate) fn build_ui(
             )
             .focusable(true)
             .cursor(Cursor::Arrow)
-            .bounds(4, GROUP_TOP + 29, 492, 240)
+            .bounds(4, GROUP_TOP + 42, 492, 240)
             .on_mouse({
                 let doc = doc.clone();
                 move |event| Some(Msg::Arena(ArenaMsg::MapMouse { doc: doc.clone(), event }))
@@ -506,16 +450,23 @@ pub(crate) fn build_ui(
                 let doc = doc.clone();
                 move |event| {
                     (event.pressed && matches!(event.key, bevel::Key::Escape | bevel::Key::Delete))
-                        .then(|| Msg::Arena(ArenaMsg::MapKey { doc: doc.clone(), event: event.clone() }))
+                        .then(|| {
+                            Msg::Arena(ArenaMsg::MapKey {
+                                doc: doc.clone(),
+                                event: event.clone(),
+                            })
+                        })
                 }
             })
             .on_resize({
                 let doc = doc.clone();
-                move |size| Msg::Arena(ArenaMsg::MapResize {
-                    doc: doc.clone(),
-                    width: size.width,
-                    height: size.height,
-                })
+                move |size| {
+                    Msg::Arena(ArenaMsg::MapResize {
+                        doc: doc.clone(),
+                        width: size.width,
+                        height: size.height,
+                    })
+                }
             }),
     );
 
@@ -523,40 +474,25 @@ pub(crate) fn build_ui(
         arena_root,
         GroupBox::new("Arena")
             .hint("Arena settings")
-            .bounds(0, 0, 330, 200),
+            .bounds(0, 0, 330, 142),
     );
-    let map_label = ui.add(
-        arena_group,
-        Label::new("&Map:")
-            .show_accel_char(false)
-            .bounds(10, 22, 70, LABEL_H),
-    );
+    let map_label = ui.add(arena_group, Label::new("&Map:").bounds(10, 23, 54, LABEL_H));
     let map_field = ref_field::build_ref_field(
         ui,
         arena_group,
         &doc,
         &FieldPath::new(&fields.map),
-        78,
+        64,
         20,
-        236,
+        230,
         "The map where rounds run.".to_owned(),
     );
-    let map_help = ui.add(
-        arena_group,
-        Label::new("The map where rounds run.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .text_color(ColorRole::GrayText)
-            .bounds(78, 43, 236, LABEL_H),
-    );
-    let _ = map_help;
-    let _ = map_label;
     let enabled_check = ui.add(
         arena_group,
         CheckBox::new("Enabled")
             .accessible_name("Enabled")
             .hint("Run rounds on this arena.")
-            .bounds(78, 62, 110, 17)
+            .bounds(10, 55, 110, 17)
             .on_change({
                 let doc = doc.clone();
                 move |on| {
@@ -567,26 +503,18 @@ pub(crate) fn build_ui(
                 }
             }),
     );
-    let enabled_help = ui.add(
-        arena_group,
-        Label::new("Run rounds on this arena.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .text_color(ColorRole::GrayText)
-            .bounds(78, 81, 236, LABEL_H),
-    );
     let time_label = ui.add(
         arena_group,
         Label::new("Time between rounds:")
             .show_accel_char(false)
-            .bounds(10, 101, 128, LABEL_H),
+            .bounds(10, 86, 132, LABEL_H),
     );
     let time_edit = ui.add(
         arena_group,
         Edit::new("")
             .accessible_name("Time between rounds in seconds")
             .hint("Time between rounds in seconds.")
-            .bounds(140, 97, 80, ROW_HEIGHT)
+            .bounds(148, 82, 76, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
                 move |text| {
@@ -601,21 +529,13 @@ pub(crate) fn build_ui(
         arena_group,
         Label::new("s")
             .show_accel_char(false)
-            .bounds(226, 101, 18, LABEL_H),
-    );
-    let time_help = ui.add(
-        arena_group,
-        Label::new("Seconds between rounds.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .text_color(ColorRole::GrayText)
-            .bounds(140, 118, 180, LABEL_H),
+            .bounds(232, 86, 18, LABEL_H),
     );
     let fighters_label = ui.add(
         arena_group,
         Label::new("Wait while this many fight:")
             .show_accel_char(false)
-            .bounds(10, 140, 128, LABEL_H),
+            .bounds(10, 114, 132, LABEL_H),
     );
     let fighters_spin = ui.add(
         arena_group,
@@ -624,7 +544,7 @@ pub(crate) fn build_ui(
             .value(0)
             .accessible_name("Wait while this many are fighting")
             .hint("A round waits while this many or more players are still fighting.")
-            .bounds(140, 136, 80, ROW_HEIGHT)
+            .bounds(148, 110, 76, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
                 move |value| {
@@ -635,28 +555,12 @@ pub(crate) fn build_ui(
                 }
             }),
     );
-    let fighters_help = ui.add(
-        arena_group,
-        Label::new("Rounds wait while this many or more players are fighting.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .text_color(ColorRole::GrayText)
-            .bounds(140, 157, 180, LABEL_H),
-    );
 
     let places_group = ui.add(
         arena_root,
         GroupBox::new("Places")
             .hint("Waiting tile to arena tile pairs")
             .bounds(0, 0, 330, 300),
-    );
-    let places_help = ui.add(
-        places_group,
-        Label::new("The selected place's tiles (0 to 252):")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .text_color(ColorRole::GrayText)
-            .bounds(10, 4, 300, LABEL_H),
     );
     let list = ui.add(
         places_group,
@@ -665,9 +569,10 @@ pub(crate) fn build_ui(
             .accessible_name("Places")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("From").width(146))
-            .column(Column::new("To").width(146))
-            .bounds(10, 24, 300, 150)
+            .column(Column::new("#").width(30))
+            .column(Column::new("From").width(100))
+            .column(Column::new("To").width(100))
+            .bounds(10, 14, 300, 150)
             .on_change({
                 let doc = doc.clone();
                 move |row| {
@@ -796,7 +701,23 @@ pub(crate) fn build_ui(
             .on_click(Msg::Arena(ArenaMsg::PickOnMap { doc: doc.clone() })),
     );
 
-    let (waiting_ref, arena_ref) = marker_bitmaps(source);
+    let help_entries = arena_help_entries(
+        schema,
+        &fields,
+        &map_field,
+        enabled_check,
+        time_edit,
+        fighters_spin,
+        list,
+        from_x_spin,
+        from_y_spin,
+        to_x_spin,
+        to_y_spin,
+        overlay,
+        add_button,
+        delete_button,
+        pick_button,
+    );
 
     let mut arena = ArenaUi {
         root: arena_root,
@@ -813,15 +734,12 @@ pub(crate) fn build_ui(
         pick_button,
         map_label,
         enabled_check,
-        enabled_help,
         time_label,
         time_edit,
         time_unit,
-        time_help,
         fighters_label,
         fighters_spin,
-        fighters_help,
-        places_help,
+        legend,
         list,
         from_x_label,
         from_y_label,
@@ -840,6 +758,8 @@ pub(crate) fn build_ui(
         map_key: None,
         auto_fit: true,
         grid_backdrop: false,
+        selection_initialized: false,
+        help_entries,
         selected_place: None,
         hover_place: None,
         hover_tile: None,
@@ -850,12 +770,119 @@ pub(crate) fn build_ui(
         drag: None,
         drag_tile: None,
         pan: None,
-        waiting_ref,
-        arena_ref,
         clock: Clock::default(),
     };
     layout(ui, &mut arena, 900, 620);
     arena
+}
+
+#[allow(clippy::too_many_arguments)]
+fn arena_help_entries(
+    schema: &Schema,
+    fields: &ArenaFields,
+    map_field: &RefField,
+    enabled_check: Handle<CheckBox<Msg>>,
+    time_edit: Handle<Edit<Msg>>,
+    fighters_spin: Handle<SpinEdit<Msg>>,
+    list: Handle<ListView<Msg>>,
+    from_x_spin: Handle<SpinEdit<Msg>>,
+    from_y_spin: Handle<SpinEdit<Msg>>,
+    to_x_spin: Handle<SpinEdit<Msg>>,
+    to_y_spin: Handle<SpinEdit<Msg>>,
+    overlay: Handle<Canvas<Msg>>,
+    add_button: Handle<Button<Msg>>,
+    delete_button: Handle<Button<Msg>>,
+    pick_button: Handle<Button<Msg>>,
+) -> Vec<(WidgetId, String, String)> {
+    let field_help = |field: &Field| {
+        (
+            crate::display::field_label(field),
+            field.hints.help.clone().unwrap_or_default(),
+        )
+    };
+    let by_role = |role: &Role| schema.fields.iter().find(|field| field.role(role));
+    let by_name = |name: &str| schema.fields.iter().find(|field| field.name == name);
+    let mut entries = Vec::new();
+    let mut push = |id: WidgetId, label: String, body: String| {
+        if !body.trim().is_empty() {
+            entries.push((id, label, body));
+        }
+    };
+    let map_meta = by_role(&Role::ArenaMap)
+        .map(field_help)
+        .unwrap_or_else(|| ("Map".to_owned(), String::new()));
+    for id in [
+        map_field.focus.id(),
+        map_field.drop.id(),
+        map_field.link.id(),
+    ] {
+        push(id, map_meta.0.clone(), map_meta.1.clone());
+    }
+    if let Some(field) = by_name(&fields.enabled) {
+        let (label, help) = field_help(field);
+        push(enabled_check.id(), label, help);
+    }
+    if let Some(field) = by_role(&Role::ArenaTime) {
+        let (label, help) = field_help(field);
+        let help = format!("{help} EOSERV and REOSERV only store whole seconds.");
+        push(time_edit.id(), label, help);
+    }
+    if let Some(field) = by_role(&Role::ArenaFighters) {
+        let (label, help) = field_help(field);
+        push(fighters_spin.id(), label, help);
+    }
+    let places_field = by_role(&Role::ArenaPlaces);
+    let inner_fields: Vec<Field> = places_field
+        .and_then(|field| match &field.ty {
+            FieldType::List { item, .. } => match item.as_ref() {
+                FieldType::Struct(fields) => Some(fields.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap_or_default();
+    if let Some(field) = places_field {
+        let (label, help) = field_help(field);
+        push(list.id(), label, help);
+    }
+    let role_help = |role: &Role| {
+        inner_fields
+            .iter()
+            .find(|field| field.role(role))
+            .map(field_help)
+            .unwrap_or_else(|| ("Tile".to_owned(), String::new()))
+    };
+    for (spin, role) in [
+        (from_x_spin, Role::CoordX(Some("from".to_owned()))),
+        (from_y_spin, Role::CoordY(Some("from".to_owned()))),
+        (to_x_spin, Role::CoordX(Some("to".to_owned()))),
+        (to_y_spin, Role::CoordY(Some("to".to_owned()))),
+    ] {
+        let (label, help) = role_help(&role);
+        push(spin.id(), label, help);
+    }
+    push(
+        overlay.id(),
+        "Arena map".to_owned(),
+        "Waiting tiles and arena tiles on the arena map. Drag a tile to move it; right-drag or middle-drag pans; the wheel zooms.".to_owned(),
+    );
+    push(
+        add_button.id(),
+        "Add Place".to_owned(),
+        "Click the waiting tile, then the arena tile. Esc cancels.".to_owned(),
+    );
+    push(
+        delete_button.id(),
+        "Delete Place".to_owned(),
+        "Remove the selected place.".to_owned(),
+    );
+    push(
+        pick_button.id(),
+        "Pick on Map".to_owned(),
+        "Pick the waiting tile, then the arena tile for the selected place. Esc cancels."
+            .to_owned(),
+    );
+    entries
 }
 
 /// Positions every arena page widget for `width × height`.
@@ -865,7 +892,7 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, arena: &mut ArenaUi, width: i32, height: 
     let margin = 8;
     let gap = 8;
     let right_w = ((width * 38) / 100)
-        .clamp(324, 420)
+        .clamp(300, 410)
         .min(width - margin * 2 - gap - 240);
     let left_w = (width - margin * 2 - gap - right_w).max(240);
     let right_x = margin + left_w + gap;
@@ -876,12 +903,24 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, arena: &mut ArenaUi, width: i32, height: 
     let toolbar_y = GROUP_TOP;
     ui[arena.add_button].set_bounds(8, toolbar_y, 88, 23);
     ui[arena.delete_button].set_bounds(102, toolbar_y, 64, 23);
-    ui[arena.live_label].set_bounds(174, toolbar_y + 4, (left_w - 184).max(40), LABEL_H);
-    let map_view_h = (content_h - GROUP_TOP - 29 - 8).max(120);
-    ui[arena.viewport].set_bounds(4, GROUP_TOP + 29, left_w - 8, map_view_h);
-    ui[arena.overlay].set_bounds(4, GROUP_TOP + 29, left_w - 8, map_view_h);
+    let narrow = left_w < 360;
+    if narrow {
+        ui[arena.legend].set_bounds(8, toolbar_y + 24, (left_w - 16).max(150), 18);
+        ui[arena.live_label].set_bounds(8, toolbar_y + 43, (left_w - 16).max(60), LABEL_H);
+    } else {
+        ui[arena.legend].set_bounds(174, toolbar_y + 1, (left_w - 182).max(150), 18);
+        ui[arena.live_label].set_bounds(8, toolbar_y + 24, (left_w - 16).max(60), LABEL_H);
+    }
+    let map_top = if narrow {
+        toolbar_y + 60
+    } else {
+        toolbar_y + 42
+    };
+    let map_view_h = (content_h - map_top - 24).max(110);
+    ui[arena.viewport].set_bounds(4, map_top, left_w - 8, map_view_h);
+    ui[arena.overlay].set_bounds(4, map_top, left_w - 8, map_view_h);
 
-    let arena_h = 170.min((content_h / 2).max(164));
+    let arena_h = 142;
     ui[arena.arena_group].set_bounds(right_x, margin, right_w, arena_h);
     ui[arena.places_group].set_bounds(
         right_x,
@@ -892,30 +931,35 @@ pub(crate) fn layout(ui: &mut Ui<Msg>, arena: &mut ArenaUi, width: i32, height: 
     let inner_w = (right_w - 24).max(160);
     let control_x = (right_w - 160).max(150);
     let control_w = 76;
-    ui[arena.map_label].set_bounds(10, 23, 58, LABEL_H);
-    arena.map_field.move_to(ui, 66, 20, inner_w - 56);
-    ui[arena.enabled_check].set_bounds(10, 61, 110, 17);
-    ui[arena.enabled_help].set_bounds(120, 63, inner_w - 110, LABEL_H);
-    ui[arena.time_label].set_bounds(10, 86, control_x - 16, LABEL_H);
+    ui[arena.map_label].set_bounds(10, 23, 50, LABEL_H);
+    arena.map_field.move_to(ui, 60, 20, inner_w - 50);
+    ui[arena.enabled_check].set_bounds(10, 55, 110, 17);
+    ui[arena.time_label].set_bounds(10, 86, control_x - 12, LABEL_H);
     ui[arena.time_edit].set_bounds(control_x, 82, control_w, ROW_HEIGHT);
-    ui[arena.time_unit].set_bounds(control_x + control_w + 8, 86, 18, LABEL_H);
-    ui[arena.time_help].set_bounds(10, 105, inner_w, LABEL_H);
-    ui[arena.fighters_label].set_bounds(10, 126, control_x - 16, LABEL_H);
-    ui[arena.fighters_spin].set_bounds(control_x, 122, control_w, ROW_HEIGHT);
-    ui[arena.fighters_help].set_bounds(10, 145, inner_w, LABEL_H);
+    ui[arena.time_unit].set_bounds(control_x + control_w + 6, 86, 18, LABEL_H);
+    ui[arena.fighters_label].set_bounds(10, 114, control_x - 12, LABEL_H);
+    ui[arena.fighters_spin].set_bounds(control_x, 110, control_w, ROW_HEIGHT);
 
     let group_h = content_h - arena_h - gap;
-    ui[arena.places_help].set_bounds(10, 10, inner_w, LABEL_H);
-    let list_h = (group_h - 28 - 118).max(56);
-    ui[arena.list].set_bounds(10, 28, inner_w, list_h);
-    let detail_y = 28 + list_h + 8;
+    let list_h = (group_h - 125).max(48);
+    ui[arena.list].set_bounds(10, 14, inner_w, list_h);
+    let scrollbar = ui.theme_metrics().scrollbar_size.max(0);
+    let usable = (inner_w - scrollbar - 8).max(80);
+    let number_w = 30;
+    let rest = (usable - number_w).max(40);
+    let from_w = rest / 2;
+    let to_w = rest - from_w;
+    ui[arena.list].set_column_width(0, number_w);
+    ui[arena.list].set_column_width(1, from_w);
+    ui[arena.list].set_column_width(2, to_w);
+    let detail_y = 14 + list_h + 8;
     ui[arena.from_x_label].set_bounds(10, detail_y + 4, 48, LABEL_H);
-    ui[arena.from_x_spin].set_bounds(58, detail_y, 72, ROW_HEIGHT);
+    ui[arena.from_x_spin].set_bounds(60, detail_y, 72, ROW_HEIGHT);
     ui[arena.from_y_label].set_bounds(140, detail_y + 4, 48, LABEL_H);
     ui[arena.from_y_spin].set_bounds(188, detail_y, 72, ROW_HEIGHT);
     let second_y = detail_y + 28;
     ui[arena.to_x_label].set_bounds(10, second_y + 4, 48, LABEL_H);
-    ui[arena.to_x_spin].set_bounds(58, second_y, 72, ROW_HEIGHT);
+    ui[arena.to_x_spin].set_bounds(60, second_y, 72, ROW_HEIGHT);
     ui[arena.to_y_label].set_bounds(140, second_y + 4, 48, LABEL_H);
     ui[arena.to_y_spin].set_bounds(188, second_y, 72, ROW_HEIGHT);
     ui[arena.off_map_label].set_bounds(10, second_y + 24, inner_w, LABEL_H);
@@ -970,46 +1014,147 @@ fn tile_screen_at(camera: (f64, f64), zoom: u16, tile: (i32, i32)) -> (i32, i32)
     )
 }
 
-/// Returns the two synthetic marker bitmaps (waiting ring, arena diamond).
-pub(crate) fn marker_bitmaps(source: &AppBitmapSource) -> (BitmapRef, BitmapRef) {
-    (
-        source.register_synthetic_bitmap(&marker_art(true)),
-        source.register_synthetic_bitmap(&marker_art(false)),
-    )
+fn marker_font() -> &'static bevel::Font {
+    static FONT: std::sync::OnceLock<bevel::Font> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        bevel::Font::from_bytes(crate::fonts::UI_SANS).expect("bundled UI font is valid")
+    })
 }
 
-/// Adds the waiting and arena tile markers for `places` to a map scene.
-pub(crate) fn push_arena_markers(
-    scene: &mut eostudio_render::Scene,
-    places: &[Place],
-    waiting: BitmapRef,
-    arena: BitmapRef,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarkerKind {
+    Waiting,
+    Arena,
+}
+
+const WAITING_RX: i32 = 14;
+const WAITING_RY: i32 = 11;
+const ARENA_HW: i32 = 12;
+const ARENA_HH: i32 = 11;
+
+fn fill_diamond(d: &mut bevel::Drawing, cx: i32, cy: i32, rx: i32, ry: i32, color: bevel::Color) {
+    let ry = ry.max(1);
+    for dy in -ry..=ry {
+        let t = 1.0 - f64::from(dy.abs()) / f64::from(ry);
+        let half = (f64::from(rx) * t).round() as i32;
+        d.fill_rect(Rect::new(cx - half, cy + dy, half * 2 + 1, 1), color);
+    }
+}
+
+fn fill_marker_shape(
+    d: &mut bevel::Drawing,
+    cx: i32,
+    cy: i32,
+    kind: MarkerKind,
+    grow: i32,
+    color: bevel::Color,
 ) {
-    for place in places {
-        for (tile, reference) in [
-            ((place.from_x as i32, place.from_y as i32), waiting),
-            ((place.to_x as i32, place.to_y as i32), arena),
-        ] {
-            let origin = tile_to_view((0, 0), tile);
-            let mut sprite = Sprite::new(reference, origin);
-            sprite.blend = Blend::Alpha(220);
-            scene.sprites.push(sprite);
+    match kind {
+        MarkerKind::Waiting => {
+            fill_diamond(d, cx, cy, WAITING_RX + grow, WAITING_RY + grow, color);
+        }
+        MarkerKind::Arena => {
+            d.fill_rect(
+                Rect::new(
+                    cx - ARENA_HW - grow,
+                    cy - ARENA_HH - grow,
+                    (ARENA_HW + grow) * 2 + 1,
+                    (ARENA_HH + grow) * 2 + 1,
+                ),
+                color,
+            );
         }
     }
 }
 
-/// Draws the numbered waiting-to-arena lines and tile numbers on a canvas.
-pub(crate) fn draw_arena_pairs(
+fn marker_colors(kind: MarkerKind) -> (bevel::Color, bevel::Color) {
+    match kind {
+        MarkerKind::Waiting => (bevel::Color::rgb(0xf2b024), bevel::Color::rgb(0x5a3d08)),
+        MarkerKind::Arena => (bevel::Color::rgb(0x2f8fe8), bevel::Color::rgb(0x0c2d52)),
+    }
+}
+
+fn draw_marker_number(d: &mut bevel::Drawing, cx: i32, cy: i32, text: &str, color: bevel::Color) {
+    let font = marker_font();
+    let len = text.chars().count() as i32;
+    let x = cx - (len * 7) / 2;
+    let y = cy - 8;
+    let outline = bevel::Color::rgb(0x101018);
+    for (dx, dy) in [
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ] {
+        d.text_with(Point::new(x + dx, y + dy), text, outline, font, 12, true);
+    }
+    d.text_with(Point::new(x, y), text, color, font, 12, true);
+}
+
+fn draw_marker(
+    d: &mut bevel::Drawing,
+    cx: i32,
+    cy: i32,
+    kind: MarkerKind,
+    number: Option<usize>,
+    active: bool,
+) {
+    let (fill, outline) = marker_colors(kind);
+    if active {
+        fill_marker_shape(d, cx, cy, kind, 3, bevel::Color::rgb(0xfff3b0));
+    }
+    fill_marker_shape(d, cx, cy, kind, 1, outline);
+    fill_marker_shape(d, cx, cy, kind, 0, fill);
+    if let Some(number) = number {
+        draw_marker_number(d, cx, cy, &number.to_string(), bevel::Color::rgb(0xffffff));
+    }
+}
+
+fn draw_arrowhead(d: &mut bevel::Drawing, tip: Point, from: Point, color: bevel::Color) {
+    let dx = f64::from(tip.x - from.x);
+    let dy = f64::from(tip.y - from.y);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 2.0 {
+        return;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let px = -uy;
+    let py = ux;
+    let size = 8.0;
+    let side = 4.0;
+    let base_x = f64::from(tip.x) - ux * size;
+    let base_y = f64::from(tip.y) - uy * size;
+    d.line(
+        tip,
+        Point::new(
+            (base_x + px * side).round() as i32,
+            (base_y + py * side).round() as i32,
+        ),
+        color,
+    );
+    d.line(
+        tip,
+        Point::new(
+            (base_x - px * side).round() as i32,
+            (base_y - py * side).round() as i32,
+        ),
+        color,
+    );
+}
+
+/// Draws the numbered waiting-to-arena lines, arrow heads and fixed-size markers.
+pub(crate) fn draw_arena_overlay(
     d: &mut bevel::Drawing,
     pairs: &[ArenaPair],
     active_place: Option<usize>,
     camera: (f64, f64),
     zoom: u16,
 ) {
-    let waiting_line_color = bevel::Color::rgb(0xffb020);
-    let active_line_color = bevel::Color::rgb(0xffff80);
-    let dim_line_color = bevel::Color::rgb(0x9aa0aa);
-    let arena_line_color = bevel::Color::rgb(0x48b4ff);
     let screens: Vec<((i32, i32), (i32, i32))> = pairs
         .iter()
         .map(|(from, to)| {
@@ -1021,49 +1166,57 @@ pub(crate) fn draw_arena_pairs(
         .collect();
     for (index, (from, to)) in screens.iter().enumerate() {
         let active = active_place == Some(index);
-        let dim = active_place.is_some() && !active;
-        let line_color = if active {
-            active_line_color
-        } else if dim {
-            dim_line_color
+        let color = if active {
+            bevel::Color::rgb(0xffff70)
         } else {
-            waiting_line_color
+            bevel::Color::new(255, 224, 148, 105)
         };
-        d.line(
-            Point::new(from.0, from.1),
-            Point::new(to.0, to.1),
-            line_color,
-        );
+        let dx = f64::from(to.0 - from.0);
+        let dy = f64::from(to.1 - from.1);
+        let len = (dx * dx + dy * dy).sqrt();
+        let tip = if len > 20.0 {
+            Point::new(
+                (f64::from(to.0) - dx / len * 15.0).round() as i32,
+                (f64::from(to.1) - dy / len * 15.0).round() as i32,
+            )
+        } else {
+            Point::new(to.0, to.1)
+        };
+        let start = Point::new(from.0, from.1);
+        d.line(start, tip, color);
         if active {
             d.line(
-                Point::new(from.0, from.1 + 1),
-                Point::new(to.0, to.1 + 1),
-                line_color,
+                Point::new(start.x, start.y + 1),
+                Point::new(tip.x, tip.y + 1),
+                color,
             );
         }
+        draw_arrowhead(d, tip, start, color);
     }
     for (index, (from, to)) in screens.iter().enumerate() {
-        let number = (index + 1).to_string();
         let active = active_place == Some(index);
-        let dim = active_place.is_some() && !active;
-        let color = if active {
-            bevel::Color::rgb(0xffffcc)
-        } else if dim {
-            bevel::Color::rgb(0x8a8a8a)
-        } else {
-            bevel::Color::rgb(0xffffff)
-        };
-        for (x, y) in [*from, *to] {
-            let at = Point::new(x - 4 * number.len() as i32 + 1, y - 7);
-            d.text(
-                Point::new(at.x + 1, at.y + 1),
-                number.clone(),
-                bevel::Color::rgb(0x000000),
-            );
-            d.text(at, number.clone(), color);
-        }
+        draw_marker(
+            d,
+            from.0,
+            from.1,
+            MarkerKind::Waiting,
+            Some(index + 1),
+            active,
+        );
+        draw_marker(d, to.0, to.1, MarkerKind::Arena, Some(index + 1), active);
     }
-    let _ = arena_line_color;
+}
+
+/// Draws the small marker legend beside the map toolbar.
+pub(crate) fn draw_arena_legend(d: &mut bevel::Drawing, text_color: bevel::Color) {
+    let (waiting_fill, waiting_outline) = marker_colors(MarkerKind::Waiting);
+    let (arena_fill, arena_outline) = marker_colors(MarkerKind::Arena);
+    fill_diamond(d, 10, 10, 8, 6, waiting_outline);
+    fill_diamond(d, 10, 10, 7, 5, waiting_fill);
+    d.text(Point::new(22, 3), "Waiting tile", text_color);
+    d.fill_rect(Rect::new(88, 3, 15, 15), arena_outline);
+    d.fill_rect(Rect::new(89, 4, 13, 13), arena_fill);
+    d.text(Point::new(108, 3), "Arena tile", text_color);
 }
 
 /// Finds the arena record whose map is `map_key`.
@@ -1121,13 +1274,18 @@ fn fit_arena_view(arena: &mut ArenaUi, project: &Project) {
             (max_y - min_y) as f64,
         )
     };
-    let view_w = f64::from(arena.view_size.0.max(1) - 24);
-    let view_h = f64::from(arena.view_size.1.max(1) - 24);
+    let view_w = f64::from((arena.view_size.0 - 80).max(1));
+    let view_h = f64::from((arena.view_size.1 - 80).max(1));
     let mut chosen = crate::map_doc::ZOOM_LEVELS[0];
-    for level in crate::map_doc::ZOOM_LEVELS.iter().rev() {
-        let scale = f64::from(*level) / 100.0;
+    for level in crate::map_doc::ZOOM_LEVELS
+        .iter()
+        .rev()
+        .copied()
+        .filter(|level| *level <= 100)
+    {
+        let scale = f64::from(level) / 100.0;
         if world_w * scale <= view_w && world_h * scale <= view_h {
-            chosen = *level;
+            chosen = level;
             break;
         }
     }
@@ -1158,12 +1316,17 @@ pub fn refresh_ui(
     if arena.map_key != map_key {
         arena.map_key = map_key.clone();
         arena.selected_place = None;
+        arena.selection_initialized = false;
         arena.hover_place = None;
         arena.hover_tile = None;
         arena.auto_fit = true;
         if map_key.is_some() {
             fit_arena_view(arena, project);
         }
+    }
+    if !arena.selection_initialized {
+        arena.selection_initialized = true;
+        arena.selected_place = (!places.is_empty()).then_some(0);
     }
     if arena.selected_place.is_some_and(|row| row >= places.len()) {
         arena.selected_place = places.len().checked_sub(1);
@@ -1210,7 +1373,7 @@ pub fn refresh_ui(
         })
     };
     let mut items = Vec::with_capacity(places.len());
-    for place in &places {
+    for (index, place) in places.iter().enumerate() {
         let from_text = if inside_bounds(place.from_x, place.from_y) {
             format!("{}, {}", place.from_x, place.from_y)
         } else {
@@ -1221,7 +1384,11 @@ pub fn refresh_ui(
         } else {
             format!("{}, {} (off map)", place.to_x, place.to_y)
         };
-        items.push(ListItem::new(from_text).subitem(to_text));
+        items.push(
+            ListItem::new((index + 1).to_string())
+                .subitem(from_text)
+                .subitem(to_text),
+        );
     }
     ui[arena.list].set_items(items);
     if ui[arena.list].selection() != arena.selected_place {
@@ -1272,9 +1439,16 @@ pub fn refresh_ui(
     ] {
         ui[spin].set_enabled(active);
         match coord {
-            Some(value) if ui[spin].get_value() != value as i32 => ui[spin].set_value(value as i32),
-            None if ui[spin].get_value() != 0 => ui[spin].set_value(0),
-            _ => {}
+            Some(value) => {
+                if ui[spin].get_value() != value as i32 || ui[spin].text().is_empty() {
+                    ui[spin].set_value(value as i32);
+                }
+            }
+            None => {
+                if !ui[spin].text().is_empty() {
+                    ui[spin].set_text("");
+                }
+            }
         }
     }
     ui[arena.delete_button].set_enabled(arena.selected_place.is_some());
@@ -1310,7 +1484,10 @@ pub fn refresh_ui(
     };
     ui[arena.live_label].set_caption(live_text);
 
-    if let Some((map_schema, _map_key, map)) = map_view {
+    let legend_text = ui.scheme().window_text;
+    ui[arena.legend].draw(move |d| draw_arena_legend(d, legend_text));
+
+    if let Some((_map_schema, _map_key, map)) = map_view {
         let options = MapRenderOptions {
             layers: Vec::new(),
             show_editor_overlays: false,
@@ -1333,7 +1510,7 @@ pub fn refresh_ui(
             marker_opacity: 70,
         };
         let mut cache = MapSceneCache::new();
-        let (mut scene, camera) = crate::map_doc::build_scene_for_camera_cached(
+        let (scene, camera) = crate::map_doc::build_scene_for_camera_cached(
             map,
             project,
             source,
@@ -1348,45 +1525,6 @@ pub fn refresh_ui(
             arena.zoom,
             &mut cache,
         );
-        let push_marker = |scene: &mut eostudio_render::Scene,
-                           tile: (i32, i32),
-                           reference: BitmapRef,
-                           alpha: u8| {
-            if !tile_in_map(map, map_schema, tile) {
-                return;
-            }
-            let origin = tile_to_view((0, 0), tile);
-            let mut sprite = Sprite::new(reference, origin);
-            sprite.blend = Blend::Alpha(alpha);
-            scene.sprites.push(sprite);
-        };
-        for (index, place) in places.iter().enumerate() {
-            let faded = active_place.is_some_and(|active| active != index);
-            let alpha = if faded {
-                55
-            } else if active_place == Some(index) {
-                255
-            } else {
-                190
-            };
-            let mut from = (place.from_x as i32, place.from_y as i32);
-            let mut to = (place.to_x as i32, place.to_y as i32);
-            if let Some(drag) = &drag_state
-                && drag.row == index
-                && let Some(tile) = drag_tile
-            {
-                if drag.from {
-                    from = tile;
-                } else {
-                    to = tile;
-                }
-            }
-            push_marker(&mut scene, from, arena.waiting_ref, alpha);
-            push_marker(&mut scene, to, arena.arena_ref, alpha);
-        }
-        if let Some(from) = arena.add_from.or(arena.pick_from) {
-            push_marker(&mut scene, from, arena.waiting_ref, 255);
-        }
         ui[arena.viewport].renderer_mut().set_scene(scene, camera);
     } else {
         ui[arena.viewport].renderer_mut().set_scene(
@@ -1407,7 +1545,7 @@ pub fn refresh_ui(
         ui[arena.overlay].set_color(Some(window_color));
     }
     let grid_color = bevel::Color::rgb(0x707070);
-    let tile_pairs: Vec<((i32, i32), (i32, i32))> = places
+    let tile_pairs: Vec<ArenaPair> = places
         .iter()
         .enumerate()
         .map(|(index, place)| {
@@ -1426,25 +1564,17 @@ pub fn refresh_ui(
             (from, to)
         })
         .collect();
-    let pending = arena.add_from.or(arena.pick_from).map(|tile| {
-        let number = if let Some(row) = arena.pick_row {
-            row + 1
-        } else {
-            places.len() + 1
-        };
-        (number, tile_screen(arena, tile))
-    });
-    let pending_from_screen = arena
-        .add_from
-        .or(arena.pick_from)
-        .map(|tile| tile_screen(arena, tile));
-    let hover_screen = arena.hover_tile.map(|tile| tile_screen(arena, tile));
+    let pending_from_tile = arena.add_from.or(arena.pick_from);
+    let pending_number = if let Some(row) = arena.pick_row {
+        row + 1
+    } else {
+        places.len() + 1
+    };
+    let hover_tile = arena.hover_tile;
     let drag_label = drag_tile.map(|tile| (tile, tile_screen(arena, tile)));
     let grid_bounds = bounds.map(|(max_x, max_y)| visible_tile_bounds(arena, max_x, max_y));
     let camera = arena.camera;
     let zoom = arena.zoom;
-    let active_line_color = bevel::Color::rgb(0xffff80);
-    let arena_line_color = bevel::Color::rgb(0x48b4ff);
     ui[arena.overlay].draw(move |d| {
         if show_grid && let Some((min_x, max_x, min_y, max_y)) = grid_bounds {
             let zoom_factor = f64::from(zoom.max(1)) / 100.0;
@@ -1468,37 +1598,77 @@ pub fn refresh_ui(
                 }
             }
         }
-        draw_arena_pairs(d, &tile_pairs, active_place, camera, zoom);
-        if let (Some(from), Some(to)) = (pending_from_screen, hover_screen) {
-            d.line(
-                Point::new(from.0, from.1),
-                Point::new(to.0, to.1),
-                active_line_color,
+        draw_arena_overlay(d, &tile_pairs, active_place, camera, zoom);
+        if let Some(from_tile) = pending_from_tile {
+            let from_screen = tile_screen_at(camera, zoom, from_tile);
+            if let Some(hover_tile) = hover_tile {
+                let to_screen = tile_screen_at(camera, zoom, hover_tile);
+                let color = bevel::Color::new(255, 255, 150, 190);
+                d.line(
+                    Point::new(from_screen.0, from_screen.1),
+                    Point::new(to_screen.0, to_screen.1),
+                    color,
+                );
+                draw_arrowhead(
+                    d,
+                    Point::new(to_screen.0, to_screen.1),
+                    Point::new(from_screen.0, from_screen.1),
+                    color,
+                );
+            }
+            draw_marker(
+                d,
+                from_screen.0,
+                from_screen.1,
+                MarkerKind::Waiting,
+                Some(pending_number),
+                true,
             );
-        }
-        if let Some((number, screen)) = pending {
-            let text = number.to_string();
-            let at = Point::new(screen.0 - 4 * text.len() as i32 + 1, screen.1 - 7);
-            d.text(
-                Point::new(at.x + 1, at.y + 1),
-                text.clone(),
-                bevel::Color::rgb(0x000000),
-            );
-            d.text(at, text, arena_line_color);
         }
         if let Some((tile, screen)) = drag_label {
             let text = format!("({}, {})", tile.0, tile.1);
-            let at = Point::new(screen.0 + 8, screen.1 - 8);
-            d.text(
-                Point::new(at.x + 1, at.y + 1),
-                text.clone(),
-                bevel::Color::rgb(0x000000),
+            let font = marker_font();
+            let at = Point::new(screen.0 + 10, screen.1 - 10);
+            for (dx, dy) in [
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+                (-1, 0),
+                (1, 0),
+                (-1, 1),
+                (0, 1),
+                (1, 1),
+            ] {
+                d.text_with(
+                    Point::new(at.x + dx, at.y + dy),
+                    text.as_str(),
+                    bevel::Color::rgb(0x101018),
+                    font,
+                    11,
+                    true,
+                );
+            }
+            d.text_with(
+                at,
+                text.as_str(),
+                bevel::Color::rgb(0xffffff),
+                font,
+                11,
+                true,
             );
-            d.text(at, text, bevel::Color::rgb(0xffffff));
         }
     });
 }
+
 impl ArenaUi {
+    pub(crate) fn help_for_focus(&self, focused: Option<WidgetId>) -> Option<(String, String)> {
+        let focused = focused?;
+        self.help_entries
+            .iter()
+            .find(|(id, _, _)| *id == focused)
+            .map(|(_, label, body)| (label.clone(), body.clone()))
+    }
+
     #[cfg(test)]
     pub(crate) fn drag_tile_for_test(&self) -> Option<(i32, i32)> {
         self.drag_tile
@@ -2316,4 +2486,6 @@ pub(crate) fn refresh_theme(ui: &mut Ui<Msg>, arena: &mut ArenaUi) {
         let window_color = ui.scheme().window;
         ui[arena.overlay].set_color(Some(window_color));
     }
+    let legend_text = ui.scheme().window_text;
+    ui[arena.legend].draw(move |d| draw_arena_legend(d, legend_text));
 }

@@ -7417,6 +7417,11 @@ pub fn refresh_help_for_focus(
             }
         }
     }
+    if focused.is_none()
+        && let Some(arena) = editor.arena.as_deref()
+    {
+        focused = arena.help_for_focus(focused_id);
+    }
     let active_tab = editor.tab_layouts.get(editor.active_tab);
     let list_tab = active_tab.is_some_and(|tab| {
         tab.sections.iter().any(|section| {

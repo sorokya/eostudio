@@ -27,7 +27,7 @@ pub fn table_icon_kind(table: &str) -> Icon {
         "drops" => Icon::Drops,
         "talk" => Icon::Talk,
         "maps" => Icon::Maps,
-        "arenas" => Icon::Maps,
+        "arenas" => Icon::Arena,
         "quests" => Icon::Quests,
         "graphics" | "gfx" => Icon::Graphics,
         "strings" | "client_strings" => Icon::Strings,

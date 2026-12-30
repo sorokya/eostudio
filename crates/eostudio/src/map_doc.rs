@@ -1984,20 +1984,6 @@ pub(crate) fn build_scene_for_map(
     )
 }
 
-fn arena_pairs_places(
-    pairs: &[crate::arena_doc::ArenaPair],
-) -> Vec<eostudio_formats::arenas::Place> {
-    pairs
-        .iter()
-        .map(|(from, to)| eostudio_formats::arenas::Place {
-            from_x: i64::from(from.0),
-            from_y: i64::from(from.1),
-            to_x: i64::from(to.0),
-            to_y: i64::from(to.1),
-        })
-        .collect()
-}
-
 #[allow(clippy::too_many_arguments)]
 fn rebuild_scene(
     ui: &mut Ui<Msg>,
@@ -2144,11 +2130,6 @@ fn rebuild_scene(
             doc.zoom,
         );
     }
-    if doc.show_arena && !arena_pairs.is_empty() {
-        let places: Vec<eostudio_formats::arenas::Place> = arena_pairs_places(&arena_pairs);
-        let (waiting, arena_marker) = crate::arena_doc::marker_bitmaps(source);
-        crate::arena_doc::push_arena_markers(&mut scene, &places, waiting, arena_marker);
-    }
     if let Some(canvas) = doc.arena_canvas {
         let show = doc.show_arena && crate::arena_doc::arena_for_map(project, &doc.key).is_some();
         if ui[canvas].is_visible() != show {
@@ -2164,7 +2145,7 @@ fn rebuild_scene(
             });
             let pairs = arena_pairs.clone();
             ui[canvas].draw(move |d| {
-                crate::arena_doc::draw_arena_pairs(d, &pairs, active, camera, zoom);
+                crate::arena_doc::draw_arena_overlay(d, &pairs, active, camera, zoom);
             });
         } else {
             ui[canvas].clear();

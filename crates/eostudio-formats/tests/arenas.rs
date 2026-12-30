@@ -338,3 +338,134 @@ fn import_flow_offers_builtin_arenas_for_a_vanilla_server_folder() {
         "no built-in row when the folder has its own arena file"
     );
 }
+
+fn target_with_custom_arena_key() -> (Project, String) {
+    let mut target = Project::from_preset("0.3.x", "Target").expect("preset");
+    let map_key = add_map(&mut target, "pvp_main_arena", "PvP Main Arena", 46, 40, 50);
+    let schema = target.schema("arenas").expect("schema").clone();
+    let spec = ArenaSpec {
+        map_id: 46,
+        enabled: true,
+        time_ticks: 160,
+        fighters: 1,
+        places: Vec::new(),
+    };
+    let record = arenas::build_record(
+        &schema,
+        &spec,
+        Value::Ref(eostudio_core::record::RefValue::Key(map_key)),
+    );
+    let custom_key = Key::new("custom_arena").expect("key");
+    target.insert_record("arenas", custom_key.clone(), record);
+    target
+        .lock
+        .insert_if_missing("arenas", custom_key.clone(), 99)
+        .expect("lock arena");
+    (target, custom_key.as_str().to_owned())
+}
+
+#[test]
+fn overwrite_matches_the_existing_arena_by_map_not_key() {
+    use eostudio_formats::ConflictPolicy;
+    let (mut source, _) = arena_project();
+    let exported = vanilla::export_with_losses(&mut source).expect("vanilla export");
+    let files: Vec<vanilla::VanillaFile> = exported
+        .files
+        .into_iter()
+        .filter(|file| file.path == "pub/dta001.eaf")
+        .collect();
+    let (mut target, _) = target_with_custom_arena_key();
+    vanilla::import_with_policy(&files, &mut target, ConflictPolicy::Overwrite).expect("import");
+    assert_eq!(target.tables["arenas"].len(), 1, "no duplicate map arena");
+    assert!(target.tables["arenas"].contains_key(&Key::new("custom_arena").unwrap()));
+    let schema = target.schema("arenas").expect("schema").clone();
+    let spec = arenas::extract(
+        &schema,
+        &target.tables["arenas"][&Key::new("custom_arena").unwrap()],
+        46,
+    );
+    assert_eq!(
+        spec.places.len(),
+        2,
+        "the existing key was overwritten by map"
+    );
+    assert_eq!(spec.time_ticks, 1500);
+
+    let (mut source, _) = arena_project();
+    let exported = eoserv::export(&mut source).expect("eoserv export");
+    let files: Vec<eoserv::EoservFile> = exported
+        .files
+        .into_iter()
+        .filter(|file| file.path == "arenas.ini")
+        .collect();
+    let (mut target, _) = target_with_custom_arena_key();
+    eoserv::import_with_policy(&files, &mut target, ConflictPolicy::Overwrite).expect("import");
+    assert_eq!(target.tables["arenas"].len(), 1);
+    let schema = target.schema("arenas").expect("schema").clone();
+    let spec = arenas::extract(
+        &schema,
+        &target.tables["arenas"][&Key::new("custom_arena").unwrap()],
+        46,
+    );
+    assert_eq!(spec.time_ticks, 1504);
+    assert_eq!(spec.places.len(), 2);
+
+    let (mut source, _) = arena_project();
+    let exported = eostudio_formats::reoserv::export(&mut source).expect("reoserv export");
+    let files: Vec<eostudio_formats::reoserv::ReoservFile> = exported
+        .files
+        .into_iter()
+        .filter(|file| file.path == "config/Arenas.ron")
+        .collect();
+    let (mut target, _) = target_with_custom_arena_key();
+    eostudio_formats::reoserv::import_with_policy(&files, &mut target, ConflictPolicy::Overwrite)
+        .expect("import");
+    assert_eq!(target.tables["arenas"].len(), 1);
+    let schema = target.schema("arenas").expect("schema").clone();
+    let spec = arenas::extract(
+        &schema,
+        &target.tables["arenas"][&Key::new("custom_arena").unwrap()],
+        46,
+    );
+    assert_eq!(spec.time_ticks, 1504);
+    assert_eq!(spec.places.len(), 2);
+
+    let (mut source, _) = arena_project();
+    let exported = eostudio_formats::deep::export(&mut source).expect("deep export");
+    let files: Vec<eostudio_formats::deep::DeepFile> = exported
+        .files
+        .into_iter()
+        .filter(|file| file.path == "pub/dta001.eaf")
+        .collect();
+    let (mut target, _) = target_with_custom_arena_key();
+    eostudio_formats::deep::import_with_policy(&files, &mut target, ConflictPolicy::Overwrite)
+        .expect("import");
+    assert_eq!(target.tables["arenas"].len(), 1);
+    let schema = target.schema("arenas").expect("schema").clone();
+    let spec = arenas::extract(
+        &schema,
+        &target.tables["arenas"][&Key::new("custom_arena").unwrap()],
+        46,
+    );
+    assert_eq!(spec.time_ticks, 1500);
+    assert_eq!(spec.places.len(), 2);
+
+    // Skip keeps the existing custom arena untouched.
+    let (mut source, _) = arena_project();
+    let exported = eoserv::export(&mut source).expect("eoserv export");
+    let files: Vec<eoserv::EoservFile> = exported
+        .files
+        .into_iter()
+        .filter(|file| file.path == "arenas.ini")
+        .collect();
+    let (mut target, _) = target_with_custom_arena_key();
+    eoserv::import_with_policy(&files, &mut target, ConflictPolicy::Skip).expect("import");
+    let schema = target.schema("arenas").expect("schema").clone();
+    let spec = arenas::extract(
+        &schema,
+        &target.tables["arenas"][&Key::new("custom_arena").unwrap()],
+        46,
+    );
+    assert_eq!(spec.time_ticks, 160, "skip keeps the existing record");
+    assert!(spec.places.is_empty());
+}

@@ -396,6 +396,7 @@ pub fn run_export(
         TargetFormat::Client => "client",
         TargetFormat::Eoserv => "eoserv",
         TargetFormat::Deep => "deep",
+        TargetFormat::Reoserv => "reoserv",
     };
     let sources: Vec<Option<String>> = files
         .iter()

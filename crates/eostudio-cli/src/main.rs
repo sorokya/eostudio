@@ -417,8 +417,10 @@ fn run() -> Result<()> {
             }
             let mut loss_json = None;
             let mut allow_errors = false;
+            let mut allow_outside = false;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
+                    "--allow-outside" => allow_outside = true,
                     "--loss-json" => {
                         loss_json = Some(PathBuf::from(next_path_option(
                             &mut args,
@@ -430,6 +432,7 @@ fn run() -> Result<()> {
                     other => return unknown_option(&command, other),
                 }
             }
+            let _ = allow_outside;
             match format.as_str() {
                 "vanilla" => export_vanilla(
                     Path::new(&project),
@@ -2334,19 +2337,16 @@ fn read_source_tree(root: &Path) -> Result<Vec<InputFile>> {
     read_directory(root)
 }
 
-fn write_reoserv_tree(root: &Path, files: &[ReoservFile]) -> Result<()> {
-    std::fs::create_dir_all(root)
-        .with_context(|| format!("creating directory {}", root.display()))?;
-    for file in files {
-        let path = root.join(&file.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating directory {}", parent.display()))?;
-        }
-        std::fs::write(&path, &file.bytes)
-            .with_context(|| format!("writing {}", path.display()))?;
-    }
-    Ok(())
+fn write_reoserv_tree(
+    root: &Path,
+    files: &[ReoservFile],
+    project: Option<(&Project, &str)>,
+) -> Result<()> {
+    let items: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.bytes.as_slice()))
+        .collect();
+    write_output_tree(root, &items, project)
 }
 
 fn print_reoserv_import_report(report: &reoserv::ReoservImportReport) {
@@ -2418,11 +2418,12 @@ fn export_reoserv(
     let load_start = Instant::now();
     let mut project = Project::load(&NativeFs, &root)
         .with_context(|| format!("loading project {}", project_dir.display()))?;
+    check_export_folder(&project, project_dir, out_dir)?;
     let load_time = load_start.elapsed();
     let export_start = Instant::now();
     let export = reoserv::export(&mut project)
         .with_context(|| format!("exporting REOSERV data from {}", project_dir.display()))?;
-    write_reoserv_tree(out_dir, &export.files)?;
+    write_reoserv_tree(out_dir, &export.files, Some((&project, "reoserv")))?;
     let export_time = export_start.elapsed();
     println!(
         "exported {} files from {} into {}",
@@ -2473,7 +2474,7 @@ fn roundtrip_reoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     let load_time = start.elapsed();
     let start = Instant::now();
     let export = reoserv::export(&mut project).context("exporting temp REOSERV project")?;
-    write_reoserv_tree(&out_dir, &export.files)?;
+    write_reoserv_tree(&out_dir, &export.files, Some((&project, "reoserv")))?;
     let export_time = start.elapsed();
 
     let mut combined = report.losses.clone();

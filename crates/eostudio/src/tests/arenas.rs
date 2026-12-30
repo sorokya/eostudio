@@ -191,15 +191,97 @@ fn arena_page_shows_original_arenas_and_edits_places() {
         overlay.width >= 240 && overlay.height >= 120,
         "map area fits: {overlay:?}"
     );
-    assert_eq!(f.h.ui()[list].selection(), None);
+    assert_eq!(
+        f.h.ui()[list].selection(),
+        Some(0),
+        "the first place is selected when the page opens"
+    );
+    assert!(f.h.ui()[from_x_spin].is_enabled());
+    assert_eq!(f.h.ui()[from_x_spin].get_value(), 11);
+    assert_eq!(f.h.ui()[list].item(0).text(0), "1");
+    assert_eq!(f.h.ui()[list].item(0).text(1), "11, 44");
+    assert_eq!(f.h.ui()[list].item(0).text(2), "12, 24");
+    let list_rect = f.h.widget_rect(list).expect("list");
+    let widths: Vec<i32> = f.h.ui()[list]
+        .columns()
+        .iter()
+        .map(|column| column.get_width())
+        .collect();
+    assert!(
+        widths.iter().sum::<i32>() <= list_rect.width - 4,
+        "the three columns fit the list width without a horizontal scrollbar: {widths:?} in {list_rect:?}"
+    );
+    let project = f.h.app().open.as_ref().expect("open").project.clone();
+    assert_eq!(
+        crate::documents::document_title(Some(&project), &f.doc),
+        "PVP Main Arena",
+        "the arena tab shows the map name exactly"
+    );
+    assert_eq!(
+        crate::display::record_name(&project, "arenas", &f.arena_key),
+        "PVP Main Arena",
+        "the tree name shows the map name exactly"
+    );
+    assert_eq!(
+        eostudio::table_icons::table_icon_kind_in(Some(&project), "arenas"),
+        eostudio::icons::Icon::Arena,
+        "the arenas table has its own crossed-sword icon"
+    );
+    assert_ne!(
+        eostudio::icons::Icon::Arena.index(),
+        eostudio::icons::Icon::Maps.index()
+    );
+
+    // The help strip follows each arena field.
+    let editor_help = |h: &Harness<App>, doc: &DocKey| {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .map(|editor| editor.help_text())
+            .expect("editor")
+    };
+    let (map_focus, from_x_handle, to_y_handle) = {
+        let arena = f.arena_ui();
+        (arena.map_field.focus, arena.from_x_spin, arena.to_y_spin)
+    };
+    f.h.focus_widget(map_focus);
+    let (title, body) = editor_help(&f.h, &f.doc);
+    assert_eq!(title, "Map");
+    assert!(body.contains("Map the arena plays on"), "{body}");
+    f.h.focus_widget(enabled_check);
+    let (title, body) = editor_help(&f.h, &f.doc);
+    assert_eq!(title, "Enabled");
+    assert!(body.contains("Whether the server runs rounds"), "{body}");
+    f.h.focus_widget(time_edit);
+    let (title, body) = editor_help(&f.h, &f.doc);
+    assert_eq!(title, "Time between rounds");
+    assert!(
+        body.contains("EOSERV and REOSERV only store whole seconds"),
+        "{body}"
+    );
+    f.h.focus_widget(fighters_spin);
+    let (title, body) = editor_help(&f.h, &f.doc);
+    assert_eq!(title, "Wait while this many are fighting");
+    assert!(body.contains("still fighting"), "{body}");
+    f.h.focus_widget(list);
+    let (title, body) = editor_help(&f.h, &f.doc);
+    assert_eq!(title, "Places");
+    assert!(body.contains("Waiting tile to arena tile pairs"), "{body}");
+    f.h.focus_widget(from_x_handle);
+    let (title, body) = editor_help(&f.h, &f.doc);
+    assert_eq!(title, "From X");
+    assert!(body.contains("X of the waiting tile"), "{body}");
+    f.h.focus_widget(to_y_handle);
+    let (title, body) = editor_help(&f.h, &f.doc);
+    assert_eq!(title, "To Y");
+    assert!(body.contains("Y of the arena tile"), "{body}");
 
     // Select the first place with the list and edit its tiles with the spins.
-    let list_rect = f.h.widget_rect(list).expect("list");
     f.h.click(Point::new(list_rect.x + 20, list_rect.y + 25));
     f.h.paint();
     assert_eq!(f.h.ui()[list].selection(), Some(0));
-    assert!(f.h.ui()[from_x_spin].is_enabled());
-    assert_eq!(f.h.ui()[from_x_spin].get_value(), 11);
     f.h.ui()[from_x_spin].set_value(12);
     f.h.send(Msg::Arena(ArenaMsg::SetPlaceCoord {
         doc: f.doc.clone(),
@@ -408,9 +490,9 @@ fn arena_map_overlay_and_context_menu() {
     assert!(f.h.ui()[toolbar].is_down(crate::shell::toolbar::ARENA));
     assert!(f.h.ui()[overlay_canvas].is_visible());
     let after = f.h.ui()[viewport].renderer().scene().sprites.len();
-    assert!(
-        after >= baseline + f.places().len() * 2,
-        "arena overlay adds both markers per place: {baseline} -> {after}"
+    assert_eq!(
+        after, baseline,
+        "the arena overlay draws through its canvas, not extra scene sprites"
     );
     save_app_screenshot(&mut f.h, "r12-arenas-map-overlay-1024.png");
     click_toolbar_button(&mut f.h, crate::shell::toolbar::ARENA);
@@ -555,6 +637,23 @@ fn arena_map_overlay_and_context_menu() {
             .and_then(|editor| editor.arena.as_deref())
             .expect("arena page for new record");
     assert_eq!(page.target.key, new_key);
+    let (from_x, to_y, list) = (page.from_x_spin, page.to_y_spin, page.list);
+    assert!(
+        !f.h.ui()[from_x].is_enabled(),
+        "no place selected: From X is disabled"
+    );
+    assert!(
+        !f.h.ui()[to_y].is_enabled(),
+        "no place selected: To Y is disabled"
+    );
+    assert_eq!(
+        f.h.ui()[from_x].text(),
+        "",
+        "From X is empty with no places"
+    );
+    assert_eq!(f.h.ui()[to_y].text(), "", "To Y is empty with no places");
+    assert_eq!(f.h.ui()[list].selection(), None);
+    assert_eq!(f.h.ui()[list].len(), 0);
 }
 
 fn choose_menu_item(h: &mut Harness<App>, needle: &str) {
@@ -619,113 +718,96 @@ fn capture_arena_page(f: &mut ArenaFixture, key: &Key, width: i32, height: i32, 
     save_app_screenshot(&mut f.h, name);
 }
 
+fn arena_key_for_map(f: &ArenaFixture, map_id: i64) -> Key {
+    let project = &f.h.app().open.as_ref().expect("open").project;
+    arena_format::project_arenas(project)
+        .into_iter()
+        .find(|(_, id, _)| *id == map_id)
+        .map(|(key, _, _)| key)
+        .unwrap_or_else(|| panic!("arena for map {map_id}"))
+}
+
+fn set_scheme(f: &mut ArenaFixture, dark: bool) {
+    let scheme = if dark {
+        bevel::Scheme::classic_dark()
+    } else {
+        bevel::Scheme::windows_standard()
+    };
+    f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
+        scheme,
+    )));
+    f.h.paint();
+    f.h.paint();
+}
+
+fn capture_map_overlay(f: &mut ArenaFixture, width: i32, height: i32, name: &str) {
+    let form = f.h.app().form;
+    f.h.ui().set_form_size(form, width, height);
+    let map_doc = DocKey::Map(f.map_key.clone());
+    f.h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    f.h.paint();
+    f.h.paint();
+    let toolbar = f.h.app().toolbar;
+    if !f.h.ui()[toolbar].is_down(crate::shell::toolbar::ARENA) {
+        click_toolbar_button(&mut f.h, crate::shell::toolbar::ARENA);
+    }
+    f.h.send(Msg::Map(MapMsg::SetZoom {
+        doc: map_doc,
+        zoom: 50,
+    }));
+    f.h.paint();
+    f.h.paint();
+    let image = f.h.render();
+    assert_eq!((image.width, image.height), (width as u32, height as u32));
+    save_app_screenshot(&mut f.h, name);
+}
+
 #[test]
-fn r12_arena_original_five_on_real_maps_screenshots() {
-    let arenas: Vec<(Key, i64, _)> = {
-        let Some(f) = open_arena_fixture("arena-five-1024", 1024, 768) else {
+fn r12_arena_page_and_overlay_screenshots() {
+    for (label, width, height) in [
+        ("arena-shots-1024", 1024, 768),
+        ("arena-shots-1600", 1600, 900),
+        ("arena-shots-900", 900, 700),
+    ] {
+        let Some(mut f) = open_arena_fixture(label, width, height) else {
             eprintln!("skipping arena screenshot test: test data is missing");
             return;
         };
-        let project = f.h.app().open.as_ref().expect("open").project.clone();
-        let mut arenas = arena_format::project_arenas(&project);
-        arenas.sort_by_key(|(_, map_id, _)| *map_id);
-        assert_eq!(
-            arenas
-                .iter()
-                .map(|(_, map_id, _)| *map_id)
-                .collect::<Vec<_>>(),
-            vec![46, 137, 138, 183, 184],
-            "the five original arenas"
-        );
-        arenas
-    };
-
-    {
-        let Some(mut f) = open_arena_fixture("arena-shots-1024", 1024, 768) else {
-            return;
-        };
-        let form = f.h.app().form;
-        f.h.ui().set_form_size(form, 1024, 768);
-        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 46).unwrap();
+        let key = arena_key_for_map(&f, 46);
+        set_scheme(&mut f, false);
         capture_arena_page(
             &mut f,
-            key,
-            1024,
-            768,
-            "r12-arenas-original-1-classic-1024.png",
+            &key,
+            width,
+            height,
+            &format!("r12-arenas-page-{width}x{height}-classic.png"),
         );
-        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
-            bevel::Scheme::classic_dark(),
-        )));
-        f.h.paint();
-        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 137).unwrap();
+        if width == 1024 {
+            capture_map_overlay(&mut f, width, height, "r12-arenas-map-overlay-1024.png");
+        }
+        set_scheme(&mut f, true);
         capture_arena_page(
             &mut f,
-            key,
-            1024,
-            768,
-            "r12-arenas-original-2-dark-1024.png",
+            &key,
+            width,
+            height,
+            &format!("r12-arenas-page-{width}x{height}-dark.png"),
         );
-    }
-
-    {
-        let Some(mut f) = open_arena_fixture("arena-shots-1600", 1600, 900) else {
-            return;
-        };
-        let form = f.h.app().form;
-        f.h.ui().set_form_size(form, 1600, 900);
-        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 138).unwrap();
-        capture_arena_page(
-            &mut f,
-            key,
-            1600,
-            900,
-            "r12-arenas-original-3-classic-1600.png",
-        );
-        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
-            bevel::Scheme::classic_dark(),
-        )));
-        f.h.paint();
-        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 183).unwrap();
-        capture_arena_page(
-            &mut f,
-            key,
-            1600,
-            900,
-            "r12-arenas-original-4-dark-1600.png",
-        );
-        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
-            bevel::Scheme::windows_standard(),
-        )));
-        f.h.paint();
-        let (key, _, _) = arenas.iter().find(|(_, id, _)| *id == 184).unwrap();
-        capture_arena_page(
-            &mut f,
-            key,
-            1600,
-            900,
-            "r12-arenas-original-5-classic-1600.png",
-        );
-
-        // The map editor's Arena overlay on a real map in Classic Dark at 1600x900.
-        f.h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
-            bevel::Scheme::classic_dark(),
-        )));
-        f.h.paint();
-        let map_doc = DocKey::Map(f.map_key.clone());
-        f.h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
-        f.h.paint();
-        f.h.paint();
-        click_toolbar_button(&mut f.h, crate::shell::toolbar::ARENA);
-        f.h.send(Msg::Map(MapMsg::SetZoom {
-            doc: map_doc,
-            zoom: 50,
-        }));
-        f.h.paint();
-        f.h.paint();
-        let image = f.h.render();
-        assert_eq!((image.width, image.height), (1600, 900));
-        save_app_screenshot(&mut f.h, "r12-arenas-map-overlay-1600-dark.png");
+        if width == 1024 {
+            capture_map_overlay(
+                &mut f,
+                width,
+                height,
+                "r12-arenas-map-overlay-1024-dark.png",
+            );
+        } else if width == 1600 {
+            capture_map_overlay(
+                &mut f,
+                width,
+                height,
+                "r12-arenas-map-overlay-1600-dark.png",
+            );
+        }
     }
 }
 

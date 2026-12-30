@@ -614,6 +614,15 @@ fn import_with_policy_mode_for_build(
         let mut source_ids: Vec<u32> = Vec::with_capacity(combined.len());
         let mut duplicate_ids: BTreeSet<u32> = BTreeSet::new();
         let mut lock_seeds: Vec<(Key, u32)> = Vec::new();
+        let existing_arena_by_map: BTreeMap<i64, Key> = if table == "arenas" {
+            crate::arenas::project_arenas(project)
+                .into_iter()
+                .filter(|(_, map_id, _)| *map_id > 0)
+                .map(|(key, map_id, _)| (map_id, key))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
 
         for (index, record) in combined.iter().enumerate() {
             // Shops, skill masters and inns are identified by their behaviour
@@ -644,7 +653,7 @@ fn import_with_policy_mode_for_build(
                 });
             }
             let prefix = fallback_prefix(schema, &table);
-            let (name_owned, base) = if table == "arenas" {
+            let (name_owned, base, arena_map_id) = if table == "arenas" {
                 let map_field = schema
                     .fields
                     .iter()
@@ -664,21 +673,31 @@ fn import_with_policy_mode_for_build(
                         .cloned()
                 });
                 match map_key {
-                    Some(map_key) => (map_key.as_str().to_owned(), map_key),
+                    Some(map_key) => (map_key.as_str().to_owned(), map_key, map_id),
                     None => {
                         let name = format!("arena {map_id}");
                         let base = KeyAllocator::base_key(&name, "arena", id);
-                        (name, base)
+                        (name, base, map_id)
                     }
                 }
             } else {
                 let name = record_name(record, schema).to_owned();
                 let base = KeyAllocator::base_key(&name, prefix, id);
-                (name, base)
+                (name, base, 0)
             };
             let name = name_owned.as_str();
-            let exists = existing_set.contains(&base);
-            let key = if exists {
+            let existing_arena = (table == "arenas")
+                .then(|| existing_arena_by_map.get(&arena_map_id).cloned())
+                .flatten();
+            let exists = existing_arena.is_some() || existing_set.contains(&base);
+            let key = if let Some(existing_key) = existing_arena {
+                if !report.conflicts.decide(true, policy) {
+                    source_keys.push(existing_key);
+                    source_ids.push(id);
+                    continue;
+                }
+                existing_key
+            } else if exists {
                 if !report.conflicts.decide(true, policy) {
                     source_keys.push(base);
                     source_ids.push(id);

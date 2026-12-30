@@ -475,7 +475,28 @@ pub fn record_name(project: &Project, table: &str, key: &Key) -> String {
     match table {
         "maps" => map_name(project, key),
         "quests" => quest_name(project, key),
+        "arenas" => arena_name(project, key)
+            .unwrap_or_else(|| eostudio_core::edit::record_display_name(project, table, key)),
         _ => eostudio_core::edit::record_display_name(project, table, key),
+    }
+}
+
+/// An arena's display name is its map's name, exactly.
+fn arena_name(project: &Project, key: &Key) -> Option<String> {
+    let schema = project.schema("arenas")?;
+    let map_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::ArenaMap))?;
+    let record = project.tables.get("arenas")?.get(key)?;
+    match record.get(&map_field.name) {
+        Some(Value::Ref(RefValue::Key(map_key))) => Some(map_name(project, map_key)),
+        Some(Value::Ref(RefValue::Dangling(id))) => project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.key_of(*id))
+            .map(|map_key| map_name(project, map_key)),
+        _ => None,
     }
 }
 

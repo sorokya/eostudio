@@ -272,3 +272,119 @@ fn import_reoserv_reads_a_folder_with_local_override() {
         before
     );
 }
+
+#[test]
+fn reoserv_build_and_export_use_checked_output_safety() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping: server test data is missing");
+        return;
+    };
+    let temp = TempDir::new("safety");
+    let project = temp.path.join("project");
+    let output = run(&[
+        "import",
+        "vanilla",
+        server.to_str().unwrap(),
+        project.to_str().unwrap(),
+        "--builtin-arenas",
+    ]);
+    assert!(
+        output.status.success(),
+        "import failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest_path = project.join("eostudio.toml");
+    let original_manifest = fs::read_to_string(&manifest_path).expect("manifest");
+    let set_reoserv_output = |output: &str| {
+        let text = original_manifest.replace(
+            "output = \"build/reoserv\"",
+            &format!("output = \"{output}\""),
+        );
+        assert_ne!(text, original_manifest, "reoserv target is in the manifest");
+        fs::write(&manifest_path, text).expect("write manifest");
+    };
+
+    // A .git output folder is refused for the REOSERV target even with consent.
+    set_reoserv_output(".git");
+    let git_dir = project.join(".git");
+    fs::create_dir_all(&git_dir).expect("git dir");
+    fs::write(git_dir.join("config"), b"original").expect("git config");
+    let output = run(&[
+        "build",
+        project.to_str().unwrap(),
+        "reoserv",
+        "--allow-outside",
+        "--allow-errors",
+    ]);
+    assert!(!output.status.success(), "build into .git must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Choose another folder, for example build/vanilla."),
+        "{stderr}"
+    );
+    assert_eq!(fs::read(git_dir.join("config")).unwrap(), b"original");
+
+    // An outside folder needs --allow-outside on build, then succeeds.
+    let outside = temp.path.join("outside-build");
+    fs::create_dir_all(&outside).expect("outside dir");
+    set_reoserv_output(&outside.to_string_lossy());
+    let output = run(&[
+        "build",
+        project.to_str().unwrap(),
+        "reoserv",
+        "--allow-errors",
+    ]);
+    assert!(!output.status.success(), "outside build must need consent");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--allow-outside"), "{stderr}");
+    assert!(!outside.join("config/Arenas.ron").exists());
+    let output = run(&[
+        "build",
+        project.to_str().unwrap(),
+        "reoserv",
+        "--allow-errors",
+        "--allow-outside",
+    ]);
+    assert!(
+        output.status.success(),
+        "outside build failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(outside.join("config/Arenas.ron").is_file());
+
+    // Export refuses a .git folder and writes to an outside folder through the
+    // checked writer (the CLI output folder is explicit consent).
+    let output = run(&[
+        "export",
+        "reoserv",
+        project.to_str().unwrap(),
+        project.join("build/.git").to_str().unwrap(),
+    ]);
+    assert!(!output.status.success(), "export into .git must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Choose another folder, for example build/vanilla."),
+        "{stderr}"
+    );
+    let outside_export = temp.path.join("outside-export");
+    let output = run(&[
+        "export",
+        "reoserv",
+        project.to_str().unwrap(),
+        outside_export.to_str().unwrap(),
+        "--allow-outside",
+        "--allow-errors",
+        "--loss-json",
+        temp.path.join("loss.json").to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "outside export failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(outside_export.join("config/Arenas.ron").is_file());
+    assert!(temp.path.join("loss.json").is_file());
+}

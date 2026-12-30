@@ -107,6 +107,7 @@ pub const ICON_NAMES: &[&str] = &[
     "space_down",
     "bring_front",
     "send_back",
+    "arena",
 ];
 
 /// Project folder and file names a record table may not use.
