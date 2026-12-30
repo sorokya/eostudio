@@ -67,29 +67,45 @@ jobs:
         run: |
           set -o pipefail
           cargo test --workspace --locked --no-fail-fast -- --nocapture 2>&1 | tee test-output.log
+      - name: Run shortcut audit with macOS rules
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        timeout-minutes: 10
+        shell: bash
+        env:
+          BEVEL_TEST_PLATFORM: macos
+        run: |
+          set -o pipefail
+          cargo test --locked -p eostudio --bin eostudio --no-fail-fast -- tests::shortcut_audit 2>&1 | tee test-output-macos.log
       - name: Test summary and skipped tests
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          if [ -f test-output.log ]; then
-            echo "Test results:"
-            grep -aE '^test result:' test-output.log || true
-            skipped=$(grep -ac '^skipping' test-output.log || true)
-            echo "$skipped tests skipped: no game data or optional tools"
-          fi
+          for log in test-output.log test-output-macos.log; do
+            if [ -f "$log" ]; then
+              echo "Test results ($log):"
+              grep -aE '^test result:' "$log" || true
+              skipped=$(grep -ac '^skipping' "$log" || true)
+              echo "$skipped tests skipped: no game data or optional tools"
+            fi
+          done
       - name: Show failed tests
         if: ${{ failure() && !cancelled() }}
         shell: bash
         run: |
-          if [ -f test-output.log ]; then
-            awk '/^failures:$/ { show = 1 } show' test-output.log | tail -200 || true
-          fi
+          for log in test-output.log test-output-macos.log; do
+            if [ -f "$log" ]; then
+              echo "Failed tests ($log):"
+              awk '/^failures:$/ { show = 1 } show' "$log" | tail -200 || true
+            fi
+          done
       - name: Upload test log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-log-${{ matrix.os }}
-          path: test-output.log
+          path: |
+            test-output.log
+            test-output-macos.log
           if-no-files-found: ignore
 
   render:
