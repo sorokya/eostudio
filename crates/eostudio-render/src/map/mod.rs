@@ -117,6 +117,9 @@ pub const STACK_BADGE_BASE: u32 = 1000;
 /// Synthetic marker id for the background-coloured tile previewing the
 /// Ground layer's blank (explicit 0, no ground) palette tile.
 pub const BLANK_PREVIEW_MARKER: u32 = 3;
+/// First synthetic resource id for custom object-layer markers (one per
+/// `[[map.entity_layers]]` index: `ENTITY_MARKER_BASE + index`).
+pub const ENTITY_MARKER_BASE: u32 = 4000;
 /// Above this many entries on a tile, some members are hidden and the stack
 /// gets a count badge.
 pub const STACK_BADGE_THRESHOLD: usize = GROUP_VISIBLE_LIMIT;
@@ -1743,8 +1746,8 @@ fn clip_view_line(a: (i32, i32), b: (i32, i32), view: IRect) -> Option<((i32, i3
 #[allow(clippy::too_many_arguments)]
 fn push_editor_overlays(
     scene: &mut Scene,
-    _map: &MapDocument,
-    _schema: &Schema,
+    map: &MapDocument,
+    schema: &Schema,
     options: &MapRenderOptions,
     view: IRect,
     scroll_x: i32,
@@ -1753,6 +1756,38 @@ fn push_editor_overlays(
     bounds: (i32, i32, i32, i32),
 ) {
     let (bx0, bx1, by0, by1) = bounds;
+    // Custom object layers (no built-in role) draw their own editable marker
+    // with the layer's colour and symbol.
+    if let Some(map_schema) = schema.map.as_ref() {
+        for (layer_index, layer) in map_schema.entity_layers.iter().enumerate() {
+            if layer.role.is_some()
+                || options
+                    .hidden_entity_layers
+                    .iter()
+                    .any(|hidden| hidden == &layer.key)
+            {
+                continue;
+            }
+            for record in entity_layer_records(map, &layer.key) {
+                let Some(tile) = entity_coord(&layer.fields, record) else {
+                    continue;
+                };
+                if tile.0 < bx0 || tile.0 > bx1 || tile.1 < by0 || tile.1 > by1 {
+                    continue;
+                }
+                let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
+                if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+                    continue;
+                }
+                let mut sprite = Sprite::new(
+                    BitmapRef::new(EDITOR_MARKER_GFX, ENTITY_MARKER_BASE + layer_index as u32),
+                    (origin.0 + 20, origin.1 + 6),
+                );
+                sprite.blend = marker_blend(Blend::Keyed, options.marker_opacity);
+                scene.sprites.push(sprite);
+            }
+        }
+    }
     let groups = options.warp_groups.as_deref();
     let highlight = options
         .warp_highlight

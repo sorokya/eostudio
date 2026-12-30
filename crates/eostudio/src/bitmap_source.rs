@@ -112,7 +112,86 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
         let spec = (r.id - SPEC_MARKER_BASE) as i32;
         return Some(Arc::new(spec_art(spec, map_schema)));
     }
+    if r.id >= eostudio_render::map::ENTITY_MARKER_BASE
+        && r.id <= eostudio_render::map::ENTITY_MARKER_BASE + 255
+    {
+        let index = (r.id - eostudio_render::map::ENTITY_MARKER_BASE) as usize;
+        let schema = map_schema.cloned().or_else(|| {
+            eostudio_core::schema::presets::load_table(
+                eostudio_core::schema::presets::DEFAULT_PRESET,
+                "maps",
+            )
+        })?;
+        let layer = schema.map.as_ref()?.entity_layers.get(index)?;
+        let color = layer
+            .marker_color
+            .as_deref()
+            .and_then(parse_hex_rgb)
+            .unwrap_or([0xe0, 0xa0, 0x30]);
+        let glyph = layer
+            .marker_glyph
+            .as_deref()
+            .and_then(|text| text.chars().next())
+            .or_else(|| layer.label.chars().find(|ch| ch.is_ascii_alphanumeric()))
+            .unwrap_or('?');
+        return Some(Arc::new(entity_marker_art(color, glyph)));
+    }
     None
+}
+
+fn parse_hex_rgb(text: &str) -> Option<[u8; 3]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&hex[0..2], 16).ok()?,
+        u8::from_str_radix(&hex[2..4], 16).ok()?,
+        u8::from_str_radix(&hex[4..6], 16).ok()?,
+    ])
+}
+
+/// A 24x20 coloured diamond marker with the layer's letter or symbol.
+fn entity_marker_art(color: [u8; 3], glyph: char) -> Rgba8 {
+    let mut image = Rgba8::filled(24, 20, [0, 0, 0, 255]);
+    for y in 0..20i32 {
+        for x in 0..24i32 {
+            let dx = ((2 * x + 1) - 24).abs();
+            let dy = ((2 * y + 1) - 20).abs();
+            let metric = dx + 3 * dy;
+            if metric > 42 {
+                continue;
+            }
+            let pixel = if metric >= 35 {
+                [
+                    color[0].saturating_sub(60),
+                    color[1].saturating_sub(60),
+                    color[2].saturating_sub(60),
+                ]
+            } else {
+                color
+            };
+            image.set_pixel(x as u32, y as u32, [pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    let rows = glyph_rows(glyph);
+    for (row_index, row) in rows.iter().enumerate() {
+        for (col_index, bit) in row.bytes().enumerate() {
+            if bit != b'1' {
+                continue;
+            }
+            for sy in 0..2 {
+                for sx in 0..2 {
+                    let x = 9 + col_index as i32 * 2 + sx;
+                    let y = 4 + row_index as i32 * 2 + sy;
+                    if (0..24).contains(&x) && (0..20).contains(&y) {
+                        image.set_pixel(x as u32, y as u32, [255, 255, 255, 255]);
+                    }
+                }
+            }
+        }
+    }
+    image
 }
 
 /// 64x32 isometric tile diamond filled with one overlay colour (drawn with an

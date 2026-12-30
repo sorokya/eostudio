@@ -826,6 +826,8 @@ pub struct Project {
     /// Monotonic revision of map data that can affect walkability (specs,
     /// warps, relog positions and maps themselves).
     walkability_revision: u64,
+    /// Monotonic revision of installed schemas (map layers, enums, layouts).
+    schema_revision: u64,
     /// The one answer to "what did the app last see on disk for this path?":
     /// a content hash or absence. Updated on load, save, deletion, handled
     /// reloads and Keep Mine; the watcher filter asks only this.
@@ -932,6 +934,7 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             walkability_revision: 0,
+            schema_revision: 0,
             seen_content: SeenContentTracker::default(),
             seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),
@@ -1089,6 +1092,11 @@ impl Project {
         self.revision
     }
 
+    /// Monotonic revision of installed schemas (rebuilt palette lookup).
+    pub fn schema_revision(&self) -> u64 {
+        self.schema_revision
+    }
+
     /// Revision of only the map data that can affect walkability: map tile
     /// specs, warps and relog positions.
     pub fn walkability_revision(&self) -> u64 {
@@ -1237,6 +1245,7 @@ impl Project {
     pub fn set_schema(&mut self, table: &str, schema: Schema, source: Vec<u8>) {
         self.schemas.insert(table.to_owned(), schema);
         self.schema_files.insert(table.to_owned(), source);
+        self.schema_revision = self.schema_revision.wrapping_add(1);
         self.mark_schema_dirty(table);
     }
 
@@ -2692,6 +2701,7 @@ impl Project {
             schema_backups: IndexMap::new(),
             revision: 0,
             walkability_revision: 0,
+            schema_revision: 0,
             seen_content,
             seen_writer: SeenWriter(true),
             clean_content: BTreeMap::new(),

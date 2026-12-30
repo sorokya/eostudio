@@ -34,61 +34,1008 @@ fn tab(h: &mut Harness<App>, doc: &DocKey, index: usize) {
 }
 
 #[test]
-fn r12_step0_inspect_maps_schema() {
-    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-step0", 1024, 768) else {
-        eprintln!("skipping r12_step0_inspect_maps_schema: test data is missing");
+fn r12_ui_layers_add_picture_objects_field_and_tile_type() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-ui-add", 1024, 768)
+    else {
+        eprintln!("skipping r12_ui_layers_add_picture_objects_field_and_tile_type: no test data");
         return;
     };
     let doc = DocKey::Schema("maps".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    h.paint();
-    h.paint();
-    let state = schema_state(&h, &doc);
-    eprintln!(
-        "maps schema: field_rows={} enums={} layouts={:?} sample_records={} errors={:?}",
-        state.field_rows.len(),
-        state.enum_names.len(),
-        state.layout_names,
-        state.sample_record_rows.len(),
-        state.schema_errors
-    );
-    eprintln!("layout rows: {}", state.layout_rows.len());
-    for (tab_index, name) in ["fields", "groups", "enums", "layouts", "sample"]
-        .iter()
-        .enumerate()
-    {
-        tab(&mut h, &doc, tab_index);
-        if tab_index == 2 {
-            if let Some(row) = schema_state(&h, &doc)
-                .enum_names
-                .iter()
-                .position(|name| name == "TileSpec")
-            {
-                send_schema(
-                    &mut h,
-                    SchemaMsg::SelectEnum {
-                        doc: doc.clone(),
-                        row,
-                    },
-                );
-            }
-        }
-        h.paint();
-        h.paint();
-        save_app_screenshot(&mut h, &format!("r12-step0-maps-{name}-1024x768.png"));
-    }
-    // Classic Dark
-    let dark = h
-        .ui()
-        .theme()
-        .expect("theme")
-        .schemes()
-        .position(|scheme| scheme.name == "Classic Dark")
-        .expect("Classic Dark");
-    h.send(Msg::Work(
-        crate::dialogs::messages::WorkMsg::SettingsScheme(Some(dark)),
-    ));
     settle(&mut h);
-    tab(&mut h, &doc, 3);
-    save_app_screenshot(&mut h, "r12-step0-maps-layouts-dark-1024x768.png");
+    tab(&mut h, &doc, 1);
+
+    // Add Picture Layer with a name through the modal dialog.
+    let add_picture = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .expect("layers page")
+        .add_picture_btn;
+    h.click_widget(add_picture);
+    settle(&mut h);
+    let (name_edit, ok) = {
+        let dialog = schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .dialog
+            .as_ref()
+            .expect("picture dialog");
+        (dialog.name_edit, dialog.ok)
+    };
+    assert!(h.has_focus(name_edit), "name box focused");
+    h.type_text("Lights");
+    settle(&mut h);
+    h.click_widget(ok);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let layer = schema.graphic_layer("lights").expect("picture layer added");
+        assert_eq!(layer.label, "Lights");
+        assert!(eostudio_core::schema_edit::layer_is_stored(
+            schema, "lights"
+        ));
+        let layout = schema.layout("emf").unwrap();
+        assert_eq!(
+            layout.items.last().unwrap().field.as_deref(),
+            Some("lights")
+        );
+    }
+
+    // Add Objects, then a Radius field using the records' Add Field dialog.
+    let add_objects = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_objects_btn;
+    h.click_widget(add_objects);
+    settle(&mut h);
+    let ok = {
+        let dialog = schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .dialog
+            .as_ref()
+            .expect("objects dialog");
+        dialog.ok
+    };
+    h.type_text("Glow Orbs");
+    settle(&mut h);
+    h.click_widget(ok);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let layer = schema
+            .entity_layer("glow_orbs")
+            .expect("objects layer added");
+        assert_eq!(layer.label, "Glow Orbs");
+        assert_eq!(layer.fields.len(), 2);
+        assert_eq!(layer.marker_color.as_deref(), Some("#e0a030"));
+    }
+    let add_field_btn = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .obj_addfield_btn;
+    h.click_widget(add_field_btn);
+    settle(&mut h);
+    {
+        let dialog = schema_state(&h, &doc)
+            .add_field_dialog
+            .as_ref()
+            .expect("add field dialog");
+        assert_eq!(dialog.layer.as_deref(), Some("glow_orbs"));
+        assert!(h.has_focus(dialog.label_edit), "label box focused");
+    }
+    h.type_text("Radius");
+    settle(&mut h);
+    let ok = schema_state(&h, &doc).add_field_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let layer = schema.entity_layer("glow_orbs").unwrap();
+        let field = layer
+            .fields
+            .iter()
+            .find(|field| field.name == "radius")
+            .expect("radius field");
+        assert_eq!(field.hints.label.as_deref(), Some("Radius"));
+        assert!(eostudio_core::schema_edit::entity_field_is_stored(
+            schema,
+            "glow_orbs",
+            "radius"
+        ));
+    }
+
+    // Add Tile Type shares the TileSpec enum.
+    let add_tile = schema_state(&h, &doc).layers.as_ref().unwrap().add_tile_btn;
+    h.click_widget(add_tile);
+    settle(&mut h);
+    let ok = {
+        let dialog = schema_state(&h, &doc)
+            .layers
+            .as_ref()
+            .unwrap()
+            .dialog
+            .as_ref()
+            .expect("tile type dialog");
+        dialog.ok
+    };
+    h.type_text("Light Source");
+    settle(&mut h);
+    h.click_widget(ok);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let def = schema.enum_def("TileSpec").unwrap();
+        let (variant, _value) = def
+            .values
+            .iter()
+            .find(|(_, value)| **value == 37)
+            .expect("new tile type number");
+        assert_eq!(variant, "light_source");
+        assert_eq!(
+            schema.enum_attr_str("TileSpec", variant, "label"),
+            Some("Light Source")
+        );
+        assert_eq!(
+            schema.enum_attr_str("TileSpec", variant, "color"),
+            Some("#d69a48")
+        );
+        assert_eq!(
+            schema.enum_attr_str("TileSpec", variant, "glyph"),
+            Some("T")
+        );
+    }
+}
+
+fn send_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: crate::map_edit::MapEditMsg) {
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit,
+    }));
+    h.paint();
+    h.paint();
+}
+
+fn click_map_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    h.paint();
+    h.paint();
+    let (local, rect) = {
+        let state = m47_v1_map_doc(h, doc).expect("map document");
+        let rect = h.widget_rect(state.viewport).expect("viewport rect");
+        (state.tile_screen_point(tile), rect)
+    };
+    h.click(Point::new(rect.x + local.0, rect.y + local.1));
+    h.paint();
+    h.paint();
+}
+
+#[test]
+fn r12_whole_way_schema_map_save_build_import() {
+    let Some((mut h, temp, _hooks, project)) = open_review_project("r12-whole", 1024, 768) else {
+        eprintln!("skipping r12_whole_way_schema_map_save_build_import: no test data");
+        return;
+    };
+    let maps_schema = project.schema("maps").expect("maps schema");
+    let map_key = project
+        .map_documents
+        .iter()
+        .find(|(_, map)| {
+            map.graphic_layers
+                .get("ground")
+                .is_some_and(|layer| !layer.rows.is_empty())
+                && eostudio_core::map_model::map_width(map, maps_schema) >= 6
+                && eostudio_core::map_model::map_height(map, maps_schema) >= 6
+        })
+        .map(|(key, _)| key.clone())
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let map_key = map_key.clone();
+    let map_doc = DocKey::Map(map_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    settle(&mut h);
+    let schema_doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &schema_doc, 1);
+
+    // Add the Aura picture layer with real clicks in the modal dialog.
+    let add_picture = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_picture_btn;
+    h.click_widget(add_picture);
+    settle(&mut h);
+    let ok = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.type_text("Aura");
+    settle(&mut h);
+    h.click_widget(ok);
+    settle(&mut h);
+
+    // Add the Lights object layer and its Radius field.
+    let add_objects = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_objects_btn;
+    h.click_widget(add_objects);
+    settle(&mut h);
+    let ok = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.type_text("Lights");
+    settle(&mut h);
+    h.click_widget(ok);
+    settle(&mut h);
+    let add_field = schema_state(&h, &schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .obj_addfield_btn;
+    h.click_widget(add_field);
+    settle(&mut h);
+    h.type_text("Radius");
+    settle(&mut h);
+    let ok = schema_state(&h, &schema_doc)
+        .add_field_dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    settle(&mut h);
+
+    // Back to the already open map. The new layers appear at once.
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    settle(&mut h);
+    {
+        let state = m47_v1_map_doc(&h, &map_doc).expect("map doc");
+        assert!(
+            state
+                .layer_entries
+                .iter()
+                .any(|entry| entry.id == crate::map_edit::layers::LayerId::Graphic("aura".into()))
+        );
+        assert!(
+            state
+                .layer_entries
+                .iter()
+                .any(|entry| entry.id == crate::map_edit::layers::LayerId::Entity("lights".into()))
+        );
+        assert!(
+            state
+                .edit
+                .graphic_selection
+                .get("aura")
+                .copied()
+                .unwrap_or(0)
+                > 0,
+            "new picture layer has a default graphic"
+        );
+    }
+    // Paint a tile on the new picture layer.
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Graphic(
+            "aura".into(),
+        )),
+    );
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+    );
+    click_map_tile(&mut h, &map_doc, (2, 2));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let map = &open.project.map_documents[&map_key];
+        let aura = map.graphic_layers.get("aura").expect("aura layer");
+        let cell = aura
+            .rows
+            .iter()
+            .flat_map(|row| row.tiles.iter().map(move |tile| (row.y, tile)))
+            .find(|(y, tile)| *y == 2 && tile.x == 2)
+            .map(|(_, tile)| tile.graphic);
+        assert!(cell.unwrap_or(0) > 0, "painted aura tile");
+    }
+    // The picture layer visibility eye toggles.
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Graphic(
+            "ground".into(),
+        )),
+    );
+    let (canvas, row_index) = {
+        let state = m47_v1_map_doc(&h, &map_doc).unwrap();
+        (
+            state.layers_ui.as_ref().unwrap().canvas,
+            state
+                .layer_entries
+                .iter()
+                .position(|entry| {
+                    entry.id == crate::map_edit::layers::LayerId::Graphic("aura".into())
+                })
+                .unwrap(),
+        )
+    };
+    let rect = h.widget_rect(canvas).expect("layer list");
+    let eye = Point::new(
+        rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+        rect.y
+            + crate::map_edit::layers::HEADER_HEIGHT
+            + row_index as i32 * crate::map_edit::layers::ROW_HEIGHT
+            + crate::map_edit::layers::ROW_HEIGHT / 2,
+    );
+    h.click(eye);
+    settle(&mut h);
+    assert!(
+        !crate::map_edit::layers::is_visible(
+            m47_v1_map_doc(&h, &map_doc).unwrap(),
+            &crate::map_edit::layers::LayerId::Graphic("aura".into())
+        ),
+        "eye hides the new picture layer"
+    );
+    h.click(eye);
+    settle(&mut h);
+
+    // Place one Lights object with radius 5 and a visible marker.
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Entity(
+            "lights".into(),
+        )),
+    );
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::StampInt {
+            layer: "lights".into(),
+            path: "radius".into(),
+            value: 5,
+        },
+    );
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+    );
+    click_map_tile(&mut h, &map_doc, (3, 3));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let layer = schema.entity_layer("lights").expect("lights layer");
+        let map = &open.project.map_documents[&map_key];
+        let records = map.entity_layers.get("lights").expect("lights records");
+        assert_eq!(records.len(), 1, "one light placed");
+        assert_eq!(
+            eostudio_core::map_model::entity_coord(&layer.fields, &records[0]),
+            Some((3, 3))
+        );
+        assert_eq!(records[0].get("radius"), Some(&Value::Int(5)));
+        let index = schema
+            .map
+            .as_ref()
+            .unwrap()
+            .entity_layers
+            .iter()
+            .position(|layer| layer.key == "lights")
+            .unwrap();
+        let vp = m47_v1_map_doc(&h, &map_doc).unwrap().viewport;
+        let scene = h.ui()[vp].renderer().scene();
+        assert!(
+            scene.sprites.iter().any(|sprite| {
+                sprite.src.gfx == 0
+                    && sprite.src.id == eostudio_render::map::ENTITY_MARKER_BASE + index as u32
+            }),
+            "placed light draws a visible marker"
+        );
+        let dock = h.app().entity_list_dock.as_ref().expect("entity list dock");
+        assert!(
+            dock.rows.iter().any(|row| {
+                row.layer_key == "lights"
+                    && (row.caption.contains("Radius 5") || row.description.contains("Radius 5"))
+            }),
+            "placed light is listed in the Entity List"
+        );
+    }
+
+    // Paint the new tile type on the Specs layer and check it draws.
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Grid(
+            "specs".into(),
+        )),
+    );
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SelectGridValue {
+            layer: "specs".into(),
+            value: 37,
+        },
+    );
+    send_map_edit(
+        &mut h,
+        &map_doc,
+        crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+    );
+    click_map_tile(&mut h, &map_doc, (4, 4));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        let map = &open.project.map_documents[&map_key];
+        let value =
+            eostudio_core::map_model::grid_cell(map, "specs", 4, 4).expect("painted tile type");
+        assert_eq!(
+            eostudio_core::map_model::enum_value_i32(schema, "TileSpec", &value),
+            37
+        );
+        let vp = m47_v1_map_doc(&h, &map_doc).unwrap().viewport;
+        let spec_ref = eostudio_render::map::spec_marker_ref(37);
+        assert!(
+            h.ui()[vp]
+                .renderer()
+                .scene()
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src == spec_ref),
+            "new tile type draws its spec overlay"
+        );
+    }
+
+    // Save everything with the menu command.
+    h.send(Msg::Menu(MenuMsg::Save));
+    let root = h.app().open.as_ref().unwrap().path.clone();
+    let map_file = root.join(format!("maps/{}.toml", map_key.as_str()));
+    let schema_file = root.join("schema/maps.toml");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let map_text = fs::read_to_string(&map_file).unwrap_or_default();
+        let schema_text = fs::read_to_string(&schema_file).unwrap_or_default();
+        if map_text.contains("[layers.aura]")
+            && map_text.contains("[[lights]]")
+            && map_text.contains("radius = 5")
+            && schema_text.contains("key = \"aura\"")
+            && schema_text.contains("key = \"lights\"")
+            && schema_text.contains("name = \"radius\"")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "project save writes the new map data"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        h.paint();
+    }
+    settle(&mut h);
+
+    // Build a Vanilla server export from the saved project.
+    let root_text = root.to_string_lossy().into_owned();
+    let mut built = Project::load(&NativeFs, &root_text).expect("reload saved project");
+    let map_id = built
+        .lock
+        .table("maps")
+        .and_then(|lock| lock.id_of(&map_key))
+        .expect("map id");
+    let output = temp.path.join("build-vanilla");
+    let mut target =
+        eostudio_core::project::Target::default_for(eostudio_core::project::TargetFormat::Vanilla);
+    target.output = output.to_string_lossy().into_owned();
+    target.server_schema = None;
+    target.engines.clear();
+    let mut options = eostudio_formats::build::BuildOptions::new(&NativeFs, &root_text);
+    options.allow_errors = true;
+    let result = eostudio_formats::build::run(&mut built, &target, &options).expect("build");
+    assert!(
+        result.losses.is_empty(),
+        "no lost map data: {:?}",
+        result.losses
+    );
+    let map_bytes = result
+        .files
+        .iter()
+        .find(|file| file.path == format!("maps/{map_id:05}.emf"))
+        .map(|file| file.bytes.clone())
+        .expect("built map file");
+
+    // Import into a second project with the same map schema.
+    let schema_text = fs::read_to_string(&schema_file).expect("schema file");
+    let known: Vec<&str> = eostudio_core::schema::presets::TABLE_NAMES.to_vec();
+    let maps_schema = Schema::parse("schema/maps.toml", &schema_text, &known).expect("schema");
+    let mut second = Project::from_preset("0.3.x", "Imported Second").expect("second project");
+    second
+        .schemas
+        .insert("maps".to_owned(), maps_schema.clone());
+    second
+        .schema_files
+        .insert("maps".to_owned(), schema_text.into_bytes());
+    eostudio_formats::vanilla::import(
+        &[eostudio_formats::vanilla::VanillaFile {
+            path: format!("maps/{map_id:05}.emf"),
+            bytes: map_bytes,
+        }],
+        &mut second,
+    )
+    .expect("import built map");
+    let (imported_key, imported) = second
+        .map_documents
+        .iter()
+        .next()
+        .expect("one imported map");
+    assert_eq!(second.map_documents.len(), 1);
+    let _ = imported_key;
+    let aura = imported
+        .graphic_layers
+        .get("aura")
+        .expect("imported aura layer");
+    assert!(
+        aura.rows
+            .iter()
+            .any(|row| row.y == 2 && row.tiles.iter().any(|tile| tile.x == 2 && tile.graphic > 0)),
+        "painted aura tile survives build and import"
+    );
+    let lights = imported
+        .entity_layers
+        .get("lights")
+        .expect("imported lights layer");
+    assert_eq!(lights.len(), 1);
+    assert_eq!(lights[0].get("radius"), Some(&Value::Int(5)));
+    let schema = second.schema("maps").unwrap();
+    let def = schema.entity_layer("lights").unwrap();
+    assert_eq!(
+        eostudio_core::map_model::entity_coord(&def.fields, &lights[0]),
+        Some((3, 3))
+    );
+    let spec =
+        eostudio_core::map_model::grid_cell(imported, "specs", 4, 4).expect("imported tile type");
+    assert_eq!(
+        eostudio_core::map_model::enum_value_i32(schema, "TileSpec", &spec),
+        37
+    );
+}
+
+#[test]
+fn r12_step0_maps_schema_pages_are_fixed() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-step0-fixed", 1024, 768)
+    else {
+        eprintln!("skipping r12_step0_maps_schema_pages_are_fixed: no test data");
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    let (
+        stored_name,
+        summary_handle,
+        encodings_handle,
+        header_grid,
+        header_rows,
+        ground_bound,
+        sample_count,
+        sample_bytes,
+    ) = {
+        let state = schema_state(&h, &doc);
+        let name_row = state
+            .field_rows
+            .iter()
+            .position(|meta| meta.path.to_string() == "name")
+            .expect("name field row");
+        (
+            state.field_stored[name_row].clone(),
+            state.layout_summary,
+            state.layout_encodings_summary,
+            state.layout_header_grid,
+            state.layout_header_field_count,
+            state
+                .layout_rows
+                .iter()
+                .any(|meta| meta.bound_field_path.as_deref() == Some("ground")),
+            state.sample_record_rows.len(),
+            state
+                .sample_encoding
+                .as_ref()
+                .map(|sample| sample.bytes.clone()),
+        )
+    };
+    assert_eq!(stored_name, "Map (EMF)");
+    assert!(
+        h.ui()[summary_handle].caption().contains("header entries"),
+        "layout summary counts header fields"
+    );
+    let encodings = h.ui()[encodings_handle].caption().to_owned();
+    assert!(
+        encodings.contains("Map name") && encodings.contains("Sign string"),
+        "named encodings are listed in plain words: {encodings}"
+    );
+    assert!(header_rows >= 14, "field-bound header rows are shown");
+    assert!(
+        ground_bound,
+        "map layer layout items bind to document fields"
+    );
+    assert!(sample_count > 0, "maps are sample records");
+    assert!(
+        sample_bytes
+            .as_deref()
+            .is_some_and(|bytes| bytes.starts_with(b"EMF")),
+        "sample includes the map header"
+    );
+    let _ = header_grid;
+}
+
+#[test]
+fn r12_layers_page_layout_fits_900x700_and_1024x768() {
+    let Some((mut h, _temp, _hooks, _project)) = open_review_project("r12-layout-900", 900, 700)
+    else {
+        eprintln!("skipping r12_layers_page_layout_fits_900x700_and_1024x768: no test data");
+        return;
+    };
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let scroll_rect = {
+        let state = schema_state(&h, &doc);
+        let scroll = state.scrolls[1];
+        h.widget_rect(scroll).expect("layers scroll")
+    };
+    let state = schema_state(&h, &doc);
+    let layers = state.layers.as_ref().expect("layers page");
+    for (name, rect) in [
+        ("layer list", h.widget_rect(layers.list)),
+        ("picture name", h.widget_rect(layers.pic_name_edit)),
+        ("graphics file", h.widget_rect(layers.pic_gfx_combo)),
+        ("draw pass", h.widget_rect(layers.pic_pass_combo)),
+        ("advanced group", h.widget_rect(layers.pic_adv_group)),
+    ] {
+        let rect = rect.unwrap_or_else(|| panic!("{name} visible"));
+        assert!(
+            rect.x >= scroll_rect.x - 1
+                && rect.right() <= scroll_rect.right() + 1
+                && rect.y >= scroll_rect.y - 1,
+            "{name} stays inside the 900x700 layers pane: {rect:?} vs {scroll_rect:?}"
+        );
+    }
+    save_app_screenshot(&mut h, "r12-layers-page-900x700.png");
+}
+
+fn add_demo_layers_through_ui(h: &mut Harness<App>, schema_doc: &DocKey) {
+    tab(h, schema_doc, 1);
+    let add_picture = schema_state(h, schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_picture_btn;
+    h.click_widget(add_picture);
+    settle(h);
+    let ok = schema_state(h, schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.type_text("Aura");
+    settle(h);
+    h.click_widget(ok);
+    settle(h);
+    let add_objects = schema_state(h, schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_objects_btn;
+    h.click_widget(add_objects);
+    settle(h);
+    let ok = schema_state(h, schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.type_text("Lights");
+    settle(h);
+    h.click_widget(ok);
+    settle(h);
+    let add_field = schema_state(h, schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .obj_addfield_btn;
+    h.click_widget(add_field);
+    settle(h);
+    h.type_text("Radius");
+    settle(h);
+    let ok = schema_state(h, schema_doc)
+        .add_field_dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.click_widget(ok);
+    settle(h);
+    let add_tile = schema_state(h, schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .add_tile_btn;
+    h.click_widget(add_tile);
+    settle(h);
+    let ok = schema_state(h, schema_doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .dialog
+        .as_ref()
+        .unwrap()
+        .ok;
+    h.type_text("Light Source");
+    settle(h);
+    h.click_widget(ok);
+    settle(h);
+}
+
+#[test]
+fn r12_layers_and_map_screenshots_1024_and_1600_classic_and_dark() {
+    for (width, height, label) in [(1024, 768, "1024x768"), (1600, 900, "1600x900")] {
+        let Some((mut h, _temp, _hooks, project)) =
+            open_review_project(&format!("r12-shots-{label}"), width, height)
+        else {
+            eprintln!("skipping r12 screenshots {label}: no test data");
+            continue;
+        };
+        let map_key = project
+            .map_documents
+            .iter()
+            .find(|(_, map)| {
+                map.graphic_layers
+                    .get("ground")
+                    .is_some_and(|layer| !layer.rows.is_empty())
+            })
+            .map(|(key, _)| key.clone())
+            .or_else(|| project.map_documents.keys().next().cloned())
+            .expect("a map");
+        let map_doc = DocKey::Map(map_key.clone());
+        h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+        settle(&mut h);
+        let schema_doc = DocKey::Schema("maps".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+        settle(&mut h);
+        add_demo_layers_through_ui(&mut h, &schema_doc);
+
+        // Paint the new layer and place a light before the screenshots.
+        h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+        settle(&mut h);
+        send_map_edit(
+            &mut h,
+            &map_doc,
+            crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Graphic(
+                "aura".into(),
+            )),
+        );
+        send_map_edit(
+            &mut h,
+            &map_doc,
+            crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+        );
+        click_map_tile(&mut h, &map_doc, (2, 2));
+        send_map_edit(
+            &mut h,
+            &map_doc,
+            crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Entity(
+                "lights".into(),
+            )),
+        );
+        send_map_edit(
+            &mut h,
+            &map_doc,
+            crate::map_edit::MapEditMsg::StampInt {
+                layer: "lights".into(),
+                path: "radius".into(),
+                value: 5,
+            },
+        );
+        send_map_edit(
+            &mut h,
+            &map_doc,
+            crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+        );
+        click_map_tile(&mut h, &map_doc, (3, 3));
+
+        let dark = h
+            .ui()
+            .theme()
+            .expect("theme")
+            .schemes()
+            .position(|scheme| scheme.name == "Classic Dark")
+            .expect("Classic Dark");
+
+        for scheme in ["classic", "classic-dark"] {
+            if scheme == "classic-dark" {
+                h.send(Msg::Work(crate::dialogs::messages::WorkMsg::TestSetScheme(
+                    bevel::Theme::classic()
+                        .scheme("Classic Dark")
+                        .expect("Classic Dark")
+                        .clone(),
+                )));
+                settle(&mut h);
+            }
+            // Layers page: picture, objects, tile types.
+            h.send(Msg::Document(DocumentMsg::Activate(schema_doc.clone())));
+            settle(&mut h);
+            tab(&mut h, &schema_doc, 1);
+            let picture_row = schema_state(&h, &schema_doc)
+                .layers
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| row.key == "aura")
+                .expect("aura row");
+            send_schema(
+                &mut h,
+                SchemaMsg::LayerSelect {
+                    doc: schema_doc.clone(),
+                    row: picture_row,
+                },
+            );
+            save_app_screenshot(&mut h, &format!("r12-layers-picture-{scheme}-{label}.png"));
+            let objects_row = schema_state(&h, &schema_doc)
+                .layers
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| row.key == "lights")
+                .expect("lights row");
+            send_schema(
+                &mut h,
+                SchemaMsg::LayerSelect {
+                    doc: schema_doc.clone(),
+                    row: objects_row,
+                },
+            );
+            save_app_screenshot(&mut h, &format!("r12-layers-objects-{scheme}-{label}.png"));
+            let tiles_row = schema_state(&h, &schema_doc)
+                .layers
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| row.key == "specs")
+                .expect("specs row");
+            send_schema(
+                &mut h,
+                SchemaMsg::LayerSelect {
+                    doc: schema_doc.clone(),
+                    row: tiles_row,
+                },
+            );
+            save_app_screenshot(
+                &mut h,
+                &format!("r12-layers-tile-types-{scheme}-{label}.png"),
+            );
+            // Map editor with the placed light marker.
+            h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+            settle(&mut h);
+            save_app_screenshot(&mut h, &format!("r12-map-lights-{scheme}-{label}.png"));
+        }
+        let _ = dark;
+    }
+}
+
+#[test]
+fn r12_remove_builtin_layer_asks_counts_maps_and_undo_restores_data() {
+    let Some((mut h, _temp, _hooks, project)) = open_review_project("r12-remove", 1024, 768) else {
+        eprintln!(
+            "skipping r12_remove_builtin_layer_asks_counts_maps_and_undo_restores_data: no test data"
+        );
+        return;
+    };
+    let map_key = project
+        .map_documents
+        .iter()
+        .find(|(_, map)| {
+            map.entity_layers
+                .get("warps")
+                .is_some_and(|warps| !warps.is_empty())
+        })
+        .map(|(key, _)| key.clone())
+        .expect("a map with warps");
+    let warps_before = project.map_documents[&map_key]
+        .entity_layers
+        .get("warps")
+        .cloned()
+        .expect("warps");
+    let map_doc = DocKey::Map(map_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
+    settle(&mut h);
+    let doc = DocKey::Schema("maps".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(&mut h);
+    tab(&mut h, &doc, 1);
+    let warps_row = schema_state(&h, &doc)
+        .layers
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .position(|row| row.key == "warps")
+        .expect("warps row");
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerSelect {
+            doc: doc.clone(),
+            row: warps_row,
+        },
+    );
+    let remove_btn = schema_state(&h, &doc).layers.as_ref().unwrap().remove_btn;
+    h.click_widget(remove_btn);
+    settle(&mut h);
+    assert!(
+        schema_state(&h, &doc).pending.is_some(),
+        "removing a used layer asks first"
+    );
+    // The confirmation button is the dialog's default; Enter confirms it.
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        assert!(schema.entity_layer("warps").is_none());
+        assert!(
+            !open.project.map_documents[&map_key]
+                .entity_layers
+                .contains_key("warps")
+        );
+    }
+    h.send(Msg::Document(DocumentMsg::Activate(map_doc.clone())));
+    settle(&mut h);
+    assert!(
+        m47_v1_map_doc(&h, &map_doc).is_some(),
+        "map still opens without warps"
+    );
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    settle(&mut h);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        assert!(schema.entity_layer("warps").is_some());
+        assert_eq!(
+            open.project.map_documents[&map_key]
+                .entity_layers
+                .get("warps"),
+            Some(&warps_before)
+        );
+    }
 }
