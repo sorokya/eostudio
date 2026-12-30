@@ -212,7 +212,7 @@
 <section id="formats">
   <h2><img src="media/icons/build.png" width="16" height="16" alt="">Import and Build</h2>
   <div class="text">
-    <p>Point EO Studio at the files you already have. It imports them, links everything by name, and tells you what it couldn't use. Building goes the other way, to as many targets as you like.</p>
+    <p>Point EO Studio at the files you already have. It imports them, links everything by name, and tells you what it couldn't use. Building goes the other way, to as many targets as you like. The <a href="https://github.com/sorokya/eostudio/blob/master/docs/importing.md">import guide</a> has the details.</p>
   </div>
   <table class="grid">
     <thead><tr><th>Format</th><th>Import</th><th>Build</th><th>Import, then build again</th></tr></thead>
@@ -224,6 +224,7 @@
     </tbody>
   </table>
   <div class="text">
+    <p>There is one small exception to "same bytes": some original maps have leftover bytes behind their name, from an old map editor's password. Nothing reads them, and EO Studio clears them.</p>
     <p>When a format can't hold something in your project, the build report says what was left out. There is a command line version for build servers:</p>
     <pre>eostudio-cli import eoserv ./data ./my-world
 eostudio-cli validate ./my-world
