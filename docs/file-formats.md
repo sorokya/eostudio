@@ -5,8 +5,7 @@ These are the files EO Studio reads and writes without any setup. How to import 
 
 The byte tables below describe the built-in layouts, which are the same for game versions 0.3.x and
 0.0.28. If your server uses changed files, you can change the layout in your project's
-[schema](schema.md). Building and `eostudio-cli import` follow it. The Import dialog only
-recognizes the built-in layouts.
+[schema](schema.md). Import and build follow it.
 
 ## Overview
 
@@ -35,8 +34,8 @@ A client folder has these:
 | Help pages | `help/*.ehf` |
 
 EO Studio recognizes files by these names. In map, quest and graphics file names, the number is the
-number of the map, quest or library. The Import dialog doesn't care about folders or capital
-letters, but `eostudio-cli` does.
+number of the map, quest or library. Capital letters don't matter. `eostudio-cli` expects the folders
+shown here, while the Import dialog also finds files elsewhere.
 
 ## Numbers and text
 
@@ -445,8 +444,8 @@ report and the import report list every case. The common ones are:
 ## Files that EO Studio doesn't edit
 
 Sounds (`sfx`), music (`mfx`, `jbox`), and the original server's `dbb001.ebf` and `dvf001.evf`
-have no editor. `eostudio-cli import` stores them in the project and writes them back when you
-build. The Import dialog leaves them out.
+have no editor. Import stores them in the project, and they are written back unchanged when you
+build for the same format.
 
 ## For developers
 

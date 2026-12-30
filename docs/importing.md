@@ -76,9 +76,11 @@ Commit or copy your project before you replace a lot of data.
 - `data/dat002.edf` is made from the credits when you build.
 - Files with a different name, such as a map called `00005christmas.emf`. Give the file a number of
   its own if you want it in the project.
-- Sounds, music, programs and anything else EO Studio doesn't edit. The Import dialog leaves them
-  out, so a client built from such a project doesn't have them. Copy the built files over a
-  complete client. The command line keeps these files, see below.
+- Damaged files. The Import dialog says what is wrong with each one.
+
+Sounds, music and other files that EO Studio doesn't edit are kept. The Import dialog lists them as
+**Other Client Files** or **Other Server Files**. They are stored in the project and written back
+unchanged when you build for the same format.
 
 ## After the import
 
@@ -109,16 +111,13 @@ eostudio-cli import client ./client ./my-world      # client, after the server
 | `--conflicts skip` or `--conflicts overwrite` | Keep or replace what the project already has. `skip` if you leave it out. |
 | `--loss-json FILE` | Save the list of things that couldn't be carried over exactly (`eoserv` and `deep`). |
 
-It is stricter than the Import dialog:
+`eostudio-cli import --help` lists every option. Some things differ from the Import dialog:
 
 - **You name the format,** and one command imports one folder.
 - **Point it at the right folder:** the one that has `pub`, `maps` and `quests` in it. For EOSERV
   that is `data`, where `shops.ini` is, not the folder above it.
-- **File and folder names must be lower case,** as in [File formats](file-formats.md).
-- **Unknown files are kept.** They are stored in the project's `passthrough` folder and written
-  back when you build for the same format. Sounds and music therefore survive a client import.
-- **A wrong folder is not an error.** Every file counts as unknown then. If the `counts:` line shows
-  only zeros, check the folder and the file names.
+  With a wrong folder the command stops, writes nothing and tells you what it expected.
+- **Files it doesn't know are kept,** as in the Import dialog. The command prints how many.
 - **The client doesn't replace server records.** If the project already has items, NPCs, spells or
   classes, `import client` compares them with the client's and lists the differences.
 
@@ -138,4 +137,4 @@ eostudio-cli roundtrip vanilla ./server
 | *The project folder is not empty* | A new project needs a new or empty folder. To add to an existing project, open it first. |
 | NPCs without their shop or inn | The client has no shops, inns or skill masters. Import the server too. |
 | A number under Problems that matches no record | The data refers to something that doesn't exist. Choose another record or clear the field. |
-| Your server has extra fields in its files | The Import dialog can't read them. Create a project, change its schema to match, see [Record schemas](schema.md), and import with `eostudio-cli`. |
+| Your server has extra fields in its files | Create an empty project, [change its schema to match](custom-fields.md#import-files-that-already-have-extra-fields), and import into it. |
