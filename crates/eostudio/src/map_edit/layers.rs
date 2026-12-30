@@ -132,6 +132,8 @@ pub struct LayerListUi {
     pub marker_slider: Handle<TrackBar<Msg>>,
     pub spec_value: Handle<Label>,
     pub marker_value: Handle<Label>,
+    /// Rows as first built; kept for tests inspecting layer order.
+    #[allow(dead_code)]
     pub rows: Vec<LayerRow>,
     state: Arc<Mutex<CanvasState>>,
 }
@@ -589,11 +591,16 @@ pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
     };
     {
         let mut state = list.state.lock().unwrap_or_else(|error| error.into_inner());
-        if state.rows.len() != list.rows.len() {
+        if state.rows.is_empty() {
             return;
         }
-        for (index, row) in list.rows.iter().enumerate() {
-            let visible = is_visible(doc, &row.id);
+        let row_len = state.rows.len();
+        if state.visible.len() != row_len {
+            state.visible.resize(row_len, true);
+        }
+        let rows: Vec<LayerId> = state.rows.iter().map(|(id, _)| id.clone()).collect();
+        for (index, id) in rows.iter().enumerate() {
+            let visible = is_visible(doc, id);
             if let Some(slot) = state.visible.get_mut(index) {
                 *slot = visible;
             }

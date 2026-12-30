@@ -193,6 +193,62 @@ fn r12_ui_layers_add_picture_objects_field_and_tile_type() {
             Some("T")
         );
     }
+    // Editing the tile type's name, colour and symbol updates the same enum.
+    let tile_row = {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        schema
+            .enum_def("TileSpec")
+            .unwrap()
+            .values
+            .keys()
+            .position(|variant| variant == "light_source")
+            .expect("tile type row")
+    };
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerTileCell {
+            doc: doc.clone(),
+            row: tile_row,
+            col: 0,
+            text: "Aura Lamp".into(),
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerTileCell {
+            doc: doc.clone(),
+            row: tile_row,
+            col: 2,
+            text: "#ffcc00".into(),
+        },
+    );
+    send_schema(
+        &mut h,
+        SchemaMsg::LayerTileCell {
+            doc: doc.clone(),
+            row: tile_row,
+            col: 3,
+            text: "A".into(),
+        },
+    );
+    settle(&mut h);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("maps").unwrap();
+        assert_eq!(
+            schema.enum_attr_str("TileSpec", "light_source", "label"),
+            Some("Aura Lamp")
+        );
+        assert_eq!(
+            schema.enum_attr_str("TileSpec", "light_source", "color"),
+            Some("#ffcc00")
+        );
+        assert_eq!(
+            schema.enum_attr_str("TileSpec", "light_source", "glyph"),
+            Some("A")
+        );
+    }
 }
 
 fn send_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: crate::map_edit::MapEditMsg) {

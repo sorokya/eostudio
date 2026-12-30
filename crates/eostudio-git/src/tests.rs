@@ -7,12 +7,16 @@ use std::process::Command;
 use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    GraphicRow, GraphicTile, MapDocument, entity_record, set_map_name, set_map_size,
+    GraphicRow, GraphicTile, GridRow, GridTile, MapDocument, entity_record, set_map_name,
+    set_map_size,
 };
 use eostudio_core::project::{NativeFs, Project, QuestDialect, QuestSource, blank_record};
 use eostudio_core::record::{Record, Value};
+use eostudio_core::schema::{DefaultValue, EditorHints, Field, FieldType};
+use eostudio_core::schema_edit::{SchemaCommand, default_entity_layer, default_graphic_layer};
 
 use crate::diff::{DiffSide, EditStatus, FileChange, TextLineKind};
 use crate::error::GitError;
@@ -718,6 +722,196 @@ fn semantic_diff_maps_reports_tile_and_entity_changes() {
     assert!(
         map_diff.header.iter().any(|change| change.field == "music"),
         "{map_diff:?}"
+    );
+}
+
+#[test]
+fn semantic_diff_maps_handles_custom_picture_objects_header_and_tile_type() {
+    let temp = TempDir::new("custom-map-diff");
+    let root = temp.path();
+    init_repo(root);
+    let mut project = base_project();
+    let mut refs = RefIndex::build(&project);
+    let weather = Field {
+        name: "weather".into(),
+        ty: FieldType::String { max_length: 24 },
+        reserved: false,
+        roles: Vec::new(),
+        reference: None,
+        element_reference: None,
+        hints: EditorHints {
+            label: Some("Weather".into()),
+            ..Default::default()
+        },
+        default: Some(DefaultValue::String("Clear".into())),
+        span: None,
+    };
+    let field_position = project.schema("maps").unwrap().fields.len();
+    SchemaCommand::add_field_with_layout(
+        &project,
+        "maps",
+        "",
+        field_position,
+        weather,
+        None,
+        Some("emf".into()),
+    )
+    .unwrap()
+    .apply(&mut project, &mut refs)
+    .expect("add weather field");
+    SchemaCommand::add_graphic_layer(
+        &project,
+        default_graphic_layer("aura".into(), "Aura".into(), "gfx003".into()),
+        Some("emf".into()),
+    )
+    .unwrap()
+    .apply(&mut project, &mut refs)
+    .expect("add aura layer");
+    SchemaCommand::add_entity_layer(
+        &project,
+        default_entity_layer("lights".into(), "Lights".into()),
+        Some("emf".into()),
+    )
+    .unwrap()
+    .apply(&mut project, &mut refs)
+    .expect("add lights layer");
+    let radius = Field {
+        name: "radius".into(),
+        ty: FieldType::Int { min: 0, max: 255 },
+        reserved: false,
+        roles: Vec::new(),
+        reference: None,
+        element_reference: None,
+        hints: EditorHints {
+            label: Some("Radius".into()),
+            ..Default::default()
+        },
+        default: Some(DefaultValue::Int(3)),
+        span: None,
+    };
+    SchemaCommand::add_entity_field(
+        &project,
+        "lights",
+        2,
+        radius,
+        Some(DefaultValue::Int(3)),
+        Some("emf".into()),
+    )
+    .unwrap()
+    .apply(&mut project, &mut refs)
+    .expect("add radius");
+    SchemaCommand::add_tile_type(
+        &project,
+        "specs",
+        "Light Source",
+        "light_source",
+        37,
+        "#ffd070",
+        "L",
+        None,
+    )
+    .unwrap()
+    .apply(&mut project, &mut refs)
+    .expect("add tile type");
+    let schema = project.schema("maps").expect("maps schema").clone();
+    let map_key = Key::new("aeven").expect("key");
+    let mut map = MapDocument::empty(&schema);
+    set_map_name(&mut map, &schema, "Aeven");
+    set_map_size(&mut map, &schema, 12, 12);
+    map.header
+        .insert("weather".into(), Value::Str("Foggy".into()));
+    map.graphic_layers
+        .get_mut("aura")
+        .expect("aura layer")
+        .rows
+        .push(GraphicRow {
+            y: 2,
+            tiles: vec![GraphicTile { x: 2, graphic: 101 }],
+        });
+    let light = entity_record(
+        &schema,
+        "lights",
+        &[
+            ("x", Value::Int(3)),
+            ("y", Value::Int(4)),
+            ("radius", Value::Int(3)),
+        ],
+    );
+    map.entity_layers.get_mut("lights").unwrap().push(light);
+    map.grid_layers
+        .get_mut("specs")
+        .unwrap()
+        .rows
+        .push(GridRow {
+            y: 5,
+            tiles: vec![GridTile {
+                x: 5,
+                value: Value::Int(0),
+            }],
+        });
+    project.insert_map_document(map_key.clone(), map);
+    save_project(&mut project, root);
+    git_add_all_commit(root, "base custom map");
+
+    let map = project.map_document_mut(&map_key).expect("map exists");
+    map.header
+        .insert("weather".into(), Value::Str("Rainy".into()));
+    map.graphic_layers.get_mut("aura").unwrap().rows[0].tiles[0].graphic = 202;
+    map.entity_layers.get_mut("lights").unwrap()[0].insert("radius".into(), Value::Int(5));
+    map.grid_layers.get_mut("specs").unwrap().rows[0].tiles[0].value =
+        Value::Enum("light_source".into());
+    save_project(&mut project, root);
+
+    let repo = GitRepo::open(root).expect("open repo");
+    let diff = repo
+        .semantic_diff(DiffSide::Revision("HEAD"), DiffSide::WorkingTree)
+        .expect("semantic diff");
+    let file = diff.file("maps/aeven.toml").expect("map changed");
+    let FileChange::Map(map_diff) = &file.change else {
+        panic!("expected map diff");
+    };
+    assert!(
+        map_diff.header.iter().any(|change| {
+            change.field == "weather"
+                && change.label == "Weather"
+                && change.before == "Foggy"
+                && change.after == "Rainy"
+        }),
+        "{map_diff:?}"
+    );
+    assert!(
+        map_diff.tiles.iter().any(|tile| {
+            tile.layer == "aura"
+                && tile.x == 2
+                && tile.y == 2
+                && tile.before == Some(101)
+                && tile.after == Some(202)
+        }),
+        "{map_diff:?}"
+    );
+    assert!(
+        map_diff.tiles.iter().any(|tile| {
+            tile.layer == "specs"
+                && tile.x == 5
+                && tile.y == 5
+                && tile.before == Some(0)
+                && tile.after == Some(37)
+        }),
+        "custom tile type change is tracked: {map_diff:?}"
+    );
+    let entity = map_diff
+        .entities
+        .iter()
+        .find(|entity| {
+            entity.kind == MapEntityKind::Custom("lights".into()) && entity.x == 3 && entity.y == 4
+        })
+        .expect("custom object change");
+    assert!(
+        entity
+            .after
+            .as_deref()
+            .is_some_and(|text| text.contains("radius=5")),
+        "{entity:?}"
     );
 }
 

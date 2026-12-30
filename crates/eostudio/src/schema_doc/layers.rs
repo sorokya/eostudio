@@ -2437,17 +2437,27 @@ fn tile_cell(
     let trimmed = text.trim();
     let command = match col {
         0 => {
-            let new_variant = slug_from_name(trimmed);
-            if new_variant == old_label {
+            if trimmed.is_empty() {
+                status::set_message(ui, app.status, "Tile type needs a name");
+                return;
+            }
+            let old_display = definition
+                .attr(&old_label, "label")
+                .and_then(eostudio_core::schema::EnumAttrValue::as_str)
+                .unwrap_or(&old_label);
+            if trimmed == old_display {
                 return;
             }
             super::with_project_command(app, "maps", |project, _| {
-                SchemaCommand::rename_enum_value(
+                SchemaCommand::set_enum_attr(
                     project,
                     "maps",
                     &enum_name,
                     &old_label,
-                    &new_variant,
+                    "label",
+                    Some(eostudio_core::schema::EnumAttrValue::String(
+                        trimmed.to_owned(),
+                    )),
                 )
             })
         }
