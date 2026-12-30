@@ -511,3 +511,102 @@ fn output_folder_git_parts_are_refused_for_build_and_export() {
     }
     assert_eq!(fs::read(git_dir.join("config")).unwrap(), b"original");
 }
+
+#[test]
+fn build_refuses_project_folders_parents_and_schema_table_folders() {
+    let cases = [
+        ".",
+        "schema",
+        "items",
+        "maps",
+        "quests",
+        "gfx",
+        "client",
+        "passthrough",
+        "gui",
+        "eostudio.toml",
+        "..",
+    ];
+    for (index, output) in cases.iter().enumerate() {
+        let temp = TempDir::new(&format!("project-folder-{index}"));
+        let project = temp.path.join("project");
+        create_project(
+            &project,
+            output,
+            &[
+                ("server/inside.txt", b"new"),
+                ("server/eostudio.toml", b"replaced"),
+            ],
+        );
+        let before = tree(&project);
+        let (success, stdout, stderr) = run(&[
+            "build",
+            project.to_str().expect("utf8"),
+            "vanilla",
+            "--allow-outside",
+        ]);
+        assert!(
+            !success,
+            "output {output:?} must be refused:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("Choose another folder, for example build/vanilla."),
+            "output {output:?} message:\n{stderr}"
+        );
+        assert_eq!(
+            tree(&project),
+            before,
+            "output {output:?} changed project files"
+        );
+        assert!(
+            !temp.path.join("inside.txt").exists() && !temp.path.join("eostudio.toml").exists(),
+            "output {output:?} wrote into a parent folder"
+        );
+    }
+
+    let temp = TempDir::new("new-table-folder");
+    let project = temp.path.join("project");
+    create_project(&project, "widgets", &[("server/inside.txt", b"new")]);
+    let schema_path = project.join("schema/items.toml");
+    let schema = fs::read_to_string(&schema_path).expect("items schema");
+    fs::write(
+        project.join("schema/widgets.toml"),
+        schema.replacen("table = \"items\"", "table = \"widgets\"", 1),
+    )
+    .expect("widgets schema");
+    let before = tree(&project);
+    let (success, _stdout, stderr) = run(&[
+        "build",
+        project.to_str().expect("utf8"),
+        "vanilla",
+        "--allow-outside",
+    ]);
+    assert!(!success, "a new schema table folder is refused");
+    assert!(stderr.contains("Choose another folder, for example build/vanilla."));
+    assert_eq!(tree(&project), before);
+
+    let temp = TempDir::new("project-export");
+    let project = temp.path.join("project");
+    create_project(&project, "build/out", &[("server/config", b"evil")]);
+    for bad in [
+        project.clone(),
+        project.join("schema"),
+        project.join("items"),
+    ] {
+        let (success, stdout, stderr) = run(&[
+            "export",
+            "vanilla",
+            project.to_str().expect("utf8"),
+            bad.to_str().expect("utf8"),
+        ]);
+        assert!(
+            !success,
+            "export to {} must be refused:\n{stdout}\n{stderr}",
+            bad.display()
+        );
+        assert!(
+            stderr.contains("Choose another folder, for example build/vanilla."),
+            "{stderr}"
+        );
+    }
+}

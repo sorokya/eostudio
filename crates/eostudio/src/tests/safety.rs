@@ -540,3 +540,33 @@ fn git_output_folders_are_refused_in_app_and_build_targets() {
         ],
     );
 }
+
+#[test]
+fn project_output_folders_are_refused_in_app_and_build_targets() {
+    assert_output_folders_refused_in_app(
+        "r12-forbidden-project-app",
+        ".",
+        &[
+            (
+                ".",
+                "The output folder cannot be the project folder itself.",
+            ),
+            (
+                "..",
+                "The output folder cannot be a parent of the project folder.",
+            ),
+            (
+                "schema",
+                "The output folder cannot be one of the project's own folders.",
+            ),
+            (
+                "items",
+                "The output folder cannot be one of the project's own folders.",
+            ),
+            (
+                "eostudio.toml",
+                "The output folder cannot be one of the project's own folders.",
+            ),
+        ],
+    );
+}

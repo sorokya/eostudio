@@ -1,7 +1,8 @@
-//! Resolves a target's output folder, refuses folders that contain `.git`, and
-//! classifies folders outside the project so the app and command line can ask
-//! for consent.
+//! Resolves a target's output folder, refuses folders the project itself uses
+//! or that contain `.git`, and classifies folders outside the project so the
+//! app and command line can ask for consent.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,9 @@ pub struct OutsideOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFolderRefusal {
     GitPart,
+    ProjectFolder,
+    ProjectData,
+    ParentOfProject,
 }
 
 impl OutputFolderRefusal {
@@ -38,6 +42,15 @@ impl OutputFolderRefusal {
         match self {
             Self::GitPart => {
                 "This folder is part of a Git folder. Choose another folder, for example build/vanilla."
+            }
+            Self::ProjectFolder => {
+                "The output folder cannot be the project folder itself. Choose another folder, for example build/vanilla."
+            }
+            Self::ProjectData => {
+                "The output folder cannot be one of the project's own folders. Choose another folder, for example build/vanilla."
+            }
+            Self::ParentOfProject => {
+                "The output folder cannot be a parent of the project folder. Choose another folder, for example build/vanilla."
             }
         }
     }
@@ -50,6 +63,44 @@ impl fmt::Display for OutputFolderRefusal {
 }
 
 impl std::error::Error for OutputFolderRefusal {}
+
+const PROTECTED_OUTPUT_DIRS: &[&str] = &[
+    "schema",
+    "maps",
+    "quests",
+    "gfx",
+    "client",
+    "passthrough",
+    "gui",
+    ".eostudio",
+    ".git",
+];
+
+const PROTECTED_OUTPUT_FILES: &[&str] = &[
+    "eostudio.toml",
+    "ids.lock.toml",
+    "formulas.toml",
+    "music.toml",
+];
+
+/// Project folders and files that output must never be written into.
+pub fn project_protected_paths(project: &Project) -> (Vec<String>, Vec<String>) {
+    let mut dirs: BTreeSet<String> = PROTECTED_OUTPUT_DIRS
+        .iter()
+        .map(|dir| (*dir).to_owned())
+        .collect();
+    for schema in project.schemas.values() {
+        let table = schema.table.trim_matches('/');
+        if !table.is_empty() {
+            dirs.insert(table.to_owned());
+        }
+    }
+    let files = PROTECTED_OUTPUT_FILES
+        .iter()
+        .map(|file| (*file).to_owned())
+        .collect();
+    (dirs.into_iter().collect(), files)
+}
 
 fn trim_trailing_separators(path: &str) -> &str {
     let bytes = path.as_bytes();
@@ -124,6 +175,36 @@ pub(crate) fn same_or_inside(root: &Path, path: &Path) -> bool {
     }
 }
 
+fn fold_text(text: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        text.to_lowercase()
+    } else {
+        text.to_owned()
+    }
+}
+
+fn path_key(path: &Path) -> String {
+    let mut text = fold_text(&display_full_path(path).replace('\\', "/"));
+    while text.len() > 1 && text.ends_with('/') {
+        text.pop();
+    }
+    text
+}
+
+fn relative_below(root: &Path, path: &Path) -> Option<String> {
+    let root = path_key(root);
+    let path = path_key(path);
+    if path == root {
+        return Some(String::new());
+    }
+    let prefix = if root.ends_with('/') {
+        root
+    } else {
+        format!("{root}/")
+    };
+    path.strip_prefix(&prefix).map(str::to_owned)
+}
+
 fn home_folder() -> Option<PathBuf> {
     #[cfg(windows)]
     let home = std::env::var_os("USERPROFILE")
@@ -194,24 +275,42 @@ fn classify_kind(path: &Path) -> OutsideOutputKind {
     OutsideOutputKind::Ordinary
 }
 
-/// Checks an output folder, refusing `.git` parts.
+/// Checks a resolved output folder, refusing `.git` parts, the project folder
+/// itself, project data folders and files, and parents of the project.
 pub fn check_output_target(
     project_root: &str,
     output: &str,
-    _protected_dirs: &[String],
-    _protected_files: &[String],
+    protected_dirs: &[String],
+    protected_files: &[String],
 ) -> Result<Option<OutsideOutput>, OutputFolderRefusal> {
     let raw = resolve_output_folder(project_root, output);
     if contains_git_part(output) || contains_git_part(&display_full_path(&raw)) {
         return Err(OutputFolderRefusal::GitPart);
     }
+    let project = canonicalize_or_normalize(Path::new(project_root));
     let resolved = canonicalize_or_normalize(&raw);
     if contains_git_part(&display_full_path(&resolved)) {
         return Err(OutputFolderRefusal::GitPart);
     }
-    let project = canonicalize_or_normalize(Path::new(project_root));
-    if same_or_inside(&project, &resolved) {
+    if let Some(relative) = relative_below(&project, &resolved) {
+        if relative.is_empty() {
+            return Err(OutputFolderRefusal::ProjectFolder);
+        }
+        for file in protected_files {
+            if relative == fold_text(file) {
+                return Err(OutputFolderRefusal::ProjectData);
+            }
+        }
+        for dir in protected_dirs {
+            let dir = fold_text(dir);
+            if !dir.is_empty() && (relative == dir || relative.starts_with(&format!("{dir}/"))) {
+                return Err(OutputFolderRefusal::ProjectData);
+            }
+        }
         return Ok(None);
+    }
+    if relative_below(&resolved, &project).is_some() {
+        return Err(OutputFolderRefusal::ParentOfProject);
     }
     Ok(Some(OutsideOutput {
         display: display_full_path(&resolved),
@@ -220,16 +319,19 @@ pub fn check_output_target(
     }))
 }
 
-/// Like [`check_output_target`], checking the output of an open project.
+/// Like [`check_output_target`], using the protected folders and files of an
+/// open project (including every schema table folder).
 pub fn check_project_output(
-    _project: &Project,
+    project: &Project,
     project_root: &str,
     output: &str,
 ) -> Result<Option<OutsideOutput>, OutputFolderRefusal> {
-    check_output_target(project_root, output, &[], &[])
+    let (dirs, files) = project_protected_paths(project);
+    check_output_target(project_root, output, &dirs, &files)
 }
 
-/// Backwards-compatible outside classification.
+/// Backwards-compatible outside classification without a project's protected
+/// folders.
 pub fn classify_output(project_root: &str, output: &str) -> Option<OutsideOutput> {
     check_output_target(project_root, output, &[], &[])
         .ok()
@@ -254,15 +356,18 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+
         let outside = check_output_target(&root, "../outside", &[], &[])
             .unwrap()
             .expect("outside");
         assert!(outside.display.ends_with("outside"), "{}", outside.display);
+
         let absolute = temp.join("absolute");
         let outside = check_output_target(&root, &absolute.to_string_lossy(), &[], &[])
             .unwrap()
             .expect("outside");
         assert!(outside.display.ends_with("absolute"), "{}", outside.display);
+
         let _ = std::fs::remove_dir_all(&temp);
     }
 
@@ -273,6 +378,7 @@ mod tests {
         std::fs::create_dir_all(temp.join("project")).expect("temp project");
         let project = temp.join("project");
         let root = project.to_string_lossy().into_owned();
+
         for bad in [
             ".git",
             "out/.git",
@@ -290,12 +396,36 @@ mod tests {
     }
 
     #[test]
-    fn refusal_messages_name_the_way_out() {
-        assert!(
-            OutputFolderRefusal::GitPart
-                .message()
-                .contains("Choose another folder, for example build/vanilla.")
+    fn project_folders_files_and_parents_are_refused() {
+        let temp =
+            std::env::temp_dir().join(format!("eostudio-output-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("project")).expect("temp project");
+        let project = temp.join("project");
+        let root = project.to_string_lossy().into_owned();
+
+        assert_eq!(
+            check_output_target(&root, ".", &[], &[]),
+            Err(OutputFolderRefusal::ProjectFolder)
         );
+        assert_eq!(
+            check_output_target(&root, "..", &[], &[]),
+            Err(OutputFolderRefusal::ParentOfProject)
+        );
+        assert_eq!(
+            check_output_target(&root, "schema", &["schema".to_owned()], &[]),
+            Err(OutputFolderRefusal::ProjectData)
+        );
+        assert_eq!(
+            check_output_target(&root, "items/out", &["items".to_owned()], &[]),
+            Err(OutputFolderRefusal::ProjectData)
+        );
+        assert_eq!(
+            check_output_target(&root, "eostudio.toml", &[], &["eostudio.toml".to_owned()]),
+            Err(OutputFolderRefusal::ProjectData)
+        );
+
+        let _ = std::fs::remove_dir_all(&temp);
     }
 
     #[test]
@@ -303,6 +433,24 @@ mod tests {
         assert_eq!(classify_kind(Path::new("/")), OutsideOutputKind::DriveRoot);
         if let Some(home) = home_folder() {
             assert_eq!(classify_kind(&home), OutsideOutputKind::Home);
+        }
+    }
+
+    #[test]
+    fn refusal_messages_name_the_way_out() {
+        for refusal in [
+            OutputFolderRefusal::GitPart,
+            OutputFolderRefusal::ProjectFolder,
+            OutputFolderRefusal::ProjectData,
+            OutputFolderRefusal::ParentOfProject,
+        ] {
+            assert!(
+                refusal
+                    .message()
+                    .contains("Choose another folder, for example build/vanilla."),
+                "{}",
+                refusal.message()
+            );
         }
     }
 }

@@ -80,7 +80,8 @@ pub use output::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use output_scope::{
     OutputFolderRefusal, OutsideOutput, OutsideOutputKind, check_output_target,
-    check_project_output, classify_output, output_folder_key, resolve_output_folder,
+    check_project_output, classify_output, output_folder_key, project_protected_paths,
+    resolve_output_folder,
 };
 
 pub const MANIFEST_FILE: &str = "eostudio.toml";

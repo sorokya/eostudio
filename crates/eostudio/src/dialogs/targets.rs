@@ -732,8 +732,8 @@ impl App {
         let targets = open.project.manifest.targets.clone();
         let version = open.project.manifest.target_game_version().to_owned();
         let project_root = open.path.to_string_lossy().into_owned();
-        let protected_dirs: Vec<String> = Vec::new();
-        let protected_files: Vec<String> = Vec::new();
+        let (protected_dirs, protected_files) =
+            eostudio_core::project::project_protected_paths(&open.project);
         let owner = self
             .build_dialog
             .as_ref()
