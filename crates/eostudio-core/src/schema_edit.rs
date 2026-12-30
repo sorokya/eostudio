@@ -4171,15 +4171,49 @@ pub fn encode_sample(
             format: layout.to_owned(),
         })?;
     let mut encoder = SampleEncoder::new();
-    encode_record_items_sample(
-        schema,
-        &schema.fields,
-        &layout_def.items,
-        record,
-        &mut encoder,
-        &[],
-        "",
-    )?;
+    if layout_def.kind == crate::schema::LayoutKind::Single {
+        // A single-document layout (EMF maps) encodes one document: its magic,
+        // field-bound header items and body items all bind to document fields
+        // (header fields plus synthetic layer fields).
+        let fields = schema.document_fields();
+        if let Some(magic) = &layout_def.header.magic {
+            let start = encoder.offset;
+            encoder.add_bytes(magic.as_bytes());
+            let end = encoder.offset;
+            encoder.fields.push(FieldByteRange {
+                path: "magic".to_owned(),
+                range: start..end,
+            });
+        }
+        encode_record_items_sample(
+            schema,
+            &fields,
+            &layout_def.header.fields,
+            record,
+            &mut encoder,
+            &[],
+            "header",
+        )?;
+        encode_record_items_sample(
+            schema,
+            &fields,
+            &layout_def.items,
+            record,
+            &mut encoder,
+            &[],
+            "",
+        )?;
+    } else {
+        encode_record_items_sample(
+            schema,
+            &schema.fields,
+            &layout_def.items,
+            record,
+            &mut encoder,
+            &[],
+            "",
+        )?;
+    }
     Ok(SampleEncoding {
         layout: layout.to_owned(),
         bytes: encoder.writer.to_byte_array().to_vec(),
@@ -4296,6 +4330,22 @@ fn encode_sample_text(text: &str, offset: usize, field: &str) -> Result<Vec<u8>,
         field: field.to_owned(),
         message: error.to_string(),
     })
+}
+
+/// The client's reverse-and-mirror map text transform
+/// (eo-verity `client/game-0.3.29k/Packetcontrols.cpp:638-685`), mirroring
+/// `eostudio-formats::emf` and `codec::encode_map_text_in_place`.
+fn sample_map_text_in_place(buf: &mut [u8]) {
+    let parity = (buf.len() + 1) % 2;
+    for (index, byte) in buf.iter_mut().enumerate() {
+        *byte = match (index % 2 != parity, *byte) {
+            (true, ch @ 34..=125) => 125 - ch + 34,
+            (false, ch @ 34..=79) => 79 - ch + 34,
+            (false, ch @ 80..=125) => 125 - ch + 80,
+            _ => *byte,
+        };
+    }
+    buf.reverse();
 }
 
 fn encode_record_items_sample(
@@ -4560,6 +4610,9 @@ fn encode_encoding_sample(
     item_path: &[usize],
     path: &str,
 ) -> Result<(), SchemaEditError> {
+    if let Encoding::Named { encoding, .. } = encoding {
+        return encode_encoding_sample(schema, encoding, ty, value, encoder, item_path, path);
+    }
     let start = encoder.offset;
     match encoding {
         Encoding::Scaled {
@@ -4649,11 +4702,70 @@ fn encode_encoding_sample(
             field: path.to_owned(),
             message: "length item cannot be encoded as a field value".to_owned(),
         }),
-        Encoding::Text { .. } | Encoding::Named { .. } => Err(SchemaEditError::Encode {
-            offset: start,
-            field: path.to_owned(),
-            message: "named/map text encoding is not editable here".to_owned(),
-        }),
+        Encoding::Text { length, transform } => {
+            let FieldType::String { max_length } = ty else {
+                return Err(SchemaEditError::Encode {
+                    offset: start,
+                    field: path.to_owned(),
+                    message: format!(
+                        "text encoding requires a string field, got {}",
+                        ty.kind_name()
+                    ),
+                });
+            };
+            let Value::Str(text) = value else {
+                return Err(type_error_sample(value, "string", start, path));
+            };
+            let mut bytes = encode_sample_text(text, start, path)?;
+            if u32::try_from(bytes.len()).map_or(true, |len| len > *max_length) {
+                return Err(SchemaEditError::Encode {
+                    offset: start,
+                    field: path.to_owned(),
+                    message: format!(
+                        "string length {} exceeds max_length {max_length}",
+                        bytes.len()
+                    ),
+                });
+            }
+            let transform_emf = matches!(transform, crate::schema::TextTransform::EmfMapString);
+            match length {
+                crate::schema::TextLength::Fixed { length, pad } => {
+                    if bytes.len() > *length as usize {
+                        return Err(SchemaEditError::Encode {
+                            offset: start,
+                            field: path.to_owned(),
+                            message: format!(
+                                "string length {} exceeds fixed field length {length}",
+                                bytes.len()
+                            ),
+                        });
+                    }
+                    let mut field = vec![*pad; *length as usize];
+                    field[..bytes.len()].copy_from_slice(&bytes);
+                    if transform_emf {
+                        sample_map_text_in_place(&mut field);
+                    }
+                    encoder.add_bytes(&field);
+                }
+                crate::schema::TextLength::Prefix { prefix, offset } => {
+                    let stored = i64::try_from(bytes.len())
+                        .ok()
+                        .and_then(|len| len.checked_add(i64::from(*offset)))
+                        .ok_or_else(|| SchemaEditError::Encode {
+                            offset: start,
+                            field: path.to_owned(),
+                            message: "encoded text length overflows".to_owned(),
+                        })?;
+                    if transform_emf {
+                        sample_map_text_in_place(&mut bytes);
+                    }
+                    encoder.add_scalar(scalar_encoding_for_prefix(*prefix), stored, path)?;
+                    encoder.add_bytes(&bytes);
+                }
+            }
+            Ok(())
+        }
+        Encoding::Named { .. } => unreachable!("named encodings resolve above"),
         Encoding::String { length } => {
             let FieldType::String { max_length } = ty else {
                 return Err(SchemaEditError::Encode {

@@ -10,7 +10,7 @@ use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value, refs_to_ids};
-use eostudio_core::schema::{Role, Schema};
+use eostudio_core::schema::{Field, FieldType, Role, Schema};
 use eostudio_core::schema_edit::{SchemaFieldPath, encode_sample};
 
 use super::{
@@ -19,8 +19,8 @@ use super::{
     TAB_LAYOUTS, TAB_SAMPLE, field_group_options, field_ref_display, field_store_options,
     field_table_options, field_type_display, field_type_options, flatten_fields, flatten_layout,
     format_attr_value, format_condition, format_default, format_default_toml, format_field_bounds,
-    format_ref, format_roles, header_role_plain, locate_field, scalar_encoding_plain,
-    stored_layout_label,
+    format_ref, format_roles, header_role_plain, layout_encoding_plain, locate_field,
+    scalar_encoding_plain, stored_layout_label,
 };
 use crate::app_colors::AppColors;
 use crate::msg::{Msg, SchemaMsg};
@@ -701,6 +701,13 @@ pub(super) fn build(
             .text_color(ColorRole::GrayText)
             .bounds(0, 0, 200, 16),
     );
+    let layout_encodings_summary = ui.add(
+        scrolls[TAB_LAYOUTS],
+        label("", false)
+            .word_wrap(true)
+            .text_color(ColorRole::GrayText)
+            .bounds(0, 0, 200, 16),
+    );
     let layout_up_btn = ui.add(
         scrolls[TAB_LAYOUTS],
         Button::new("Up")
@@ -1003,6 +1010,8 @@ pub(super) fn build(
         layout_names: Vec::new(),
         selected_layout: 0,
         layout_summary,
+        layout_encodings_summary,
+        layout_header_field_count: 0,
         layout_grid,
         layout_rows: Vec::new(),
         selected_layout_item: None,
@@ -1055,10 +1064,13 @@ fn init_sample_records(
     let Some(schema) = project.schema(&state.table) else {
         return;
     };
-    let records = sample_records(project, &state.table);
-    for (key, record) in records {
-        let name = record_display_name(schema, &key, &record);
-        let thumb = record_icon(project, &state.table, &record);
+    let entries = sample_entries(schema, project);
+    for (key, record, name) in entries {
+        let thumb = if schema.map.is_some() {
+            None
+        } else {
+            record_icon(project, &state.table, &record)
+        };
         let mut icon = 0;
         if let Some(thumb) = &thumb {
             if let Some(image) = thumbs.and_then(|service| service.request(thumb.clone())) {
@@ -1077,6 +1089,33 @@ fn init_sample_records(
         });
     }
     rebuild_sample_list(ui, state);
+}
+
+fn sample_entries(schema: &Schema, project: &Project) -> Vec<(Key, Record, String)> {
+    if schema.map.is_some() && schema.table == "maps" {
+        let mut keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+        keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        return keys
+            .into_iter()
+            .filter_map(|key| {
+                let map = project.map_documents.get(&key)?;
+                let name = eostudio_core::map_model::map_name(map, schema).to_owned();
+                let name = if name.trim().is_empty() {
+                    key.to_string()
+                } else {
+                    name
+                };
+                Some((key, map.to_record(schema), name))
+            })
+            .collect();
+    }
+    sample_records(project, &schema.table)
+        .into_iter()
+        .map(|(key, record)| {
+            let name = record_display_name(schema, &key, &record);
+            (key, record, name)
+        })
+        .collect()
 }
 
 fn rebuild_sample_list(ui: &mut Ui<Msg>, state: &mut SchemaDoc) {
@@ -1229,6 +1268,76 @@ pub(super) fn refresh_field(
     Some(row_changed)
 }
 
+fn add_stored_path(
+    storage: &mut std::collections::HashMap<String, Vec<String>>,
+    path: &str,
+    label: &str,
+) {
+    let labels = storage.entry(path.to_owned()).or_default();
+    if !labels.iter().any(|seen| seen == label) {
+        labels.push(label.to_owned());
+    }
+}
+
+fn collect_field_paths(field: &Field, prefix: &str, out: &mut Vec<String>) {
+    match &field.ty {
+        FieldType::Struct(fields) => {
+            for child in fields {
+                let path = format!("{prefix}.{}", child.name);
+                out.push(path.clone());
+                collect_field_paths(child, &path, out);
+            }
+        }
+        FieldType::List { item, .. } => {
+            if let FieldType::Struct(fields) = item.as_ref() {
+                for child in fields {
+                    let path = format!("{prefix}.{}", child.name);
+                    out.push(path.clone());
+                    collect_field_paths(child, &path, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn named_encoding_plain(encoding: &eostudio_core::schema::Encoding) -> String {
+    use eostudio_core::schema::{Encoding, TextLength};
+    match encoding {
+        Encoding::Text { length, transform } => {
+            let shape = match length {
+                TextLength::Fixed { length, pad } => {
+                    if *pad == 0 {
+                        format!("fixed text, {length} bytes")
+                    } else {
+                        format!("fixed text, {length} bytes, pad {pad}")
+                    }
+                }
+                TextLength::Prefix { prefix, offset } => {
+                    let prefix = match prefix {
+                        eostudio_core::schema::LengthPrefix::Char => "1-byte length",
+                        eostudio_core::schema::LengthPrefix::Short => "2-byte length",
+                    };
+                    if *offset == 0 {
+                        format!("text, {prefix}")
+                    } else if *offset > 0 {
+                        format!("text, {prefix} +{offset}")
+                    } else {
+                        format!("text, {prefix} {offset}")
+                    }
+                }
+            };
+            let transform = match transform {
+                eostudio_core::schema::TextTransform::EmfMapString => {
+                    ", map text transform".to_owned()
+                }
+            };
+            format!("{shape}{transform}")
+        }
+        other => layout_encoding_plain(other),
+    }
+}
+
 fn field_row_cells(
     schema: &Schema,
     project: &Project,
@@ -1276,15 +1385,32 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     // repeated this scan for every field row.
     let mut storage_by_path: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
+    let document_fields = schema.document_fields();
     for (format, layout) in &schema.layouts {
+        let fields_for_layout: &[Field] =
+            if layout.kind == eostudio_core::schema::LayoutKind::Single {
+                &document_fields
+            } else {
+                &schema.fields
+            };
         let mut layout_rows = Vec::new();
-        flatten_layout(&layout.items, &schema.fields, &[], 0, &mut layout_rows);
+        flatten_layout(&layout.items, fields_for_layout, &[], 0, &mut layout_rows);
         let label = stored_layout_label(format);
         for row in layout_rows {
             if let Some(path) = row.bound_field_path {
-                let labels = storage_by_path.entry(path).or_default();
-                if !labels.contains(&label) {
-                    labels.push(label.clone());
+                add_stored_path(&mut storage_by_path, &path, &label);
+            }
+        }
+        if layout.kind == eostudio_core::schema::LayoutKind::Single {
+            for item in &layout.header.fields {
+                if let Some(name) = &item.field {
+                    let mut prefixes = vec![name.clone()];
+                    if let Some(field) = schema.fields.iter().find(|field| &field.name == name) {
+                        collect_field_paths(field, name, &mut prefixes);
+                    }
+                    for path in prefixes {
+                        add_stored_path(&mut storage_by_path, &path, &label);
+                    }
                 }
             }
         }
@@ -1721,8 +1847,10 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     let format = state.selected_layout_name().map(str::to_owned);
     let Some(layout) = format.as_deref().and_then(|format| schema.layout(format)) else {
         state.layout_rows.clear();
+        state.layout_header_field_count = 0;
         ui[state.layout_grid].set_cells(Vec::<Vec<String>>::new());
         ui[state.layout_summary].set_caption("No layouts");
+        ui[state.layout_encodings_summary].set_caption("");
         if !ui[state.layout_header_magic_edit].text().is_empty()
             && !ui.has_focus(state.layout_header_magic_edit)
         {
@@ -1740,23 +1868,46 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         ui[state.layout_header_magic_edit].set_text(magic);
         ui[state.layout_header_magic_edit].select(0, 0);
     }
-    let header_cells: Vec<Vec<String>> = layout
+    let document_fields = schema.document_fields();
+    let bound_fields: &[eostudio_core::schema::Field] =
+        if layout.kind == eostudio_core::schema::LayoutKind::Single {
+            &document_fields
+        } else {
+            &schema.fields
+        };
+    let mut header_cells: Vec<Vec<String>> = layout
         .header
-        .items
+        .fields
         .iter()
         .map(|item| {
+            let field = item
+                .field
+                .as_deref()
+                .and_then(|name| bound_fields.iter().find(|field| field.name == name));
+            let name = field
+                .map(crate::display::field_label)
+                .or_else(|| item.field.clone())
+                .unwrap_or_default();
             vec![
-                header_role_plain(item.role).to_owned(),
-                scalar_encoding_plain(item.encoding),
-                item.name.clone().unwrap_or_default(),
+                "Header field".to_owned(),
+                layout_encoding_plain(&item.encoding),
+                name,
             ]
         })
         .collect();
+    state.layout_header_field_count = header_cells.len();
+    header_cells.extend(layout.header.items.iter().map(|item| {
+        vec![
+            header_role_plain(item.role).to_owned(),
+            scalar_encoding_plain(item.encoding),
+            item.name.clone().unwrap_or_default(),
+        ]
+    }));
     ui[state.layout_header_grid].set_cells(header_cells);
     ui[state.layout_header_add_btn].set_enabled(true);
     ui[state.layout_header_remove_btn].set_enabled(!layout.header.items.is_empty());
     let mut rows = Vec::new();
-    flatten_layout(&layout.items, &schema.fields, &[], 0, &mut rows);
+    flatten_layout(&layout.items, bound_fields, &[], 0, &mut rows);
     state.layout_rows = rows;
     if let Some(selected) = &state.selected_layout_item
         && !state.layout_rows.iter().any(|meta| &meta.path == selected)
@@ -1835,8 +1986,26 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         }
     }
     let entries = count_phrase(layout.items.len(), "layout entry", "layout entries");
-    let header_entries = count_phrase(layout.header.items.len(), "header entry", "header entries");
+    let header_rows = layout.header.fields.len() + layout.header.items.len();
+    let header_entries = count_phrase(header_rows, "header entry", "header entries");
     ui[state.layout_summary].set_caption(format!("{entries} · {header_entries}"));
+    if layout.encodings.is_empty() {
+        ui[state.layout_encodings_summary].set_caption("");
+    } else {
+        let parts: Vec<String> = layout
+            .encodings
+            .iter()
+            .map(|(name, named)| {
+                format!(
+                    "{}: {}",
+                    crate::display::title_case_label(&name.replace('_', " ")),
+                    named_encoding_plain(&named.encoding)
+                )
+            })
+            .collect();
+        ui[state.layout_encodings_summary]
+            .set_caption(format!("Named encodings — {}", parts.join("; ")));
+    }
     let has_selected = state.selected_layout_item.is_some();
     ui[state.layout_up_btn].set_enabled(has_selected);
     ui[state.layout_down_btn].set_enabled(has_selected);
@@ -1846,9 +2015,12 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
 
 fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, project: &Project) {
     if state.sample_record_rows.is_empty() {
-        for (key, record) in sample_records(project, &state.table) {
-            let name = record_display_name(schema, &key, &record);
-            let thumb = record_icon(project, &state.table, &record);
+        for (key, record, name) in sample_entries(schema, project) {
+            let thumb = if schema.map.is_some() {
+                None
+            } else {
+                record_icon(project, &state.table, &record)
+            };
             state.sample_record_rows.push(SampleRecordRow {
                 key,
                 name,
@@ -1879,6 +2051,18 @@ fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     }
     let layout = state.sample_layout_name().map(str::to_owned);
     let record = state.sample_record.as_ref().and_then(|key| {
+        if schema.map.is_some() && schema.table == "maps" {
+            let lookup = |table: &str, key: &Key| {
+                project
+                    .lock
+                    .table(table)
+                    .and_then(|lock| lock.id_of(key))
+                    .or(Some(1))
+            };
+            let map = project.map_documents.get(key)?;
+            let numeric = map.refs_to_ids(schema, &lookup).ok()?;
+            return Some((key.clone(), numeric.to_record(schema)));
+        }
         if let Some(records) = project.tables.get(&state.table) {
             records
                 .get(key)
@@ -1895,17 +2079,21 @@ fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
     });
     let encoded = match (layout.as_deref(), &record) {
         (Some(layout), Some((_, record))) => {
-            let record_with_ids = refs_to_ids(record, schema, &|table, key| {
-                project
-                    .lock
-                    .table(table)
-                    .and_then(|lock| lock.id_of(key))
-                    .or(Some(1))
-            });
-            match record_with_ids {
-                Ok(record_with_ids) => encode_sample(schema, layout, &record_with_ids)
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
+            if schema.map.is_some() && schema.table == "maps" {
+                encode_sample(schema, layout, record).map_err(|error| error.to_string())
+            } else {
+                let record_with_ids = refs_to_ids(record, schema, &|table, key| {
+                    project
+                        .lock
+                        .table(table)
+                        .and_then(|lock| lock.id_of(key))
+                        .or(Some(1))
+                });
+                match record_with_ids {
+                    Ok(record_with_ids) => encode_sample(schema, layout, &record_with_ids)
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                }
             }
         }
         (None, _) => Err("No layout defined".to_owned()),
@@ -2498,13 +2686,19 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
         (full_w - combo_w - 8).max(60),
         16,
     );
-    let by = 26;
+    let has_encodings = !ui[state.layout_encodings_summary].caption().is_empty();
+    let by = if has_encodings { 46 } else { 26 };
+    if has_encodings {
+        set_bounds!(ui, state.layout_encodings_summary, margin, 25, full_w, 18,);
+    } else {
+        set_bounds!(ui, state.layout_encodings_summary, 0, 0, 1, 1);
+    }
     set_bounds!(ui, state.layout_up_btn, margin, by, 54, 22);
     set_bounds!(ui, state.layout_down_btn, margin + 58, by, 58, 22);
     set_bounds!(ui, state.layout_insert_btn, margin + 120, by, 62, 22);
     set_bounds!(ui, state.layout_remove_btn, margin + 186, by, 72, 22);
 
-    let grid_y = 50;
+    let grid_y = by + 24;
     let total_space = (h - 4 - grid_y - 29).max(140);
     let min_main_h = 220;
     let min_header_h = 114;

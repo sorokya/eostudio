@@ -290,6 +290,11 @@ pub struct SchemaDoc {
     pub layout_names: Vec<String>,
     pub selected_layout: usize,
     pub layout_summary: Handle<Label>,
+    /// Plain summary of the selected layout's named text encodings.
+    pub layout_encodings_summary: Handle<Label>,
+    /// Number of read-only field-bound rows shown above File Footer/Magic
+    /// items in the layout header grid.
+    pub layout_header_field_count: usize,
     pub layout_grid: Handle<Grid<Msg>>,
     pub layout_rows: Vec<LayoutRowMeta>,
     pub selected_layout_item: Option<Vec<usize>>,
@@ -1261,6 +1266,7 @@ pub(crate) fn stored_layout_label(layout: &str) -> String {
     match layout {
         "vanilla" => "Vanilla".to_owned(),
         "deep" => "Deep".to_owned(),
+        "emf" => "Map (EMF)".to_owned(),
         other => crate::display::title_case_label(&other.replace('_', " ")),
     }
 }
@@ -4706,8 +4712,14 @@ fn layout_header_add(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         return;
     };
     let index = schema_doc_mut(app, doc_key)
-        .and_then(|state| ui[state.layout_header_grid].caret())
-        .map(|(row, _)| (row + 1).min(len))
+        .map(|state| {
+            let fields = state.layout_header_field_count;
+            ui[state.layout_header_grid]
+                .caret()
+                .map(|(row, _)| row.saturating_sub(fields) + 1)
+                .unwrap_or(len)
+                .min(len)
+        })
         .unwrap_or(len);
     let item = HeaderItem {
         name: None,
@@ -4742,13 +4754,20 @@ fn layout_header_remove(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
     else {
         return;
     };
-    let Some(index) = schema_doc_mut(app, doc_key)
-        .and_then(|state| ui[state.layout_header_grid].caret())
-        .map(|(row, _)| row)
-    else {
+    let Some((row, fields)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        let fields = state.layout_header_field_count;
+        ui[state.layout_header_grid]
+            .caret()
+            .map(|(row, _)| (row, fields))
+    }) else {
         status::set_message(ui, app.status, "Select a header item to remove");
         return;
     };
+    if row < fields {
+        status::set_message(ui, app.status, "Header fields are edited on the Fields tab");
+        return;
+    }
+    let index = row - fields;
     let command = with_project_command(app, &table, |project, table| {
         SchemaCommand::remove_layout_header_item(project, table, &format, index)
     });
@@ -4784,6 +4803,15 @@ fn layout_header_cell_edit(
     else {
         return;
     };
+    let field_rows = schema_doc_mut(app, doc_key)
+        .map(|state| state.layout_header_field_count)
+        .unwrap_or(0);
+    if row < field_rows {
+        status::set_message(ui, app.status, "Header fields are edited on the Fields tab");
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let row = row - field_rows;
     let Some(mut item) = app
         .open
         .as_ref()
