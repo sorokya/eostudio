@@ -267,7 +267,7 @@ fn ui_strings_have_no_hard_coded_ctrl_outside_ctrl_space() {
 
 #[test]
 fn shortcut_text_names_the_platform_command_key() {
-    let macos = cfg!(target_os = "macos");
+    let macos = bevel::is_macos();
     let command = if macos { "Cmd" } else { "Ctrl" };
     assert_eq!(
         bevel::Shortcut::command('s').to_string(),

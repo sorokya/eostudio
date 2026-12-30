@@ -774,7 +774,7 @@ fn git_panel_hidden_without_repo_and_initialize_repository() {
     );
 
     // Git menu offers Initialize Repository and disables repository commands.
-    h.press_key(BevelKey::Char('g'), Modifiers::ALT);
+    open_main_menu(&mut h, 'g');
     let items = h.menu_items();
     assert!(
         items

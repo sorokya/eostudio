@@ -468,7 +468,7 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
     h.send(Msg::Editor(EditorMsg::FocusChanged {
         new: Some(tree.id()),
     }));
-    h.press_key(InputKey::Char('e'), Modifiers::ALT);
+    open_main_menu(&mut h, 'e');
     let items = h.menu_items();
     assert!(
         items.iter().any(|(caption, _)| {

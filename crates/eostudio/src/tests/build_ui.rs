@@ -893,7 +893,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         assert!(target.server_schema.is_some());
     }
     // The Build menu lists the plain target name.
-    h.press_key(InputKey::Char('b'), Modifiers::ALT);
+    open_main_menu(&mut h, 'b');
     h.paint();
     let menu_items = h.menu_items();
     assert!(

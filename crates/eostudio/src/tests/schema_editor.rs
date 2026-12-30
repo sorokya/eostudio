@@ -1000,7 +1000,7 @@ fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
     );
 
     // The Edit menu names the schema action while the schema document is active.
-    h.press_key(InputKey::Char('e'), Modifiers::ALT);
+    open_main_menu(&mut h, 'e');
     let items = h.menu_items();
     assert!(
         items.iter().any(|(caption, enabled)| {

@@ -2072,7 +2072,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     );
 
     // The View menu toggles the minimap off and the toolbar toggles it back on.
-    h.press_key(InputKey::Char('v'), Modifiers::ALT);
+    open_main_menu(&mut h, 'v');
     h.paint();
     let items = h.menu_items();
     let minimap_item = items
