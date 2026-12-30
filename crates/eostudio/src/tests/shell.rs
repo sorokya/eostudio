@@ -6980,7 +6980,7 @@ fn save_badge_project_sized(
             let output = std::process::Command::new("git")
                 .current_dir(&project_dir)
                 .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_GLOBAL", null_config_path())
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_AUTHOR_NAME", "System Author")
                 .env("GIT_AUTHOR_EMAIL", "system-author@example.test")

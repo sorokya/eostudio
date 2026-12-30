@@ -1563,7 +1563,7 @@ fn run_git(dir: &Path, args: &[&str]) {
         .arg("-C")
         .arg(dir)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", null_config_path())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "EO Studio")
         .env("GIT_AUTHOR_EMAIL", "studio@example.test")

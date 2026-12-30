@@ -1,0 +1,16 @@
+name: Checkout bevel
+description: Clone the sibling bevel repository that EO Studio's Cargo.toml uses as a path dependency, and print its commit.
+
+runs:
+  using: composite
+  steps:
+    - name: Clone bevel master
+      shell: bash
+      run: |
+        set -euo pipefail
+        workspace="${GITHUB_WORKSPACE:-$PWD}"
+        dest="$(dirname "$workspace")/bevel"
+        rm -rf "$dest"
+        git -c core.autocrlf=false clone --depth 1 --branch master \
+          https://github.com/sorokya/bevel.git "$dest"
+        echo "bevel at $dest: $(git -C "$dest" rev-parse HEAD) ($(git -C "$dest" log -1 --format=%s))"

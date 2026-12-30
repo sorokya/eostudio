@@ -19,7 +19,7 @@ fn init_git_env() {
         // SAFETY: app tests only use temporary repositories; isolating git config
         // and author env vars keeps the user's repositories/config untouched.
         unsafe {
-            std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+            std::env::set_var("GIT_CONFIG_GLOBAL", null_config_path());
             std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
             std::env::set_var("GIT_AUTHOR_NAME", "System Author");
             std::env::set_var("GIT_AUTHOR_EMAIL", "system-author@example.test");
@@ -39,7 +39,7 @@ fn git_output(dir: Option<&Path>, args: &[&str]) -> std::process::Output {
     }
     command
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", null_config_path())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "System Author")
         .env("GIT_AUTHOR_EMAIL", "system-author@example.test")

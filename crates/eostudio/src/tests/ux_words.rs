@@ -60,7 +60,7 @@ fn open_app_with_target(
             .arg("-C")
             .arg(&project_dir)
             .args(&args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", null_config_path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "UX Words")
             .env("GIT_AUTHOR_EMAIL", "ux-words@example.test")

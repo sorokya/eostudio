@@ -1,0 +1,168 @@
+name: CI
+
+on:
+  push:
+    branches: [master, 'ci/**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/bevel
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  check:
+    name: Clippy and tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable long paths for Git
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+      - uses: ./.github/actions/bevel
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../bevel -> target
+      - name: Install a software Vulkan driver (lavapipe)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast -- --nocapture 2>&1 | tee test-output.log
+      - name: Test summary and skipped tests
+        if: always()
+        shell: bash
+        run: |
+          if [ -f test-output.log ]; then
+            echo "Test results:"
+            grep -aE '^test result:' test-output.log || true
+            skipped=$(grep -ac '^skipping' test-output.log || true)
+            echo "$skipped tests skipped: no game data or optional tools"
+          fi
+      - name: Show failed tests
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f test-output.log ]; then
+            awk '/^failures:$/ { show = 1 } show' test-output.log | tail -200 || true
+          fi
+      - name: Upload test log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-log-${{ matrix.os }}
+          path: test-output.log
+          if-no-files-found: ignore
+
+  render:
+    name: Renderer (gpu feature)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/bevel
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../bevel -> target
+      - name: Install a software Vulkan driver (lavapipe)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Clippy (gpu feature)
+        run: cargo clippy -p eostudio-render --features gpu --all-targets --locked -- -D warnings
+      - name: Tests (gpu feature)
+        run: cargo test -p eostudio-render --features gpu --locked --no-fail-fast
+
+  wasm:
+    name: WASM build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/bevel
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../bevel -> target
+      - name: Build the wasm-clean crates
+        run: |
+          cargo build --locked --target wasm32-unknown-unknown \
+            -p eostudio-render -p eostudio-core -p eostudio-egf \
+            -p eostudio-formats -p eostudio-quest
+
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/bevel
+      - name: Read rust-version from Cargo.toml
+        id: msrv
+        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../bevel -> target
+      - run: cargo check --workspace --locked
+
+  release-build:
+    name: Release build warnings
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/bevel
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../bevel -> target
+      - name: Build both release binaries
+        run: cargo build --release --locked -p eostudio -p eostudio-cli
