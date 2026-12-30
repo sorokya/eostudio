@@ -1733,8 +1733,9 @@ fn report_left_out_records(project: &Project, allow_errors: bool) -> Result<()> 
         println!("  {path}");
     }
     if !allow_errors {
+        let verb = if count == 1 { "was" } else { "were" };
         bail!(
-            "{count} {noun} couldn't be read and were left out; pass --allow-errors to export without them"
+            "{count} {noun} couldn't be read and {verb} left out; pass --allow-errors to export without them"
         );
     }
     Ok(())

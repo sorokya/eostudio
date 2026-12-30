@@ -396,6 +396,9 @@ pub fn built_in_file_clash(table: &str, file: &str) -> Option<String> {
     ) {
         return Some("a built-in data file".to_owned());
     }
+    if matches!(lower.as_str(), "eostudio.toml" | "ids.lock.toml") {
+        return Some("a built-in project file".to_owned());
+    }
     for entry in legacy_files() {
         if entry.table != table && entry.matches_path(&normalized).is_some() {
             return Some(format!("the built-in `{}` file", entry.table));

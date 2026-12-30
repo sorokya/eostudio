@@ -554,6 +554,11 @@ fn r12_custom_pets_dialog_fields_validation_and_remove_undo() {
     h.click_widget(ok);
     h.paint();
     assert!(h.app().new_record_type_dialog.is_some());
+    let error = h.app().new_record_type_dialog.as_ref().unwrap().error;
+    assert_eq!(
+        h.ui()[error].caption(),
+        "This file clashes with the built-in Items file."
+    );
     assert!(
         status_message_text(&mut h).contains("built-in")
             || status_message_text(&mut h).contains("clashes"),

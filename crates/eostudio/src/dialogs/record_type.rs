@@ -499,6 +499,19 @@ fn simple_layout(table: &str, stored_id: bool) -> Layout {
     }
 }
 
+fn built_in_clash_label(project: &Project, description: &str) -> String {
+    description
+        .strip_prefix("the built-in `")
+        .and_then(|rest| rest.strip_suffix("` file"))
+        .map(|table| {
+            format!(
+                "the built-in {} file",
+                crate::display::table_title_in(Some(project), table)
+            )
+        })
+        .unwrap_or_else(|| description.to_owned())
+}
+
 /// Builds the schema and canonical source for a new record type.
 pub fn build_record_type_schema(
     project: &Project,
@@ -506,6 +519,7 @@ pub fn build_record_type_schema(
 ) -> Result<(Schema, String), String> {
     eostudio_core::schema::validate_file_path(&data.file)?;
     if let Some(with) = eostudio_core::schema::built_in_file_clash(&data.table, &data.file) {
+        let with = built_in_clash_label(project, &with);
         return Err(format!("This file clashes with {with}."));
     }
     if project.schemas.contains_key(&data.table) || project.tables.contains_key(&data.table) {

@@ -1468,6 +1468,15 @@ fn cli_export_reports_unreadable_records_and_allow_errors_writes_all_formats() {
             text.contains("left out: 1 record"),
             "{format} reports the count:\n{text}"
         );
+        let errors = stderr(&output);
+        assert!(
+            errors.contains("1 record couldn't be read and was left out"),
+            "{format} uses singular wording:\n{errors}"
+        );
+        assert!(
+            !errors.contains("were left out"),
+            "{format} must not use plural wording for one record:\n{errors}"
+        );
         assert!(
             text.contains("pets/rex.toml"),
             "{format} names the unreadable file:\n{text}"

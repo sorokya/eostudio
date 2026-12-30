@@ -3826,6 +3826,8 @@ fn schema_file_validation_reports_line_column_and_rejects_unsafe_and_built_in_pa
         ("C:/pub/pets.epf", "drive"),
         ("pub/CON.txt", "Windows device"),
         ("pub/dat001.eif", "built-in"),
+        ("eostudio.toml", "project file"),
+        ("ids.lock.toml", "project file"),
         ("maps/00001.emf", "map files"),
         ("quests/00001.txt", "quest files"),
     ] {
