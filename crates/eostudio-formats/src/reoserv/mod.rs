@@ -238,7 +238,7 @@ fn parse_ron_arenas_value(
             .field("enabled")
             .map(|value| match value {
                 RonValue::Bool(value) => *value,
-                _ => value.as_i64().map_or(true, |number| number != 0),
+                _ => value.as_i64() != Some(0),
             })
             .unwrap_or(true);
         out.push(ArenaSpec {
@@ -337,7 +337,7 @@ fn parse_toml_arenas(path: &str, bytes: &[u8]) -> Result<Vec<ArenaSpec>, Reoserv
             .get("enabled")
             .map(|value| match value {
                 toml::Value::Boolean(value) => *value,
-                other => toml_value_i64(other).map_or(true, |number| number != 0),
+                other => toml_value_i64(other) != Some(0),
             })
             .unwrap_or(true);
         let spawns = arena

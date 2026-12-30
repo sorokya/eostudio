@@ -1723,7 +1723,7 @@ pub fn detect_with(input: &[InputFile], project: Option<&Project>) -> Discovery 
 
 /// Offers the original server's five built-in arenas as one row, unchecked by
 /// default, when a vanilla server folder has no arena file of its own.
-fn add_builtin_arenas_row(discovery: &mut Discovery, files: &[DetectedFile]) {
+pub fn add_builtin_arenas_row(discovery: &mut Discovery, files: &[DetectedFile]) {
     if discovery.rows.iter().any(|row| {
         row.id == DataSetId::Table("arenas".to_owned()) || row.id == DataSetId::BuiltinArenas
     }) {

@@ -238,3 +238,103 @@ fn arena_time_helpers_round_trip_all_three_formats() {
     assert_eq!(arenas::seconds_text(2250), "140.625");
     assert_eq!(arenas::eaf_time_to_ticks(90), 2250);
 }
+
+#[test]
+fn builtin_arenas_import_the_five_original_maps_and_export_to_reoserv() {
+    let mut project = Project::from_preset("0.3.x", "Built-in Arenas").expect("preset");
+    for (map_id, key, name) in [
+        (46, "pvp_main_arena", "PvP Main Arena"),
+        (137, "pvp_room_1", "PvP Room #1"),
+        (138, "pvp_room_2", "PvP Room #2"),
+        (183, "small_arena_1", "Small Arena #1"),
+        (184, "small_arena_2", "Small Arena #2"),
+    ] {
+        add_map(&mut project, key, name, map_id, 40, 50);
+    }
+    let mut conflicts = eostudio_formats::ConflictCounts::default();
+    let mut warnings = Vec::new();
+    let mut losses = eostudio_formats::loss::LossReport::new("test", "builtin arenas", "project");
+    let count = arenas::import_builtin_arenas(
+        &mut project,
+        eostudio_formats::ConflictPolicy::Skip,
+        &mut conflicts,
+        &mut warnings,
+        &mut losses,
+    );
+    assert_eq!(count, 5, "five original arenas");
+    assert_eq!(project.tables["arenas"].len(), 5);
+    let by_map: std::collections::BTreeMap<i64, usize> = arenas::project_arenas(&project)
+        .into_iter()
+        .map(|(_, map_id, spec)| (map_id, spec.places.len()))
+        .collect();
+    assert_eq!(
+        by_map,
+        [(46, 8), (137, 2), (138, 2), (183, 5), (184, 5)]
+            .into_iter()
+            .collect()
+    );
+    let exported = eostudio_formats::reoserv::export(&mut project).expect("reoserv export");
+    let ron = exported
+        .files
+        .iter()
+        .find(|file| file.path == "config/Arenas.ron")
+        .expect("Arenas.ron");
+    let text = String::from_utf8(ron.bytes.clone()).expect("utf8");
+    for map_id in [46, 137, 138, 183, 184] {
+        assert!(text.contains(&format!("map: {map_id},")), "{text}");
+    }
+}
+
+#[test]
+fn import_flow_offers_builtin_arenas_for_a_vanilla_server_folder() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping built-in arena detection test: test data is missing");
+        return;
+    };
+    let map = std::fs::read(server.join("maps/00001.emf")).expect("map bytes");
+    let input = eostudio_formats::import_flow::InputFile {
+        path: server.join("maps/00001.emf").to_string_lossy().into_owned(),
+        relative: "maps/00001.emf".to_owned(),
+        origin: server.to_string_lossy().into_owned(),
+        bytes: map,
+        modified: None,
+    };
+    let discovery = eostudio_formats::import_flow::detect(&[input]);
+    let row = discovery
+        .rows
+        .iter()
+        .find(|row| row.id == eostudio_formats::import_flow::DataSetId::BuiltinArenas)
+        .expect("built-in arenas row");
+    assert_eq!(row.label, "Arenas built into the original server");
+    assert_eq!(
+        row.format,
+        eostudio_formats::import_flow::DetectedFormat::BuiltinArenas
+    );
+    assert!(row.selectable(), "built-in arenas row can be selected");
+
+    // A REOSERV Arenas.ron is detected as the arenas table instead.
+    let ron = eostudio_formats::import_flow::InputFile {
+        path: "/tmp/reoserv/config/Arenas.ron".to_owned(),
+        relative: "config/Arenas.ron".to_owned(),
+        origin: "/tmp/reoserv".to_owned(),
+        bytes: b"( arenas: [] )\n".to_vec(),
+        modified: None,
+    };
+    let discovery = eostudio_formats::import_flow::detect(&[ron]);
+    let row = discovery
+        .rows
+        .iter()
+        .find(|row| row.id == eostudio_formats::import_flow::DataSetId::Table("arenas".to_owned()))
+        .expect("reoserv arenas row");
+    assert_eq!(
+        row.format,
+        eostudio_formats::import_flow::DetectedFormat::ReoservData
+    );
+    assert!(
+        !discovery
+            .rows
+            .iter()
+            .any(|row| row.id == eostudio_formats::import_flow::DataSetId::BuiltinArenas),
+        "no built-in row when the folder has its own arena file"
+    );
+}

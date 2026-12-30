@@ -661,6 +661,7 @@ pub fn project_arenas(project: &Project) -> Vec<(Key, i64, ArenaSpec)> {
 }
 
 /// Writes newly imported arena records with conflict handling.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_arena_import(
     project: &mut Project,
     imported: Vec<(i64, ArenaSpec)>,
@@ -698,7 +699,7 @@ pub(crate) fn apply_arena_import(
                 LossAction::Normalised,
                 loss_label,
                 TABLE,
-                &map_id.to_string(),
+                map_id.to_string(),
                 "time",
                 format!(
                     "time between rounds {} s does not fit the original server's arena file; {} s is stored",
@@ -720,7 +721,7 @@ pub(crate) fn apply_arena_import(
                 LossAction::Dropped,
                 loss_label,
                 TABLE,
-                &map_id.to_string(),
+                map_id.to_string(),
                 "places",
                 format!(
                     "the arena has {} places; the {dropped} after the first {MAX_PLACES} are left out",

@@ -4366,6 +4366,7 @@ impl<'a> Validator<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_scalar(
         &mut self,
         encoding: ScalarEncoding,
