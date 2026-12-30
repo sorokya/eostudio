@@ -22,7 +22,7 @@ fn open_fixture(label: &str) -> Option<(TempDir, TestHooks, Harness<App>, Key)> 
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     m47_v1_open_map(&mut h, &map_key);
-    h.render();
+    h.paint();
     Some((temp, hooks, h, map_key))
 }
 
@@ -31,7 +31,7 @@ fn send_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
         doc: doc.clone(),
         edit,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn send_layer(h: &mut Harness<App>, doc: &DocKey, layer: LayerId) {
@@ -63,7 +63,7 @@ fn center_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) -> (Point, 
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    h.render();
+    h.paint();
     let map = map_doc_at(h, doc);
     let rect = h.widget_rect(map.viewport).expect("map viewport");
     let (sx, sy) = map.tile_screen_point(tile);
@@ -77,7 +77,7 @@ fn click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         "tile {tile:?} visible at {point:?} in {rect:?}"
     );
     h.click(point);
-    h.render();
+    h.paint();
 }
 
 fn create_small_map(h: &mut Harness<App>, existing_doc: &DocKey, width: i32, height: i32) -> Key {
@@ -92,9 +92,9 @@ fn create_small_map(h: &mut Harness<App>, existing_doc: &DocKey, width: i32, hei
         command,
         coalesce: false,
     }));
-    h.render();
+    h.paint();
     m47_v1_open_map(h, &key);
-    h.render();
+    h.paint();
     key
 }
 
@@ -745,7 +745,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
     let (point, rect) = center_tile(&mut h, &doc, tile);
     assert!(point.x >= rect.x && point.x < rect.right());
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     let items = h.menu_items();
     let captions: Vec<&str> = items.iter().map(|(caption, _)| caption.as_str()).collect();
     for expected in [
@@ -782,7 +782,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
     // Copy Ground loads the graphic and activates the layer.
     send_layer(&mut h, &doc, LayerId::Grid(grid.key.clone()));
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Copy Ground");
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
@@ -795,7 +795,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
 
     // Copy Objects.
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Copy Objects");
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
@@ -809,7 +809,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
     // Copy Specs loads the spec value.
     send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Copy Specs");
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
@@ -819,7 +819,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
 
     // Copy Warps loads the whole warp record into the stamp.
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Copy Warps");
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
@@ -845,7 +845,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
 
     // Copy NPC Spawns loads the whole stack (D31).
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Copy NPC Spawns");
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
@@ -906,7 +906,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
 
     // Copy Item Spawns and Signs.
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Copy Item Spawns");
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
@@ -924,7 +924,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
     );
 
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Copy Signs");
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
@@ -949,7 +949,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
     h.mouse_button(MouseButton::Right, true);
     h.pointer_move(Point::new(drag_point.x + 30, drag_point.y + 8));
     h.mouse_button(MouseButton::Right, false);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.menu_items().is_empty(),
         "right-drag opens no context menu"
@@ -958,7 +958,7 @@ fn m7_b2_context_menu_copies_each_layer_and_follows_warp() {
     // Follow warp opens/centres the destination map.
     let (point, _) = center_tile(&mut h, &doc, tile);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     choose_menu_item(&mut h, "Follow warp");
     let base_state = map_doc_at(&h, &base_doc);
     assert_eq!(
@@ -978,7 +978,7 @@ fn choose_menu_item(h: &mut Harness<App>, needle: &str) {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -1026,12 +1026,12 @@ fn m7_b2_preview_and_context_menu_screenshots() {
     let (point, rect) = center_tile(&mut h, &doc, center);
     assert!(point.x >= rect.x && point.x < rect.right());
     h.pointer_move(point);
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m7-b2-brush-preview-wall.png");
 
     send_tool(&mut h, &doc, Tool::Eraser);
     h.pointer_move(Point::new(point.x + 1, point.y));
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m7-b2-eraser-preview.png");
 }
 
@@ -1063,7 +1063,7 @@ fn fb5_maps_blank_ground_hover_preview_draws_background_tile_and_cursor() {
         },
         coalesce: false,
     }));
-    h.render();
+    h.paint();
     send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     send_edit(
         &mut h,
@@ -1084,7 +1084,7 @@ fn fb5_maps_blank_ground_hover_preview_draws_background_tile_and_cursor() {
     let tile = (3, 3);
     let (point, _) = center_tile(&mut h, &doc, tile);
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "fb5-maps-blank-ground-hover.png");
     let map = project_map(&h, &small_key);
     let state = map_doc_at(&h, &doc);

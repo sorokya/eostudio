@@ -142,7 +142,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
     } && undo_steps < 20
     {
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         undo_steps += 1;
     }
     assert_eq!(
@@ -155,7 +155,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
     assert!(undo_steps > 1, "typing is undone by words, not one session");
     for _ in 0..undo_steps {
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
     }
     {
         let open = h.app().open.as_ref().unwrap();
@@ -206,9 +206,9 @@ fn formulas_document_edit_error_fix_undo_and_save() {
     h.focus_widget(expr_edit);
     h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("1 2");
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let after_word_undo = h
         .app()
         .open
@@ -228,7 +228,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
 
     // The Tools menu keeps Options and has no simulator entry.
     h.press_key(InputKey::Char('t'), Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     let tools: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -246,7 +246,7 @@ fn formulas_document_edit_error_fix_undo_and_save() {
     );
     save_app_screenshot(&mut h, "fb5-nosim-tools-menu.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "fb5-nosim-formulas.png");
 }
 
@@ -271,11 +271,11 @@ fn fb5_nosim_formulas_layout_screenshots() {
         );
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("fb5-nosim-formulas-{width}x{height}.png"));
     }
 }
@@ -308,11 +308,11 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
         );
         let form = h.app().form;
         h.ui().set_form_size(form, width, height);
-        let _ = h.render();
+        h.paint();
         let doc = DocKey::Formulas;
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let hit_rate = h
             .app()
             .documents
@@ -330,8 +330,8 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             doc: doc.clone(),
             row: hit_rate,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let state = h
             .app()
             .documents
@@ -485,7 +485,7 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             row: 0,
             text: "not a number".into(),
         }));
-        let _ = h.render();
+        h.paint();
         assert!(
             h.ui()[expression_edit].is_visible(),
             "{label}: expression remains visible"
@@ -496,7 +496,7 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             "{label}: plain sample error: {error}"
         );
         h.click_widget(reset_samples_button);
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             h.ui()[result_label].caption(),
             original_result,
@@ -524,10 +524,10 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             doc: doc.clone(),
             text: "1".into(),
         }));
-        let _ = h.render();
+        h.paint();
         assert_eq!(h.ui()[result_label].caption(), "Result: 1");
         h.click_widget(reset_button);
-        let _ = h.render();
+        h.paint();
         assert!(
             h.ui()[expression_edit].text().contains("target_evade"),
             "{label}: Reset Formula to Default restores the default expression"
@@ -558,8 +558,8 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     h.ui().set_form_size(form, 1100, 760);
     let doc = DocKey::Formulas;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let hit_rate = h
         .app()
         .documents
@@ -576,7 +576,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         doc: doc.clone(),
         row: hit_rate,
     }));
-    let _ = h.render();
+    h.paint();
     let expr_edit = h
         .app()
         .documents
@@ -595,7 +595,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("acc");
     h.press_key(InputKey::Char(' '), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[expr_edit].completion_open(),
         "completion opens on Ctrl+Space"
@@ -606,7 +606,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         "typing the start of a variable completes it"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[expr_edit].text().starts_with("accuracy"),
         "completion inserts the variable: {:?}",
@@ -631,7 +631,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         name: "level".to_owned(),
         function: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[expr_edit].text().contains("level"),
         "a clicked catalog name inserts into the expression"
@@ -641,7 +641,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     h.focus_widget(expr_edit);
     h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("accuracy + nope");
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui()[expr_edit].decorations().is_empty(),
         "the unknown name is squiggled while typing"
@@ -682,7 +682,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         .position(|row| row.problem.message.contains("nope"))
         .expect("problem row");
     h.send(Msg::Problems(ProblemsMsg::Activate(row)));
-    let _ = h.render();
+    h.paint();
     let selected = h
         .app()
         .documents
@@ -713,7 +713,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         doc: doc.clone(),
         text: "1".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[levels_grid].rows() > 2, "level comparison has rows");
     let changed_row = (0..h.ui()[levels_grid].rows())
         .find(|row| h.ui()[levels_grid].cell(*row, 1) != h.ui()[levels_grid].cell(*row, 2));
@@ -731,7 +731,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         doc: doc.clone(),
         text: "1 + nope".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let result_label = h
         .app()
         .documents
@@ -814,8 +814,8 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
     h.ui().set_form_size(form, 1024, 768);
     let doc = DocKey::Formulas;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let catalog_list = {
         let formula = h
             .app()
@@ -843,7 +843,7 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
             doc: doc.clone(),
             row,
         }));
-        let _ = h.render();
+        h.paint();
     };
 
     // The selected formula's received variables are listed first.
@@ -868,7 +868,7 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
     // Selecting a line shows its whole meaning in the status bar.
     h.focus_widget(catalog_list);
     h.press_key(InputKey::Down, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let status_handle = h.app().status;
     let status = h.ui()[status_handle]
         .text(crate::shell::status::MESSAGE)
@@ -884,7 +884,7 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
         doc: doc.clone(),
         text: "npc_armor".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(300));
     let deadline = Instant::now() + Duration::from_secs(10);
     while !h

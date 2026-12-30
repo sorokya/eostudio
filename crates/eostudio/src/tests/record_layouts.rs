@@ -67,8 +67,8 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                 key: key.clone(),
             };
             h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             let captions = {
                 let editor = h
                     .app()
@@ -262,7 +262,7 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                 };
                 focus_with_tab(&mut h, name_widget);
                 h.ui()[scroll].scroll_to(Point::new(0, 0));
-                let _ = h.render();
+                h.paint();
                 if width == 1100 {
                     save_app_screenshot(&mut h, "m46-r1-item-1100.png");
                 } else if width == 900 {
@@ -280,7 +280,7 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                     .expect("NPC editor")
                     .scroll;
                 h.ui()[scroll].scroll_to(Point::new(0, 0));
-                let _ = h.render();
+                h.paint();
                 save_app_screenshot(&mut h, "m46-r1-npc-900.png");
             }
         }
@@ -398,8 +398,8 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             key: key.clone(),
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = h
             .app()
             .documents
@@ -483,7 +483,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         key: npc_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (boss_combo, boss_note) = {
         let editor = h
             .app()
@@ -529,7 +529,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     assert_eq!(boss_before, Some(Value::Int(3)));
     // An unrelated repaint/refresh keeps value 3 byte-identically.
     for _ in 0..3 {
-        h.render();
+        h.paint();
     }
     assert_eq!(
         h.app()
@@ -546,7 +546,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         path: FieldPath::new("boss"),
         value: 1,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -616,11 +616,11 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     save_app_screenshot(&mut h, "m47-u1-item-general.png");
     h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
-    let _ = h.render();
+    h.paint();
     {
         let scroll = h
             .app()
@@ -632,16 +632,16 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .scroll;
         h.ui()[scroll].scroll_to(Point::new(0, 0));
     }
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     save_app_screenshot(&mut h, "m47-u1-npc-general.png");
     let spell_doc = DocKey::Record {
         table: "spells".to_owned(),
         key: spell_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let spell_effect_key = scan_spell_with_effect(&project, &source);
     if let Some(effect_key) = spell_effect_key {
         let doc = DocKey::Record {
@@ -649,8 +649,8 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             key: effect_key,
         };
         h.send(Msg::Document(DocumentMsg::Open(doc)));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, "m47-u1-spell-general.png");
     } else {
         save_app_screenshot(&mut h, "m47-u1-spell-general.png");
@@ -660,8 +660,8 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         key: class_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(class_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     save_app_screenshot(&mut h, "m47-u1-class.png");
 
     // 5. Shops: one untabbed page with Trades and Crafts lists; the craft
@@ -671,14 +671,14 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         key: shop_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::SectionTab {
         doc: shop_doc.clone(),
         tab: 0,
         section: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (shop_scroll, trades_grid, crafts_grid, crafts_columns) = {
         let editor = h
             .app()
@@ -748,7 +748,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     }
     h.ui()[shop_scroll].scroll_to(Point::new(0, 0));
     assert_eq!(h.ui()[shop_scroll].position().y, 0);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m47-u1-shop.png");
 
     // 6. Inn: one page with Spawn, Sleep, Alternate Spawn, Questions and a map link.
@@ -757,8 +757,8 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         key: inn_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (inn_scroll, map_link, map_key) = {
         let editor = h
             .app()
@@ -809,11 +809,11 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         "inn fields are readable: {inn_readability:#?}"
     );
     h.ui()[inn_scroll].scroll_to(Point::new(0, 0));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m47-u1-inn.png");
     if let Some(map_key) = map_key {
         h.click_widget(map_link);
-        let _ = h.render();
+        h.paint();
         assert!(
             h.app()
                 .documents
@@ -829,8 +829,8 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         key: master_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(master_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let _ = u1_assert_skill_master_layout(&mut h, &master_doc, "1100x720");
     let master_row = {
         let editor = h
@@ -875,7 +875,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         grid
     };
     let _ = grid_row;
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m47-u1-skill-master.png");
     // Selecting another skill row updates the detail pane to that row.
     let skill_rows = project
@@ -909,7 +909,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             path: FieldPath::new("skills"),
             row: 1,
         }));
-        let _ = h.render();
+        h.paint();
         let (selected, price_value) = {
             let editor = h
                 .app()
@@ -953,16 +953,16 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             path: FieldPath::new("skills"),
             row: master_row,
         }));
-        let _ = h.render();
+        h.paint();
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 900, 700);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let _ = u1_assert_skill_master_layout(&mut h, &master_doc, "900x700");
     h.ui().set_form_size(main_form, 1100, 720);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // 8. Required-spells modal edits four slots with pickers and undoes in one step.
     let requires_before = {
@@ -994,8 +994,8 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         })
         .expect("Required spells button");
     h.click_widget(requires_button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let modal = {
         let editor = h
             .app()
@@ -1036,14 +1036,14 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             row,
             checked,
         }));
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             h.ui()[modal.list].item(row).is_checked(),
             Some(true),
             "modal row {row} can be checked"
         );
     }
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m47-u1-required-spells-modal.png");
     // The record is unchanged until OK.
     let during = {
@@ -1064,7 +1064,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         doc: master_doc.clone(),
         result: bevel::ModalResult::Ok,
     }));
-    let _ = h.render();
+    h.paint();
     let after_ok = {
         let open = h.app().open.as_ref().expect("project");
         let target = RecordRef::new("skill_masters", master_key.clone());
@@ -1118,7 +1118,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     );
     // One undo restores all slots.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let after_undo = {
         let open = h.app().open.as_ref().expect("project");
         let target = RecordRef::new("skill_masters", master_key.clone());
@@ -1188,8 +1188,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     );
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let project = h.app().open.as_ref().expect("open project").project.clone();
     let source = h.app().bitmaps.clone().expect("bitmap source");
     let spell_key = scan_spell_with_effect(&project, &source)
@@ -1203,10 +1203,10 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &item_doc, "General");
-    let _ = h.render();
+    h.paint();
     let item_editor = w2_editor(&h, &item_doc);
     let item_violations = item_editor.layout_violations(h.ui(), 4);
     assert!(
@@ -1296,19 +1296,19 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     );
     let _ = graphic_editor;
     h.click_widget(graphic_button);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().gfx_picker.is_some(),
         "graphic button opens the gfx picker"
     );
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &item_doc);
     save_app_screenshot(&mut h, "m47-w2-item-general.png");
     select_doc_tab(&mut h, &item_doc, "Stats");
     w2_scroll_top(&mut h, &item_doc);
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m47-w2-item-stats.png");
 
     // 2. NPC General: compact header/preview, collapsible help strip,
@@ -1319,8 +1319,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &npc_doc, "General");
     w2_scroll_top(&mut h, &npc_doc);
     let npc_editor = w2_editor(&h, &npc_doc);
@@ -1355,7 +1355,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         "expanded help shows body"
     );
     h.click_widget(npc_editor.help_toggle);
-    let _ = h.render();
+    h.paint();
     let npc_collapsed = w2_editor(&h, &npc_doc);
     assert!(!npc_collapsed.help_expanded.get(), "help collapses");
     let collapsed_rect = h
@@ -1370,7 +1370,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         "collapsed help hides body"
     );
     h.click_widget(npc_collapsed.help_toggle);
-    let _ = h.render();
+    h.paint();
     let npc_editor = w2_editor(&h, &npc_doc);
     assert!(npc_editor.help_expanded.get(), "help expands again");
     let references_panel = npc_editor.references.panel;
@@ -1390,8 +1390,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     save_app_screenshot(&mut h, "m47-w2-npc-general.png");
 
     select_doc_tab(&mut h, &npc_doc, "Drops");
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let npc_editor = w2_editor(&h, &npc_doc);
     let drops_grid = npc_editor
         .grids
@@ -1425,8 +1425,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     select_doc_tab(&mut h, &spell_doc, "General");
     w2_scroll_top(&mut h, &spell_doc);
     let spell_editor = w2_editor(&h, &spell_doc);
@@ -1526,8 +1526,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(class_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let class_editor = w2_editor(&h, &class_doc);
     let (stat_combo, stat_labels) = match class_editor.fields.get(&FieldPath::new("stat_group")) {
         Some(FieldBinding::Choice { widget, labels }) => (*widget, labels.clone()),
@@ -1545,10 +1545,10 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         path: FieldPath::new("stat_group"),
         value: 2,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[stat_combo].text(), "Magic");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // 5. Inn: compact numeric boxes and ref link text no longer overlapping
     // its icon or the grey id.
@@ -1558,8 +1558,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let inn_editor = w2_editor(&h, &inn_doc);
     let inn_violations = inn_editor.layout_violations(h.ui(), 4);
     assert!(
@@ -1615,8 +1615,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_scroll_top(&mut h, &shop_doc);
     let shop_editor = w2_editor(&h, &shop_doc);
     let shop_violations = shop_editor.layout_violations(h.ui(), 4);
@@ -1640,8 +1640,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     };
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(master_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     if let Some(skills_grid) = w2_editor(&h, &master_doc)
         .grids
         .get(&FieldPath::new("skills"))
@@ -1654,8 +1654,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         path: FieldPath::new("skills"),
         row: master_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let master_editor = w2_editor(&h, &master_doc);
     let skill_path = FieldPath::new(format!("skills[{master_row}].skill_id"));
     if let Some(FieldBinding::Ref { field: skill_ref }) = master_editor.fields.get(&skill_path) {
@@ -1693,14 +1693,14 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     // rows show the map name.
     w2_close_all(&mut h);
     h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::Ref(RefMsg::OpenPicker {
         doc: inn_doc.clone(),
         path: FieldPath::new("spawn_map"),
         filter: None,
     }));
-    let _ = h.render();
+    h.paint();
     let pick = h.app().ref_ui.picker.pick_list();
     assert!(h.ui()[pick].is_open(), "map ref picker opens");
     let entries = h
@@ -1757,7 +1757,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     }
     save_app_screenshot(&mut h, "m47-w2-ref-picker.png");
     h.send(Msg::Ref(RefMsg::Cancelled));
-    let _ = h.render();
+    h.paint();
 
     // 9. 900x700: item and NPC previews stack under the Record group rule.
     drop(h);
@@ -1771,11 +1771,11 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     }
     let small_form = small.app().form;
     small.ui().set_form_size(small_form, 900, 700);
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     small.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     select_doc_tab(&mut small, &item_doc, "General");
     w2_settle_thumbs(&mut small);
     w2_scroll_top(&mut small, &item_doc);
@@ -1800,12 +1800,12 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         small_readability.is_empty(),
         "900 item readability violations: {small_readability:#?}"
     );
-    let _ = small.render();
+    small.paint();
     save_app_screenshot(&mut small, "m47-w2-item-900.png");
     w2_close_all(&mut small);
     small.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    let _ = small.render();
-    let _ = small.render();
+    small.paint();
+    small.paint();
     select_doc_tab(&mut small, &npc_doc, "General");
     w2_scroll_top(&mut small, &npc_doc);
     let npc_small = w2_editor(&small, &npc_doc);
@@ -1819,7 +1819,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         small_npc_record.y >= small_npc_preview.bottom(),
         "at 900 px the NPC Record group stacks under the preview: {small_npc_record:?} vs {small_npc_preview:?}"
     );
-    let _ = small.render();
+    small.paint();
     save_app_screenshot(&mut small, "m47-w2-npc-900.png");
     drop(small);
 }

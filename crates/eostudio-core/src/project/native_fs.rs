@@ -10,9 +10,11 @@
 //! target, so the replace retries a few times before failing with a clear
 //! message.
 
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -23,6 +25,12 @@ use super::fs::{DirEntry, Fs, FsError, TEMP_FILE_PREFIX};
 pub struct NativeFs;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Tests enabled by the app's dev-dependency skip the per-file fsync; release
+/// builds never enable the feature.
+fn sync_enabled() -> bool {
+    !cfg!(feature = "test-no-sync")
+}
 
 fn map_error(path: &str, error: std::io::Error) -> FsError {
     match error.kind() {
@@ -116,8 +124,9 @@ fn write_atomic(path: &str, bytes: &[u8], sync: bool) -> Result<(), FsError> {
         file.write_all(bytes)?;
         file.flush()?;
         // Normal saves ask the OS to commit the bytes before the rename makes
-        // the new file visible. Bulk writes skip the per-file fsync.
-        if sync {
+        // the new file visible. Bulk writes and test builds skip the per-file
+        // fsync.
+        if sync && sync_enabled() {
             file.sync_all()?;
         }
         Ok(())
@@ -140,6 +149,17 @@ fn write_atomic(path: &str, bytes: &[u8], sync: bool) -> Result<(), FsError> {
         return Err(error);
     }
     Ok(())
+}
+
+fn write_error(path: &str, error: std::io::Error) -> FsError {
+    map_error(
+        path,
+        std::io::Error::new(error.kind(), format!("writing a temporary file: {error}")),
+    )
+}
+
+fn sync_file(path: &Path) -> std::io::Result<()> {
+    OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
 impl Fs for NativeFs {
@@ -167,6 +187,129 @@ impl Fs for NativeFs {
             }
             Err(error) => Err(map_error(path, error)),
         }
+    }
+
+    fn write_many(&self, writes: &[(&str, &[u8])]) -> Vec<Result<(), FsError>> {
+        struct Pending {
+            index: usize,
+            path: String,
+            target: PathBuf,
+            temp: PathBuf,
+        }
+
+        let mut results: Vec<Result<(), FsError>> = vec![Ok(()); writes.len()];
+        let mut pending = Vec::new();
+        // Create every temporary file first. No target is touched until its
+        // complete temporary file has been flushed and synced.
+        for (index, (path, bytes)) in writes.iter().enumerate() {
+            let target = resolve_write_target(Path::new(path));
+            let temp = temp_path(&target);
+            let written = (|| -> std::io::Result<()> {
+                let mut options = OpenOptions::new();
+                options.write(true).create_new(true);
+                let mut file: File = options.open(&temp)?;
+                file.write_all(bytes)?;
+                file.flush()?;
+                Ok(())
+            })();
+            if let Err(error) = written {
+                let _ = std::fs::remove_file(&temp);
+                results[index] = Err(write_error(path, error));
+                continue;
+            }
+            pending.push(Pending {
+                index,
+                path: (*path).to_owned(),
+                target,
+                temp,
+            });
+        }
+
+        // Flush the temporary files in parallel. Each target is then replaced
+        // atomically in input order, so every file keeps the old-or-new
+        // guarantee while the per-file fsync latency is overlapped.
+        if !pending.is_empty() && sync_enabled() {
+            let mut queue: VecDeque<(usize, PathBuf)> = pending
+                .iter()
+                .enumerate()
+                .map(|(slot, item)| (slot, item.temp.clone()))
+                .collect();
+            let errors: Vec<Mutex<Option<std::io::Error>>> =
+                pending.iter().map(|_| Mutex::new(None)).collect();
+            if queue.len() == 1 {
+                let (_, temp) = queue.pop_front().expect("one file");
+                if let Err(error) = sync_file(&temp) {
+                    *errors[0].lock().expect("sync error slot") = Some(error);
+                }
+            } else {
+                let queue = Mutex::new(queue);
+                let workers = std::thread::available_parallelism()
+                    .map(|count| count.get())
+                    .unwrap_or(1)
+                    .clamp(2, 8)
+                    .min(pending.len());
+                std::thread::scope(|scope| {
+                    for _ in 0..workers {
+                        scope.spawn(|| {
+                            loop {
+                                let next = {
+                                    let mut queue = queue
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                    queue.pop_front()
+                                };
+                                let Some((slot, temp)) = next else {
+                                    break;
+                                };
+                                if let Err(error) = sync_file(&temp) {
+                                    *errors[slot]
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                        Some(error);
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+            let sync_errors: Vec<Option<std::io::Error>> = errors
+                .into_iter()
+                .map(|slot| {
+                    slot.into_inner()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                })
+                .collect();
+            for (item, error) in pending.iter().zip(sync_errors) {
+                if let Some(error) = error {
+                    let _ = std::fs::remove_file(&item.temp);
+                    results[item.index] = Err(write_error(
+                        &item.path,
+                        std::io::Error::new(
+                            error.kind(),
+                            format!("writing a temporary file: {error}"),
+                        ),
+                    ));
+                }
+            }
+        }
+
+        for item in pending {
+            if results[item.index].is_err() {
+                continue;
+            }
+            // Keep an existing file's permissions on Unix (umask-created temp
+            // files would otherwise change a private project file to 0644 or
+            // 0600).
+            #[cfg(unix)]
+            if let Ok(metadata) = std::fs::metadata(&item.target) {
+                let _ = std::fs::set_permissions(&item.temp, metadata.permissions());
+            }
+            if let Err(error) = replace_with_retries(&item.temp, &item.target, &item.path) {
+                let _ = std::fs::remove_file(&item.temp);
+                results[item.index] = Err(error);
+            }
+        }
+        results
     }
 
     fn create_dir_all(&self, path: &str) -> Result<(), FsError> {

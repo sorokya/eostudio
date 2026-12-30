@@ -48,7 +48,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     let viewport = document.map.as_ref().unwrap().viewport;
     let initial_center = document.map.as_ref().unwrap().center;
 
-    h.render();
+    h.paint();
     let initial_sprites = {
         let map = h.app().documents[index].map.as_ref().unwrap();
         let vp = map.viewport;
@@ -94,7 +94,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         doc: doc_key.clone(),
         edit: crate::map_edit::MapEditMsg::SetActiveLayer(LayerId::Graphic(other_layer)),
     }));
-    let _ = h.render();
+    h.paint();
     let after_toggle = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
@@ -246,7 +246,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         doc: doc_key.clone(),
         zoom: 200,
     }));
-    h.render();
+    h.paint();
     let at_200 = {
         let map = h.app().documents[index].map.as_ref().unwrap();
         (map.camera, map.tile_screen_point(initial_center))
@@ -321,7 +321,7 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
         doc: source_doc.clone(),
         tile: Some(warp_tile),
     }));
-    h.render();
+    h.paint();
     let index = h
         .app()
         .documents
@@ -340,7 +340,7 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
         rect
     );
     h.pointer_move(click);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[viewport].hint_text(),
         "",
@@ -403,7 +403,7 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
         find_visible_spawn(&project).expect("a visible NPC spawn");
     let spawn_doc = DocKey::Map(spawn_map.clone());
     h.send(Msg::Document(DocumentMsg::Open(spawn_doc.clone())));
-    h.render();
+    h.paint();
     let spawn_index = h
         .app()
         .documents
@@ -463,7 +463,7 @@ fn map_document_town_snapshot_with_overlays() {
     let key = find_town_map(&project).expect("a town map");
     let doc = DocKey::Map(key.clone());
     h.send(Msg::Document(DocumentMsg::Open(doc)));
-    h.render();
+    h.paint();
     let index = h
         .app()
         .documents
@@ -488,7 +488,7 @@ fn map_document_town_snapshot_with_overlays() {
             + crate::map_edit::layers::ROW_HEIGHT / 2,
     );
     h.focus_widget(viewport);
-    h.render();
+    h.paint();
     let with_spawns = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
@@ -503,7 +503,7 @@ fn map_document_town_snapshot_with_overlays() {
         "NPC spawn toggle does not hide spawn sprites: {with_spawns} -> {without_spawns}"
     );
     h.click(npc_toggle);
-    h.render();
+    h.paint();
     let scratch = review_dir();
     h.render()
         .save_png(&scratch.join("a9-map.png"))
@@ -875,7 +875,7 @@ fn f2_map_view_fixes_and_screenshots() {
         doc: zoom_doc.clone(),
         zoom: 50,
     }));
-    h.render();
+    h.paint();
     assert_eq!(
         h.app().documents[doc_index(&h, &zoom_doc)]
             .map
@@ -916,7 +916,7 @@ fn f2_map_view_fixes_and_screenshots() {
     };
     let center_point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
     h.pointer_move(center_point);
-    h.render();
+    h.paint();
     let (cursor_present, grid_lines) = {
         let map = h.app().documents[doc_index(&h, &grid_doc)]
             .map
@@ -948,7 +948,7 @@ fn f2_map_view_fixes_and_screenshots() {
     }));
     h.pointer_move(Point::new(20, 20));
     h.run_timers_after(Duration::from_secs(2));
-    h.render();
+    h.paint();
     {
         let map = &project.map_documents[&stack_key];
         let map_schema = project.map_schema().expect("maps schema");
@@ -1078,9 +1078,9 @@ fn f2_map_view_fixes_and_screenshots() {
         .expect("a map with varied tile specs");
     let specs_doc = DocKey::Map(specs_key);
     h.send(Msg::Document(DocumentMsg::Open(specs_doc.clone())));
-    h.render();
+    h.paint();
     click_toolbar_button(&mut h, crate::shell::toolbar::SPECS);
-    h.render();
+    h.paint();
     let specs_viewport = {
         let mapdoc = h.app().documents[doc_index(&h, &specs_doc)]
             .map
@@ -1114,7 +1114,7 @@ fn f2_map_view_fixes_and_screenshots() {
     }));
     h.pointer_move(Point::new(20, 20));
     h.run_timers_after(Duration::from_secs(2));
-    h.render();
+    h.paint();
     let chest_bitmap = BitmapRef::new(4, (chest_graphic + 100) as u32);
     let (bitmap_w, bitmap_h) = source.size(chest_bitmap).expect("chest object bitmap");
     let origin = eostudio_render::map::tile_to_view((0, 0), chest_tile);
@@ -1242,11 +1242,11 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
 
     let source_doc = DocKey::Map(source_key.clone());
     h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
-    h.render();
+    h.paint();
     let source_index = doc_index(&h, &source_doc);
     click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
     click_toolbar_button(&mut h, crate::shell::toolbar::SPECS);
-    h.render();
+    h.paint();
     {
         let map = h.app().documents[source_index]
             .map
@@ -1271,7 +1271,7 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
         doc: source_doc.clone(),
         tile: Some(warp_tile),
     }));
-    h.render();
+    h.paint();
     let (viewport, screen_point) = {
         let map = h.app().documents[source_index]
             .map
@@ -1293,7 +1293,7 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
     h.pointer_move(warp_click);
     h.focus_widget(viewport);
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    h.render();
+    h.paint();
     let dest_doc = DocKey::Map(dest_key.clone());
     let dest_index = doc_index(&h, &dest_doc);
     {
@@ -1436,7 +1436,7 @@ fn m7_a2_aeven_screenshot_stays_vanilla() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let doc = m47_v1_open_map(&mut h, &map_key);
-    h.render();
+    h.paint();
     assert!(
         m47_v1_map_doc(&h, &doc).is_some(),
         "Aeven map document open"
@@ -1560,7 +1560,7 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
     );
 
     let doc = m47_v1_open_map(&mut h, &map_key);
-    h.render();
+    h.paint();
     let (viewport, extra_canvas, extra_rect) = {
         let mapdoc = m47_v1_map_doc(&h, &doc).expect("map document open");
         let layers = mapdoc.layers_ui.as_ref().expect("layer list");
@@ -1612,14 +1612,14 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
         );
     }
     h.click(extra_toggle);
-    h.render();
+    h.paint();
     assert_eq!(
         scene_sprites(&mut h),
         0,
         "custom layer toggle hides the layer"
     );
     h.click(extra_toggle);
-    h.render();
+    h.paint();
     assert_eq!(scene_sprites(&mut h), 1, "custom layer toggle restores it");
     save_app_screenshot(&mut h, "m7-a2-custom-layer.png");
 }
@@ -1653,7 +1653,7 @@ fn perf_castle_maze_pan_1920() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1920, 1080);
-    let _ = h.render();
+    h.paint();
 
     let key = Key::new("castle_maze").expect("castle_maze key");
     assert!(
@@ -1669,9 +1669,9 @@ fn perf_castle_maze_pan_1920() {
         map_name(&open.project.map_documents[&key], schema).to_owned()
     };
     let doc = m47_v1_open_map(&mut h, &key);
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
+    h.paint();
 
     let (viewport, rect) = {
         let map = m47_v1_map_doc(&h, &doc).expect("Castle Maze map document");
@@ -1716,7 +1716,7 @@ fn perf_castle_maze_pan_1920() {
         let rebuilt = build_count != builds_prior;
 
         let started = Instant::now();
-        let _ = h.render();
+        h.paint();
         let painted_ms = started.elapsed().as_secs_f64() * 1000.0;
         let (prepare, draw) = {
             let renderer = h.ui()[viewport].renderer();
@@ -1740,7 +1740,7 @@ fn perf_castle_maze_pan_1920() {
     let started = Instant::now();
     h.mouse_button(MouseButton::Right, false);
     let release_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let _ = h.render();
+    h.paint();
 
     // Wheel zoom in and back out around the pointer.
     let mut wheel_ms = Vec::new();
@@ -1751,7 +1751,7 @@ fn perf_castle_maze_pan_1920() {
         h.wheel(start, notches);
         let message_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();
-        let _ = h.render();
+        h.paint();
         let painted_ms = started.elapsed().as_secs_f64() * 1000.0;
         wheel_ms.push(message_ms);
         wheel_render_ms.push(painted_ms);
@@ -1823,7 +1823,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
             grid_def.key.clone(),
         )),
     }));
-    h.render();
+    h.paint();
     let (palette_canvas, palette_count) = {
         let palette = h.app().palette_dock.as_ref().expect("palette dock");
         assert!(
@@ -1851,7 +1851,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         canvas_rect.x + 1 + 36 + 18,
         canvas_rect.y + 1 + 18,
     ));
-    h.render();
+    h.paint();
     let status = h.app().status;
     let hint = h.ui()[status]
         .text(crate::shell::status::MESSAGE)
@@ -1868,7 +1868,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
     );
     save_app_screenshot(&mut h, "fb5-maps-specs-palette.png");
     h.pointer_move(Point::new(20, 20));
-    h.render();
+    h.paint();
 
     // 2. Map with the Specs layer visible.
     let specs_key = project
@@ -1886,14 +1886,14 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         .unwrap_or_else(|| map_key.clone());
     let specs_doc = DocKey::Map(specs_key);
     h.send(Msg::Document(DocumentMsg::Open(specs_doc.clone())));
-    h.render();
+    h.paint();
     if !m47_v1_map_doc(&h, &specs_doc)
         .expect("specs map document")
         .show_specs
     {
         h.send(Msg::View(ViewMsg::ToggleMapSpecs));
     }
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "fb5-maps-map-specs.png");
 
     // 3. NPC and item spawn markers (fitted real sprites, count badges).
@@ -1936,7 +1936,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         visible: false,
     }));
     h.run_timers_after(Duration::from_secs(2));
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "fb2-render-entity-markers.png");
 
     // 4. Warp and sign markers centred on their tiles.
@@ -1962,7 +1962,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         visible: false,
     }));
     h.run_timers_after(Duration::from_secs(2));
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "fb2-render-warp-sign-markers.png");
 
     // 5. Faint dark iso grid overlay.
@@ -1983,7 +1983,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         visible: true,
     }));
     h.run_timers_after(Duration::from_secs(2));
-    h.render();
+    h.paint();
     let grid_viewport = m47_v1_map_doc(&h, &grid_doc).expect("grid map").viewport;
     let grid_scene = h.ui()[grid_viewport].renderer().scene().clone();
     assert!(
@@ -2589,7 +2589,7 @@ fn fb3_markers_hover_and_click_fanned_member_selects_entry() {
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    h.render();
+    h.paint();
     let schema = project.map_schema().expect("maps schema").clone();
     let npc_layer = entity_layer_by_role(&schema, "npc_spawn").expect("npc layer");
     let map = project.map_documents.get(&map_key).expect("map");
@@ -2614,14 +2614,14 @@ fn fb3_markers_hover_and_click_fanned_member_selects_entry() {
         state.tile_at_point((local.0 + offset.0, local.1 + offset.1))
     };
     h.pointer_move(point);
-    h.render();
+    h.paint();
     assert_eq!(
         m47_v1_map_doc(&h, &doc).and_then(|state| state.hovered_tile()),
         Some(tile),
         "hovering a fanned member hits its tile (tile inverse would be {old_tile:?})"
     );
     h.double_click(point);
-    h.render();
+    h.paint();
     let expected_doc = DocKey::Record {
         table: reference.table.clone(),
         key: expected_key,
@@ -2640,7 +2640,7 @@ fn fb3_send_edit(h: &mut Harness<App>, doc: &DocKey, edit: crate::map_edit::MapE
         doc: doc.clone(),
         edit,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn fb3_click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
@@ -2648,14 +2648,14 @@ fn fb3_click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    h.render();
+    h.paint();
     let (local, rect) = {
         let state = m47_v1_map_doc(h, doc).expect("map doc");
         let rect = h.widget_rect(state.viewport).expect("viewport rect");
         (state.tile_screen_point(tile), rect)
     };
     h.click(Point::new(rect.x + local.0, rect.y + local.1));
-    h.render();
+    h.paint();
 }
 
 fn fb3_set_stamp(h: &mut Harness<App>, doc: &DocKey, layer: &str, path: &str, values: &[RefValue]) {
@@ -2722,7 +2722,7 @@ fn fb3_clear_hover(h: &mut Harness<App>, doc: &DocKey) {
             clicks: 0,
         },
     }));
-    h.render();
+    h.paint();
 }
 
 fn fb3_create_ground_map(
@@ -2745,9 +2745,9 @@ fn fb3_create_ground_map(
         command,
         coalesce: false,
     }));
-    h.render();
+    h.paint();
     let doc = m47_v1_open_map(h, &map_key);
-    h.render();
+    h.paint();
     let ground = map_schema
         .graphic_layers
         .iter()
@@ -2834,7 +2834,7 @@ fn fb3_markers_screenshots() {
         .expect("a base map");
     let base_doc = DocKey::Map(base_map.clone());
     m47_v1_open_map(&mut h, &base_map);
-    h.render();
+    h.paint();
 
     let npcs = fb3_graphic_records(&project, "npcs", "gfx021");
     let items = fb3_graphic_records(&project, "items", "gfx023");
@@ -2933,9 +2933,9 @@ fn fb3_markers_screenshots() {
             doc: single_doc.clone(),
             tile: Some((7, 5)),
         }));
-        h.render();
+        h.paint();
         h.run_timers_after(Duration::from_secs(2));
-        h.render();
+        h.paint();
         fb3_clear_hover(&mut h, &single_doc);
         {
             let state = m47_v1_map_doc(&h, &single_doc).expect("single map doc");
@@ -2998,9 +2998,9 @@ fn fb3_markers_screenshots() {
             doc: group_doc.clone(),
             tile: Some((9, 5)),
         }));
-        h.render();
+        h.paint();
         h.run_timers_after(Duration::from_secs(2));
-        h.render();
+        h.paint();
         fb3_clear_hover(&mut h, &group_doc);
         {
             let state = m47_v1_map_doc(&h, &group_doc).expect("group map doc");
@@ -3036,20 +3036,20 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let doc = m47_v1_open_map(&mut h, &map_key);
-    let _ = h.render();
+    h.paint();
     let center = m47_v1_map_doc(&h, &doc).expect("map doc").center;
     h.send(Msg::Map(MapMsg::CenterOn {
         doc: doc.clone(),
         tile: Some(center),
     }));
-    let _ = h.render();
+    h.paint();
     let (viewport, status) = {
         let map = m47_v1_map_doc(&h, &doc).expect("map doc");
         (map.viewport, map.status)
     };
     let (point, rect) = m47_v1_map_tile_point(&h, &doc, center).expect("tile visible");
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[status]
             .text(map_doc::PANEL_TILE)
@@ -3079,7 +3079,7 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
 
     // Pointer leave shows the centre tile instead of an empty dash.
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[status]
             .text(map_doc::PANEL_TILE)
@@ -3099,14 +3099,14 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
         ('b', Tool::Brush),
     ] {
         h.press_key(InputKey::Char(key), Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             m47_v1_map_doc(&h, &doc).expect("map doc").edit.tool,
             expected,
             "tool shortcut {key} selects {expected:?}"
         );
         h.pointer_move(point);
-        let _ = h.render();
+        h.paint();
         assert_eq!(h.cursor(), bevel::Cursor::Crosshair);
     }
     let toolbar = h.app().toolbar;
@@ -3131,7 +3131,7 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(p2);
     h.mouse_button(MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     let context = h.ui()[status]
         .text(map_doc::PANEL_SPECIALS)
         .unwrap_or("")
@@ -3145,12 +3145,12 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
     // a resize cursor (a tile edge away from the handle stays a move).
     let (middle, _) = m47_v1_map_tile_point(&h, &doc, center).expect("center visible");
     h.pointer_move(middle);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.cursor(), bevel::Cursor::Move, "selection interior moves");
     let edge_tile = (center.0 - 1, center.1);
     let (edge_point, _) = m47_v1_map_tile_point(&h, &doc, edge_tile).expect("edge visible");
     h.pointer_move(edge_point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.cursor(),
         bevel::Cursor::Move,
@@ -3167,7 +3167,7 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
         Point::new(rect.x + hx, rect.y + hy)
     };
     h.pointer_move(left_handle);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.cursor(),
         bevel::Cursor::ResizeHorizontal,
@@ -3179,11 +3179,11 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
     h.focus_widget(viewport);
     h.press_key(InputKey::Char('c'), command_modifiers());
     h.press_key(InputKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let (target, _) =
         m47_v1_map_tile_point(&h, &doc, (center.0 + 2, center.1)).expect("target visible");
     h.pointer_move(target);
-    let _ = h.render();
+    h.paint();
     let context = h.ui()[status]
         .text(map_doc::PANEL_SPECIALS)
         .unwrap_or("")
@@ -3202,7 +3202,7 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
     );
     assert_eq!(h.cursor(), bevel::Cursor::Crosshair);
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         m47_v1_map_doc(&h, &doc)
             .expect("map")
@@ -3230,16 +3230,16 @@ fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
     let inside = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
     h.pointer_move(inside);
     h.mouse_button(MouseButton::Right, true);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.cursor(),
         bevel::Cursor::Grabbing,
         "panning shows the grabbing cursor"
     );
     h.pointer_move(Point::new(inside.x + 20, inside.y + 10));
-    let _ = h.render();
+    h.paint();
     h.mouse_button(MouseButton::Right, false);
-    let _ = h.render();
+    h.paint();
     assert_ne!(
         h.cursor(),
         bevel::Cursor::Grabbing,
@@ -3262,14 +3262,14 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
         .expect("a town map");
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: crate::map_edit::MapEditMsg::SetTool(Tool::Select),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (status, status_rect) = {
         let map = m47_v1_map_doc(&h, &doc).expect("map doc");
         (
@@ -3318,8 +3318,8 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(end);
     h.mouse_button(MouseButton::Left, false);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let strip = h.ui()[status]
         .text(map_doc::PANEL_SPECIALS)
         .unwrap_or("")
@@ -3343,12 +3343,12 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
     h.focus_widget(viewport);
     h.press_key(InputKey::Char('c'), command_modifiers());
     h.press_key(InputKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let (target, _) =
         m47_v1_map_tile_point(&h, &doc, (center.0 + 2, center.1)).expect("paste target visible");
     h.pointer_move(target);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let strip = h.ui()[status]
         .text(map_doc::PANEL_SPECIALS)
         .unwrap_or("")
@@ -3365,8 +3365,8 @@ fn r5_map_status_strip_uses_short_forms_and_main_status_keeps_full_text() {
         "the main status bar carries the full paste hint: {main_text:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 /// Content width left for each visible panel's text, following bevel's
@@ -3541,14 +3541,14 @@ fn r8_map_status_panels_fit_widest_texts_in_all_themes() {
         .expect("a town map");
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let status = m47_v1_map_doc(&h, &doc).expect("map doc").status;
     let main = h.app().status;
     h.send(Msg::Map(MapMsg::Edit {
         doc: doc.clone(),
         edit: crate::map_edit::MapEditMsg::SetTool(Tool::Select),
     }));
-    let _ = h.render();
+    h.paint();
     let widest = r8_widest_map_status_texts(h.ui(), &project);
 
     let mut themes: Vec<(usize, Vec<usize>)> = bevel::builtin_themes()
@@ -3564,17 +3564,17 @@ fn r8_map_status_panels_fit_widest_texts_in_all_themes() {
         themes.push(first);
     }
     crate::shell::status::set_build_links(h.ui(), main, Some("Show Report"), Some("Open Folder"));
-    let _ = h.render();
+    h.paint();
     for (theme_index, scheme_indices) in themes {
         h.send(Msg::Work(crate::dialogs::messages::WorkMsg::SettingsTheme(
             theme_index,
         )));
-        let _ = h.render();
+        h.paint();
         for scheme_index in scheme_indices {
             h.send(Msg::Work(
                 crate::dialogs::messages::WorkMsg::SettingsScheme(Some(scheme_index)),
             ));
-            let _ = h.render();
+            h.paint();
             let theme_name = bevel::builtin_themes()[theme_index].name();
             let scheme_name = h.ui().scheme().name.clone();
             let label = format!("{theme_name} {scheme_name}");

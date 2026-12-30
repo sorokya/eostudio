@@ -1342,8 +1342,8 @@ fn open_demo_with(
     h.ui().set_form_size(form, width as i32, height as i32);
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let project = h
         .app()
         .open
@@ -1366,7 +1366,7 @@ fn dismiss_link_prompt(h: &mut Harness<App>) {
             break;
         }
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         guard += 1;
     }
 }
@@ -1381,7 +1381,7 @@ fn close_bottom_docks(h: &mut Harness<App>) {
     for panel in panels {
         h.ui().close_panel(panel);
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn close_bottom_except_git(h: &mut Harness<App>) {
@@ -1396,13 +1396,13 @@ fn close_bottom_except_git(h: &mut Harness<App>) {
     let git = h.app().git_panel;
     h.ui().show_panel(git);
     h.ui().activate_panel(git);
-    let _ = h.render();
+    h.paint();
 }
 
 fn open_doc(h: &mut Harness<App>, doc: DocKey) {
     h.send(Msg::Document(DocumentMsg::Open(doc)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn doc_rect(h: &Harness<App>, doc: &DocKey) -> Rect {
@@ -1460,7 +1460,7 @@ fn center_map(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 // ---------------------------------------------------------------------------
@@ -1524,7 +1524,7 @@ fn capture_banner(out: &Path) {
     let cam = Camera::at(cam.x, cam.y, 100);
     let image = eostudio_render::rasterise(&scene, &source, width, height, cam);
     write_png(&out.join("banner.png"), width, height, &image.pixels);
-    h.render();
+    h.paint();
 }
 
 fn map_doc_default_center(key: &Key, project: &Project) -> (i32, i32) {
@@ -1552,7 +1552,7 @@ fn capture_theme(out: &Path, name: &str, theme: &str, scheme: &str) {
     close_bottom_docks(&mut h);
     center_map(&mut h, &doc, (57, 53));
     wait_for_minimap(&mut h);
-    let _ = h.render();
+    h.paint();
     let d = Director::new(h, name, Some(out), None);
     d.finish_still(out);
 }
@@ -1606,8 +1606,8 @@ fn capture_map_paint(out: &Path) {
         h.ui().set_panel_auto_hidden(project_panel, true),
         "Project tree collapses to its auto-hide strip"
     );
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.ui()[dock_host].is_panel_pinned("project"),
         Some(false),
@@ -1632,14 +1632,14 @@ fn capture_map_paint(out: &Path) {
     }));
     // A 2-tile-wide brush makes the painted path a proper two-tile lane.
     h.send(Msg::View(crate::msg::ViewMsg::SetBrushShapePreset(2)));
-    let _ = h.render();
+    h.paint();
     w2_settle_thumbs(&mut h);
     // A park corner just south of Aeven's main street: the street runs along
     // y=48 and open grass fills the block below it.
     let scene_center = (57, 53);
     center_map(&mut h, &doc, scene_center);
     wait_for_minimap(&mut h);
-    let _ = h.render();
+    h.paint();
     let viewport_width = h
         .widget_rect(map_doc(&h, &doc).viewport)
         .expect("map viewport")
@@ -1711,7 +1711,7 @@ fn capture_map_paint(out: &Path) {
     d.click();
     d.wait(Duration::from_millis(320));
     for _ in 0..3 {
-        let _ = d.h.render();
+        d.h.paint();
         while d.h.wait_for_message(Duration::from_millis(10)) {}
     }
     for (value, tile) in planting {
@@ -1768,7 +1768,7 @@ fn wait_for_minimap(h: &mut Harness<App>) {
         source.wait_idle();
         while h.wait_for_message(Duration::from_millis(10)) {}
         h.run_timers_after(crate::map_edit::minimap::COLOR_RETRY_INTERVAL);
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -1781,7 +1781,7 @@ fn warm_warp_picture(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         time += Duration::from_millis(40);
         h.set_elapsed(time);
         h.fire_due_timers();
-        let _ = h.render();
+        h.paint();
         while h.wait_for_message(Duration::from_millis(10)) {}
         if map_doc(h, doc).warp_picture_image_ready() {
             break;
@@ -1797,7 +1797,7 @@ fn warm_warp_picture(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         time += Duration::from_millis(40);
         h.set_elapsed(time);
         h.fire_due_timers();
-        let _ = h.render();
+        h.paint();
     }
     h.pointer_leave();
     h.set_elapsed(Duration::ZERO);
@@ -1866,11 +1866,11 @@ fn capture_map_warps(out: &Path) {
         .clone();
     let warp_b = *group_b.source_tiles.first().expect("second warp source");
     center_map(&mut h, &doc, center_start);
-    let _ = h.render();
+    h.paint();
     // Warm the destination picture cache during setup so the recording stays deterministic.
     warm_warp_picture(&mut h, &doc, grocery_warp);
     center_map(&mut h, &doc, center_start);
-    let _ = h.render();
+    h.paint();
 
     let viewport = h
         .widget_rect(map_doc(&h, &doc).viewport)
@@ -1944,8 +1944,8 @@ fn capture_shop_witch(out: &Path) {
         tab: 0,
         section: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let help_height = h
         .app()
         .documents
@@ -1983,7 +1983,7 @@ fn quest_named(project: &Project, name: &str) -> Key {
 
 fn wait_graph_ready(h: &mut Harness<App>, doc: &DocKey) {
     for _ in 0..80 {
-        let _ = h.render();
+        h.paint();
         let ready = h
             .app()
             .documents
@@ -1992,7 +1992,7 @@ fn wait_graph_ready(h: &mut Harness<App>, doc: &DocKey) {
             .and_then(|document| document.quest.as_ref())
             .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 700);
         if ready {
-            let _ = h.render();
+            h.paint();
             return;
         }
         let _ = h.wait_for_message(Duration::from_millis(10));
@@ -2014,7 +2014,7 @@ fn capture_quest_graph(out: &Path) {
     }));
     wait_graph_ready(&mut h, &doc);
     close_bottom_docks(&mut h);
-    let _ = h.render();
+    h.paint();
     let region = usable_rect(doc_rect(&h, &doc));
     let d = Director::new(h, "quest-graph", Some(out), Some(region));
     d.finish_still(out);
@@ -2048,8 +2048,8 @@ fn capture_npc_library(out: &Path) {
         doc: doc.clone(),
         row: chosen,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     close_bottom_docks(&mut h);
     w2_settle_thumbs(&mut h);
     let region = usable_rect(doc_rect(&h, &doc));
@@ -2250,7 +2250,7 @@ fn capture_git_map_diff(out: &Path) {
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
     wait_git_ready(&mut h);
-    let _ = h.render();
+    h.paint();
     let map_path = format!("maps/{}.toml", map_key.as_str());
     let diff_doc = DocKey::GitDiff {
         path: map_path,
@@ -2261,7 +2261,7 @@ fn capture_git_map_diff(out: &Path) {
     w2_settle_thumbs(&mut h);
     close_bottom_except_git(&mut h);
     wait_git_ready(&mut h);
-    let _ = h.render();
+    h.paint();
     let doc = doc_rect(&h, &diff_doc);
     let git = h.app().git_panel;
     let git_rect = h.widget_rect(git).expect("Git panel visible");
@@ -2394,7 +2394,7 @@ state finish
     w2_settle_thumbs(&mut h);
     close_bottom_docks(&mut h);
     let memo = quest_memo_handle(&h, &doc);
-    let _ = h.render();
+    h.paint();
     let source_now = h.ui()[memo].text().to_owned();
     let previous_line = "action GiveItem(@item:small_health_potion, 2)";
     let rule_line = "rule InputNpc(1) goto lanterns";
@@ -2530,8 +2530,8 @@ fn capture_paint_hat(out: &Path) {
     // the live game view get the whole window width.
     let project_panel = h.app().project_panel;
     h.ui().hide_panel(project_panel);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     {
         let paint = paint_doc_handle(&h, &doc);
         assert!(!paint.frames.is_empty(), "hat sheet has frames");
@@ -2546,8 +2546,8 @@ fn capture_paint_hat(out: &Path) {
             let rect = h.widget_rect(canvas).expect("frame grid");
             let point = Point::new(rect.x + center.x, rect.y + center.y);
             h.click(point);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
         }
     }
     if !paint_doc_handle(&h, &doc).client_view_visible {
@@ -2563,8 +2563,8 @@ fn capture_paint_hat(out: &Path) {
         doc: doc.clone(),
         size: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let paint = paint_doc_handle(&h, &doc);
     let layer = &paint.layers[paint.selected].image;
     let blue_pixels = find_paint_pixel(layer, |pixel| {
@@ -2825,15 +2825,15 @@ fn capture_gui_try(out: &Path) {
     h.ui().set_form_size(form, 1024, 768);
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
-    let _ = h.render();
+    h.paint();
     let project = h.app().open.as_ref().expect("project open").project.clone();
     let project_panel = h.app().project_panel;
     h.ui().hide_panel(project_panel);
-    let _ = h.render();
+    h.paint();
     let doc = DocKey::GuiTryIt("shop".to_owned());
     open_doc(&mut h, doc.clone());
     let _ = h.wait_for_message(Duration::from_millis(100));
-    let _ = h.render();
+    h.paint();
     close_bottom_docks(&mut h);
     // Pick the shop's real host NPC in Contents so Try It shows a fitting
     // shop keeper instead of falling back to the first NPC in the project.
@@ -2895,13 +2895,13 @@ fn capture_gui_try(out: &Path) {
         id: bevel::PropertyId::new(2),
     })));
     let _ = h.wait_for_message(Duration::from_millis(50));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gui(GuiMsg::TryIt(TryItMsg::Picked {
         doc: doc.clone(),
         row: keeper_row,
     })));
     let _ = h.wait_for_message(Duration::from_millis(50));
-    let _ = h.render();
+    h.paint();
     let npc_name = try_it_doc_handle(&h, &doc)
         .state
         .run
@@ -2909,7 +2909,7 @@ fn capture_gui_try(out: &Path) {
         .and_then(|value| value.as_text())
         .unwrap_or("");
     assert_eq!(npc_name, "Shop Bob", "shop keeper fits the weapon shop");
-    let _ = h.render();
+    h.paint();
     let buy_row = gui_client_point(&project, "shop", "menu-buy-row");
     let sell_row = gui_client_point(&project, "shop", "menu-sell-row");
     let buy_point = try_it_point(&mut h, &doc, buy_row.0, buy_row.1);
@@ -3027,7 +3027,7 @@ fn determinism_frames() -> Vec<(u32, u32, Vec<u8>)> {
     let grocery_warp = (88, 34);
     warm_warp_picture(&mut h, &doc, grocery_warp);
     center_map(&mut h, &doc, grocery_warp);
-    let _ = h.render();
+    h.paint();
     let mut d = Director::new(h, "determinism", None, None);
     d.begin();
     let point = map_tile_point(&d.h, &doc, grocery_warp);

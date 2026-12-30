@@ -36,7 +36,7 @@ fn ux_send_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
         doc: doc.clone(),
         edit,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn ux_map_doc<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a ViewMap {
@@ -48,7 +48,7 @@ fn ux_center(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         doc: doc.clone(),
         tile: Some(tile),
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn ux_layer_with_tile(
@@ -91,7 +91,7 @@ fn ux_open_width(width: u32, height: u32, suffix: &str) -> Option<UxApp> {
     wait_open(&mut h);
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, width as i32, height as i32);
-    let _ = h.render();
+    h.paint();
     Some(UxApp {
         _temp: temp,
         _hooks: hooks,
@@ -114,7 +114,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
         .expect("a map");
     let town_doc = m47_v1_open_map(h, &town_key);
     w2_settle_thumbs(h);
-    let _ = h.render();
+    h.paint();
     let ground_layer = schema
         .map
         .as_ref()
@@ -129,17 +129,17 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     w2_settle_thumbs(h);
     let center = ux_map_doc(h, &town_doc).center;
     ux_center(h, &town_doc, center);
-    let _ = h.render();
+    h.paint();
     ux_shot(h, &format!("map-ground-{suffix}"));
 
     if let Some(panel) = h.app().entity_list_dock.as_ref().map(|dock| dock.panel) {
         h.ui().activate_panel(panel);
-        let _ = h.render();
+        h.paint();
         ux_shot(h, &format!("map-entities-{suffix}"));
     }
     if let Some(panel) = h.app().properties_dock.as_ref().map(|dock| dock.panel) {
         h.ui().activate_panel(panel);
-        let _ = h.render();
+        h.paint();
         ux_shot(h, &format!("map-properties-{suffix}"));
     }
 
@@ -155,7 +155,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
             &town_doc,
             MapEditMsg::SetActiveLayer(LayerId::Grid(grid.key)),
         );
-        let _ = h.render();
+        h.paint();
         h.ui().set_tooltip_options(TooltipOptions {
             initial: Duration::ZERO,
             reshow: Duration::ZERO,
@@ -166,13 +166,13 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
             && let Some(rect) = h.widget_rect(canvas)
         {
             h.pointer_move(Point::new(rect.x + 12 + 36 * 2 + 18, rect.y + 12 + 36 + 18));
-            let _ = h.render();
+            h.paint();
             h.run_timers_after(Duration::from_millis(20));
-            let _ = h.render();
+            h.paint();
         }
         ux_shot(h, &format!("map-specs-{suffix}"));
         h.pointer_leave();
-        let _ = h.render();
+        h.paint();
         h.ui().set_tooltip_options(TooltipOptions::default());
     }
 
@@ -182,7 +182,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     {
         let doc = m47_v1_open_map(h, &map_key);
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
         ux_send_map_edit(
             h,
             &doc,
@@ -197,7 +197,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
             },
         );
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
         ux_shot(h, &format!("map-npc-{suffix}"));
     }
 
@@ -207,7 +207,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     {
         let doc = m47_v1_open_map(h, &map_key);
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
         ux_send_map_edit(
             h,
             &doc,
@@ -240,7 +240,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
             );
         }
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
         ux_shot(h, &format!("map-chest-{suffix}"));
     }
 
@@ -255,7 +255,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
         {
             let doc = m47_v1_open_map(h, &map_key);
             w2_settle_thumbs(h);
-            let _ = h.render();
+            h.paint();
             ux_send_map_edit(
                 h,
                 &doc,
@@ -270,7 +270,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
                 },
             );
             w2_settle_thumbs(h);
-            let _ = h.render();
+            h.paint();
             ux_shot(h, &format!("{name}-{suffix}"));
         }
     }
@@ -278,7 +278,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     // ---- Select tool, selection status strip, paste preview and context menu ----
     let town_doc = m47_v1_open_map(h, &town_key);
     w2_settle_thumbs(h);
-    let _ = h.render();
+    h.paint();
     ux_send_map_edit(
         h,
         &town_doc,
@@ -302,26 +302,26 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(p2);
     h.mouse_button(MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     let viewport = ux_map_doc(h, &town_doc).viewport;
     h.focus_widget(viewport);
     h.press_key(InputKey::Char('c'), command_modifiers());
     h.press_key(InputKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     if let Some((target, _)) = m47_v1_map_tile_point(h, &town_doc, (center.0 + 2, center.1)) {
         h.pointer_move(target);
-        let _ = h.render();
+        h.paint();
         ux_shot(h, &format!("map-select-{suffix}"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         // Context menu inside the selection.
         if let Some((inside, _)) = m47_v1_map_tile_point(h, &town_doc, center) {
             h.right_click(inside);
-            let _ = h.render();
+            h.paint();
             if !h.menu_items().is_empty() {
                 ux_shot(h, &format!("map-context-{suffix}"));
                 h.press_key(InputKey::Escape, Modifiers::NONE);
-                let _ = h.render();
+                h.paint();
             }
         }
     }
@@ -329,10 +329,10 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     // ---- Brush shape drop-down ----
     ux_send_map_edit(h, &town_doc, MapEditMsg::SetTool(Tool::Brush));
     click_toolbar_button_arrow(h, crate::shell::toolbar::SHAPE);
-    let _ = h.render();
+    h.paint();
     ux_shot(h, &format!("map-brush-shape-{suffix}"));
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // ---- New Map dialog and empty new map ----
     let tree = h.app().project_tree;
@@ -340,8 +340,8 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
         h.ui()[tree].select(Some(node));
         h.focus_widget(tree);
         h.press_key(InputKey::Char('n'), Modifiers::CTRL);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if let Some((width_edit, height_edit, ok)) = h
             .app()
             .new_map_dialog
@@ -353,10 +353,10 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
             h.send(Msg::Tree(TreeMsg::NewMapWidth("11".to_owned())));
             h.ui()[height_edit].set_text("7");
             h.send(Msg::Tree(TreeMsg::NewMapHeight("7".to_owned())));
-            let _ = h.render();
+            h.paint();
             h.click_widget(ok);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             w2_settle_thumbs(h);
             let new_map_key = h.app().open.as_ref().and_then(|open| {
                 let schema = open.project.map_schema()?;
@@ -371,21 +371,21 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
             });
             if let Some(new_map_key) = new_map_key {
                 let new_doc = DocKey::Map(new_map_key);
-                let _ = h.render();
+                h.paint();
                 ux_shot(h, &format!("map-empty-{suffix}"));
                 // Resize the window down and up with the map open to check layout.
                 let form = h.app().form;
                 h.ui().set_form_size(form, 900, 620);
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
                 let resized = ux_map_doc(h, &new_doc).viewport_size;
                 assert!(
                     resized.0 > 100 && resized.1 > 100,
                     "map viewport resizes with the window: {resized:?}"
                 );
                 h.ui().set_form_size(form, width as i32, height as i32);
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
                 ux_shot(h, &format!("map-resized-{suffix}"));
             }
         }
@@ -397,7 +397,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     {
         let _castle_doc = m47_v1_open_map(h, &castle_key);
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
         ux_shot(h, &format!("map-castle-{suffix}"));
 
         // Quest editor on the same screenshot size.
@@ -413,15 +413,15 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
         if let Some(graph_key) = graph_key {
             let gdoc = DocKey::Quest(graph_key.clone());
             h.send(Msg::Document(DocumentMsg::Open(gdoc.clone())));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             h.send(Msg::Quest(QuestMsg::TabSelected {
                 doc: gdoc.clone(),
                 index: 1,
             }));
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
-                let _ = h.render();
+                h.paint();
                 let ready = h
                     .app()
                     .documents
@@ -434,7 +434,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
                 }
                 let _ = h.wait_for_message(Duration::from_millis(20));
             }
-            let _ = h.render();
+            h.paint();
             ux_shot(h, &format!("quest-graph-{suffix}"));
 
             // Source tab: diagnostic squiggle, reference completion popup and title.
@@ -464,7 +464,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
                     doc: gdoc.clone(),
                     text: sample.clone(),
                 }));
-                let _ = h.render();
+                h.paint();
                 let token = format!("@item:{}", item_key.as_str());
                 if let Some(byte) = sample.find(&token) {
                     let start = sample[..byte].chars().count();
@@ -476,21 +476,21 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
                     for _ in 0..10 {
                         let _ = h.wait_for_message(Duration::from_millis(25));
                     }
-                    let _ = h.render();
+                    h.paint();
                     ux_shot(h, &format!("quest-source-{suffix}"));
                     h.press_key(InputKey::Escape, Modifiers::NONE);
-                    let _ = h.render();
+                    h.paint();
                 }
                 // Translation report dialog.
                 h.send(Msg::Quest(QuestMsg::TranslateRequest { doc: gdoc.clone() }));
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
                 if h.app().quest_translate_dialog.is_some() {
                     ux_shot(h, &format!("quest-translate-{suffix}"));
                     h.send(Msg::Quest(QuestMsg::TranslateResult {
                         result: ModalResult::Cancel,
                     }));
-                    let _ = h.render();
+                    h.paint();
                 }
             }
         }
@@ -577,7 +577,7 @@ fn ux_map_diff_shot(width: u32, height: u32, suffix: &str) {
     wait_open(&mut h);
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, width as i32, height as i32);
-    let _ = h.render();
+    h.paint();
     let diff_doc = DocKey::GitDiff {
         path: format!("maps/{}.toml", map_key.as_str()),
         from: Some("HEAD".to_owned()),
@@ -594,17 +594,17 @@ fn ux_map_diff_shot(width: u32, height: u32, suffix: &str) {
         assert!(Instant::now() < deadline, "map diff document opened");
         let _ = h.wait_for_message(Duration::from_millis(25));
     }
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     w2_settle_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     ux_shot(&mut h, &format!("map-diff-{suffix}"));
     // Before side as well.
     h.send(Msg::Git(crate::msg::GitMsg::DiffMapSide {
         doc: diff_doc.clone(),
         before: true,
     }));
-    let _ = h.render();
+    h.paint();
     ux_shot(&mut h, &format!("map-diff-before-{suffix}"));
     drop(hooks);
 }
@@ -648,7 +648,7 @@ fn ux_fix2_find_quest(project: &Project, needle: &str) -> Option<Key> {
 fn ux_fix2_wait_graph(h: &mut Harness<App>, doc: &DocKey) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let _ = h.render();
+        h.paint();
         let ready = h
             .app()
             .documents
@@ -661,7 +661,7 @@ fn ux_fix2_wait_graph(h: &mut Harness<App>, doc: &DocKey) {
         }
         let _ = h.wait_for_message(Duration::from_millis(20));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
@@ -676,11 +676,11 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
         .expect("a map");
     let _town_doc = m47_v1_open_map(h, &town_key);
     w2_settle_thumbs(h);
-    let _ = h.render();
+    h.paint();
     if let Some(panel) = h.app().properties_dock.as_ref().map(|dock| dock.panel) {
         h.ui().activate_panel(panel);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         ux_fix2_shot(h, &format!("map-properties-{suffix}"));
         let fill_button =
             h.app().properties_dock.as_ref().and_then(|dock| {
@@ -693,14 +693,14 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
             });
         if let Some(button) = fill_button {
             h.click_widget(button);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             if h.app().gfx_picker.is_some() {
                 ux_fix2_shot(h, &format!("fill-picker-{suffix}"));
                 h.send(Msg::Gfx(crate::msg::GfxMsg::PickerResult(
                     ModalResult::Cancel,
                 )));
-                let _ = h.render();
+                h.paint();
             }
         }
     }
@@ -709,7 +709,7 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
     if let Some(key) = ux_fix2_find_quest(&project, "Ayla's Quest") {
         let doc = DocKey::Quest(key);
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Quest(QuestMsg::TabSelected {
             doc: doc.clone(),
             index: 1,
@@ -739,14 +739,14 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
         if let Some(local) = hit {
             let point = Point::new(rect.x + local.x, rect.y + local.y);
             h.pointer_move(point);
-            let _ = h.render();
+            h.paint();
             h.pointer_move(point);
-            let _ = h.render();
+            h.paint();
             h.run_timers_after(Duration::from_millis(800));
-            let _ = h.render();
+            h.paint();
             ux_fix2_shot(h, &format!("quest-ayla-hover-{suffix}"));
             h.pointer_leave();
-            let _ = h.render();
+            h.paint();
         }
     }
 
@@ -754,7 +754,7 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
     if let Some(key) = ux_fix2_find_quest(&project, "state Quiz1") {
         let doc = DocKey::Quest(key);
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Quest(QuestMsg::TabSelected {
             doc: doc.clone(),
             index: 1,
@@ -767,7 +767,7 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
     if let Some(key) = ux_fix2_find_quest(&project, "Truth Quest") {
         let doc = DocKey::Quest(key);
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Quest(QuestMsg::TabSelected {
             doc: doc.clone(),
             index: 1,
@@ -789,7 +789,7 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
                         clicks: 0,
                     },
                 }));
-                let _ = h.render();
+                h.paint();
             }
             ux_fix2_shot(h, &format!("quest-truth-zoom-{suffix}"));
         }
@@ -827,7 +827,7 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         .expect("a map");
     let _town_doc = m47_v1_open_map(h, &town_key);
     w2_settle_thumbs(h);
-    let _ = h.render();
+    h.paint();
     let props_panel = h
         .app()
         .properties_dock
@@ -835,7 +835,7 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         .map(|dock| dock.panel)
         .expect("Map Properties dock");
     h.ui().activate_panel(props_panel);
-    let _ = h.render();
+    h.paint();
 
     let schema = project.map_schema().expect("maps schema").clone();
     let fill_info = crate::map_edit::properties::graphic_header_field(&schema, "fill_tile")
@@ -876,8 +876,8 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
 
     // Thumbnail button opens the ground tile palette picker, not raw ids.
     h.click_widget(button);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let palette = schema
         .map
         .as_ref()
@@ -936,10 +936,10 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         .expect("another ground tile");
     let target = i64::from(entries[target_row]);
     h.send(Msg::Gfx(crate::msg::GfxMsg::PickerSelect(target_row)));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(crate::msg::GfxMsg::PickerResult(ModalResult::Ok)));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().gfx_picker.is_none(), "OK closes the picker");
     assert_eq!(
         ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
@@ -951,16 +951,16 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
 
     // Undo/redo keep the thumbnail widget and map header in sync.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
         old
     );
     assert_eq!(h.ui()[spin].get_value() as i64, old);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
         target
@@ -974,8 +974,8 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         value: Value::Int(0),
         coalesce: false,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(h.ui()[spin].get_value(), 0);
     assert!(
         h.ui()[button].hint_text().contains("No graphic chosen"),
@@ -983,13 +983,13 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         h.ui()[button].hint_text()
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(h.ui()[spin].get_value() as i64, target);
 
     // Browse opens the Graphics Browser on the stored tile's resource id.
     h.click_widget(browse);
-    let _ = h.render();
+    h.paint();
     let gfx_doc = DocKey::Gfx("gfx003".to_owned());
     let document = h
         .app()
@@ -1031,7 +1031,7 @@ fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
     let first_doc = DocKey::Quest(first_key);
     app.h
         .send(Msg::Document(DocumentMsg::Open(first_doc.clone())));
-    let _ = app.h.render();
+    app.h.paint();
     app.h.send(Msg::Quest(QuestMsg::TabSelected {
         doc: first_doc.clone(),
         index: 1,
@@ -1192,8 +1192,8 @@ fn w2_map_canvas_has_more_room_at_1024_and_1920() {
             .expect("a map");
         let doc = m47_v1_open_map(&mut app.h, &key);
         w2_settle_thumbs(&mut app.h);
-        let _ = app.h.render();
-        let _ = app.h.render();
+        app.h.paint();
+        app.h.paint();
         let viewport = ux_map_doc(&app.h, &doc).viewport;
         let rect = app.h.widget_rect(viewport).expect("map viewport visible");
         eprintln!(
@@ -1234,8 +1234,8 @@ fn w2_map_canvas_has_more_room_at_1024_and_1920() {
         if !app.h.app().problem_state.view.is_empty() {
             app.h
                 .send(Msg::Problems(crate::msg::ProblemsMsg::Preview(0)));
-            let _ = app.h.render();
-            let _ = app.h.render();
+            app.h.paint();
+            app.h.paint();
             assert_eq!(
                 app.h.ui()[dock].panel_state(problems_id),
                 Some(bevel::DockPanelState::Docked),
@@ -1276,8 +1276,8 @@ fn w2_map_tabs_with_same_display_name_are_distinguishable_in_tabs_and_go_to() {
         m47_v1_open_map(&mut app.h, key);
     }
     w2_settle_thumbs(&mut app.h);
-    let _ = app.h.render();
-    let _ = app.h.render();
+    app.h.paint();
+    app.h.paint();
     let panels: Vec<_> = keys
         .iter()
         .map(|key| {
@@ -1316,7 +1316,7 @@ fn w2_map_tabs_with_same_display_name_are_distinguishable_in_tabs_and_go_to() {
     // The unified search keeps same-name maps apart through its detail column.
     let _ = &titles;
     app.h.send(Msg::Menu(MenuMsg::GoTo));
-    let _ = app.h.render();
+    app.h.paint();
     let entries: Vec<(String, String)> = keys
         .iter()
         .map(|key| {
@@ -1361,8 +1361,8 @@ fn w2_map_resize_confirmation_and_tab_screenshots_at_both_sizes() {
         app.h.ui()[height_spin].set_value(2);
         app.h
             .send(Msg::Map(MapMsg::ResizeRequest { doc: doc.clone() }));
-        let _ = app.h.render();
-        let _ = app.h.render();
+        app.h.paint();
+        app.h.paint();
         let dialog_form = app
             .h
             .app()
@@ -1398,15 +1398,15 @@ fn w2_map_resize_confirmation_and_tab_screenshots_at_both_sizes() {
         }
         save_app_screenshot(&mut app.h, &format!("w2-maps-resize-{suffix}.png"));
         app.h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = app.h.render();
+        app.h.paint();
         let group = w2_duplicate_map_name_group(&project);
         if group.len() >= 2 {
             for key in &group[..2] {
                 m47_v1_open_map(&mut app.h, key);
             }
             w2_settle_thumbs(&mut app.h);
-            let _ = app.h.render();
-            let _ = app.h.render();
+            app.h.paint();
+            app.h.paint();
             save_app_screenshot(&mut app.h, &format!("w2-maps-tabs-{suffix}.png"));
         }
     }
@@ -1439,7 +1439,7 @@ fn w3_map_keys_review_screenshots() {
             MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_key.clone())),
         );
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
 
         let layers_canvas = ux_map_doc(h, &doc)
             .layers_ui
@@ -1449,7 +1449,7 @@ fn w3_map_keys_review_screenshots() {
         h.ui().set_keyboard_cues(bevel::KeyboardCues::Always);
         h.ui().focus(layers_canvas);
         h.press_key(InputKey::Down, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(h, &format!("w3-map-keys-layers-{suffix}.png"));
 
         ux_send_map_edit(
@@ -1458,7 +1458,7 @@ fn w3_map_keys_review_screenshots() {
             MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_key)),
         );
         w2_settle_thumbs(h);
-        let _ = h.render();
+        h.paint();
         let palette_canvas = h
             .app()
             .palette_dock
@@ -1468,20 +1468,20 @@ fn w3_map_keys_review_screenshots() {
         h.ui().focus(palette_canvas);
         h.press_key(InputKey::Right, Modifiers::NONE);
         h.press_key(InputKey::Down, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(h, &format!("w3-map-keys-palette-{suffix}.png"));
 
         h.send(Msg::View(crate::msg::ViewMsg::OpenBrushShapeEditor));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(h, &format!("w3-map-keys-brush-shape-{suffix}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         h.ui().focus(palette_canvas);
-        let _ = h.render();
+        h.paint();
         h.press_key(InputKey::Char('g'), Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(h, &format!("w3-map-keys-tool-status-{suffix}.png"));
     }
 }
@@ -1521,7 +1521,7 @@ fn r2_maps_review_screenshots() {
         );
         let center = ux_map_doc(h, &doc).center;
         ux_center(h, &doc, center);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(h, &format!("r2-maps-{prefix}-specs-default-{suffix}.png"));
 
         // Active layer with its eye off: ground is active and hidden.
@@ -1533,7 +1533,7 @@ fn r2_maps_review_screenshots() {
                 visible: false,
             },
         );
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(h, &format!("r2-maps-{prefix}-active-hidden-{suffix}.png"));
         ux_send_map_edit(
             h,
@@ -1560,7 +1560,7 @@ fn r2_maps_review_screenshots() {
                     visible: false,
                 },
             );
-            let _ = h.render();
+            h.paint();
             save_app_screenshot(h, &format!("r2-maps-{prefix}-specs-active-{suffix}.png"));
         }
 
@@ -1589,8 +1589,8 @@ fn r2_maps_review_screenshots() {
             );
             let (point, _) = m47_v1_map_tile_point(h, &doc, center).expect("center tile");
             h.pointer_move(point);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             let status = ux_map_doc(h, &doc).status;
             let specials = h.ui()[status]
                 .text(map_doc::PANEL_SPECIALS)

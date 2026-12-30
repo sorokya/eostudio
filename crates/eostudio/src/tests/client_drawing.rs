@@ -32,8 +32,8 @@ fn find_target_for_table(
 fn open_gfx_document(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKey {
     let doc = DocKey::Gfx(file.to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let row = h
         .app()
         .documents
@@ -50,8 +50,8 @@ fn open_gfx_document(h: &mut Harness<App>, file: &str, entry_id: u32) -> DocKey 
             doc: doc.clone(),
             row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
     }
     doc
 }
@@ -157,8 +157,8 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         row: 0,
         value: FieldValue::Int(i64::from(edited_x)),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -189,8 +189,8 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         row: 0,
         value: FieldValue::Int(i64::from(edited_x - 1)),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(doc_undo_len(&h, &doc), 1, "held spinner coalesces");
 
     // A different value starts a new undo step.
@@ -212,15 +212,15 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         row: 1,
         value: FieldValue::Int(i64::from(old_y + 4)),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(doc_undo_len(&h, &doc), 2);
     assert!(h.ui()[reset1].is_enabled());
 
     // Undo reverts only the last value; redo brings it back.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let y_now = h
         .app()
         .open
@@ -237,8 +237,8 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
     assert_eq!(y_now, old_y);
     assert!(!h.ui()[label0].caption().starts_with("Y"));
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -260,8 +260,8 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -283,8 +283,8 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
     h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
         doc: doc.clone(),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -347,8 +347,8 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         col: 1,
         value: new_x,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(h.ui()[grid].cell(0, 1), format!("{new_x} *"));
     let changed = h
         .app()
@@ -365,8 +365,8 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
     h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
         doc: effect_doc.clone(),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(!h.ui()[grid].cell(0, 1).ends_with('*'));
     assert_eq!(
         h.app()
@@ -407,8 +407,8 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             key: npc_key,
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let (group, hint, label0, spin0) = {
             let editor = w2_editor(&h, &doc);
             let preview = editor.preview.as_ref().expect("npc preview");
@@ -448,14 +448,14 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             row: 0,
             value: FieldValue::Int(i64::from(old_x + 6)),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_eq!(h.ui()[spin0].get_value(), old_x + 6);
         assert!(h.ui()[label0].caption().ends_with('*'));
         assert!(h.ui()[group].is_visible());
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_eq!(
             h.app()
                 .open
@@ -481,8 +481,8 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             key: spell_key,
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let (hint, frame_spin) = {
             let editor = w2_editor(&h, &doc);
             let preview = editor.preview.as_ref().expect("spell preview");
@@ -505,8 +505,8 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             row: 3,
             value: FieldValue::Int(i64::from(old_frames + 1)),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_eq!(
             h.app()
                 .open
@@ -522,8 +522,8 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             (old_frames + 1) as u32
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_eq!(
             h.app()
                 .open
@@ -547,8 +547,8 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             key: item_key,
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let editor = w2_editor(&h, &doc);
         if let Some(RecordPreview::Item(item)) = editor.preview.as_ref() {
             let panel = &item.client_drawing.panel;
@@ -580,8 +580,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         Some(DocKey::ClientDrawing)
     );
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         document_title(
             h.app().open.as_ref().map(|open| open.project.as_ref()),
@@ -618,8 +618,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         axis: 0,
         value: FieldValue::Int(i64::from(pose_before + 12)),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().unwrap().project.client_tables.poses[0]
             .offsets
@@ -644,8 +644,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
     assert_eq!(h.ui()[spin0].get_value(), pose_before + 12);
     assert_eq!(doc_undo_len(&h, &doc), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().unwrap().project.client_tables.poses[0]
             .offsets
@@ -682,15 +682,15 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         doc: doc.clone(),
         tab: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
         doc: doc.clone(),
         tab: 1,
         row: place_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let old_place_x = h
         .app()
         .open
@@ -705,8 +705,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         row: 0,
         value: FieldValue::Int(i64::from(old_place_x + 8)),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -735,8 +735,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         tab: 1,
         row: constant_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let old_step = h
         .app()
         .open
@@ -750,8 +750,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         row: 0,
         value: FieldValue::Int(old_step + 2),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -768,22 +768,22 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         doc: doc.clone(),
         tab: 2,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
         doc: doc.clone(),
         tab: 2,
         row: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
         doc: doc.clone(),
         row: 1,
         value: FieldValue::Int(142),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
         142
@@ -806,8 +806,8 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         width: 1600,
         height: 900,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let drawing = h
         .app()
         .documents
@@ -913,8 +913,8 @@ fn r7_drag_point1_library_documents_show_live_client_view_and_toolbar() {
         row: 0,
         value: FieldValue::Int(i64::from(old_x + 12)),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let after: Vec<(i32, i32)> = h.ui()[preview]
         .renderer()
         .scene()
@@ -978,7 +978,7 @@ fn find_offset_point(
     view: bevel::Handle<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>,
     want: impl Fn(&crate::client_view::OffsetHit) -> bool,
 ) -> Option<Point> {
-    let _ = h.render();
+    h.paint();
     let rect = h.widget_rect(view)?;
     let project = h.app().open.as_ref()?.project.clone();
     let source = h.app().bitmaps.clone()?;
@@ -1023,7 +1023,7 @@ fn drag_steps(h: &mut Harness<App>, from: Point, dx: i32, dy: i32, shift: bool) 
     }
     h.mouse_button(bevel::MouseButton::Left, true);
     h.pointer_move(to);
-    let _ = h.render();
+    h.paint();
     h.mouse_button(bevel::MouseButton::Left, false);
     if shift {
         h.hold_shift(false);
@@ -1055,7 +1055,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         doc: doc.clone(),
         animate: false,
     }));
-    let _ = h.render();
+    h.paint();
     let preview = h
         .app()
         .documents
@@ -1069,7 +1069,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
     })
     .expect("the NPC figure is draggable");
     let hint = |h: &mut Harness<App>| -> String {
-        let _ = h.render();
+        h.paint();
         h.app()
             .documents
             .iter()
@@ -1084,7 +1084,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
     let label = hint(&mut h);
     // Hover shows a hand cursor and a thin outline.
     h.pointer_move(from);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.cursor(), bevel::Cursor::Grab);
     assert!(
         !h.ui()[preview].renderer().scene().lines.is_empty(),
@@ -1146,12 +1146,12 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
     h.pointer_move(from);
     h.mouse_button(bevel::MouseButton::Left, true);
     h.mouse_button(bevel::MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().documents.is_empty());
     assert_eq!(doc_undo_len(&h, &doc), undo_before + 1);
     // Undo restores the original offsets.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let restored = h
         .app()
         .open
@@ -1175,10 +1175,10 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
     h.pointer_move(from);
     h.mouse_button(bevel::MouseButton::Left, true);
     h.pointer_move(Point::new(from.x + 20, from.y));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Escape, Modifiers::NONE);
     h.mouse_button(bevel::MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     let after_cancel = h
         .app()
         .open
@@ -1208,7 +1208,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
             doc: doc.clone(),
             direction,
         }));
-        let _ = h.render();
+        h.paint();
         let before = h
             .app()
             .open
@@ -1244,7 +1244,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
             "direction {direction:?}"
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
     }
     h.send(Msg::Gfx(GfxMsg::DocDirection {
         doc: doc.clone(),
@@ -1282,7 +1282,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
     assert_eq!(after.x, before.x);
     assert_eq!(after.name_height, before.name_height + 10);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Effects: drag one frame, Shift drags every frame, and On NPC uses npc offsets.
     let effect_id = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
@@ -1300,7 +1300,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         doc: effect_doc.clone(),
         playing: false,
     }));
-    let _ = h.render();
+    h.paint();
     let effect_view = h
         .app()
         .documents
@@ -1352,7 +1352,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
     h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
         doc: effect_doc.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     let effect_point = find_offset_point(&mut h, &effect_doc, effect_view, |hit| {
         hit.group == ClientGroup::Effect
     })
@@ -1401,7 +1401,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         key: effect_id.to_string(),
         fields: vec!["character_0_x".to_owned(), "character_0_y".to_owned()],
     }));
-    let _ = h.render();
+    h.paint();
     let reset = h
         .app()
         .open
@@ -1430,7 +1430,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         doc: effect_doc.clone(),
         on_npc: true,
     }));
-    let _ = h.render();
+    h.paint();
     let on_npc = h
         .app()
         .documents
@@ -1450,8 +1450,8 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (preview, lists, row_count, panel_hint, side_combo, gender_combo) = {
         let drawing = h
             .app()
@@ -1541,7 +1541,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let target = {
         let drawing = h
             .app()
@@ -1591,7 +1591,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         drawing.panels[0].rows[2].label
     };
     h.click_widget(hair_row_label);
-    let _ = h.render();
+    h.paint();
 
     // Click a layer: it becomes the outlined layer and its numbers are picked.
     let doc_for_click = doc.clone();
@@ -1626,10 +1626,10 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
     };
     let armor_point = search(&mut h).expect("armor layer in the view");
     h.pointer_move(armor_point);
-    let _ = h.render();
+    h.paint();
     h.mouse_button(bevel::MouseButton::Left, true);
     h.mouse_button(bevel::MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     let (armor_spin, selected_layer) = {
         let drawing = h
             .app()
@@ -1673,8 +1673,8 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         row: 6,
         value: FieldValue::Int(i64::from(armor_before + 4)),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let armor_after = h.app().open.as_ref().unwrap().project.client_tables.poses[index]
         .offsets
         .armor
@@ -1683,14 +1683,14 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
     assert_eq!(armor_after, armor_before + 4);
     assert!(drawing_sprites > 0);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Labels tab shows all four label kinds and dragging edits the focused one.
     h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
         doc: doc.clone(),
         tab: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let (health_row, player_name_row, npc_name_row) = {
         let drawing = h
             .app()
@@ -1720,7 +1720,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         tab: 1,
         row: npc_name_row,
     }));
-    let _ = h.render();
+    h.paint();
     let label_scene = h.ui()[preview].renderer().scene().clone();
     let label_pictures = label_scene
         .sprites
@@ -1738,7 +1738,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         tab: 1,
         row: health_row,
     }));
-    let _ = h.render();
+    h.paint();
     let health_point = find_offset_point(&mut h, &doc, preview, |hit| {
         hit.group == ClientGroup::Place && hit.key == PlaceId::NpcHealth.key()
     })
@@ -1762,14 +1762,14 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         .place(PlaceId::NpcHealth);
     assert_ne!((new_health.x, new_health.y), (old_health.x, old_health.y));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     // Player labels switch the sample actor.
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
         doc: doc.clone(),
         tab: 1,
         row: player_name_row,
     }));
-    let _ = h.render();
+    h.paint();
     let player_subject = {
         let drawing = h
             .app()
@@ -1793,7 +1793,7 @@ fn r7_drag_point3_client_drawing_dressed_pose_layers_labels_gold_and_plain_words
         doc: doc.clone(),
         tab: 2,
     }));
-    let _ = h.render();
+    h.paint();
     let scene = h.ui()[preview].renderer().scene().clone();
     let mut piles: Vec<(i32, i32)> = scene
         .sprites
@@ -1859,7 +1859,7 @@ fn r7_drag_point4_swing_effect_and_deterministic_character_flicker() {
                 doc: doc.clone(),
                 since: Duration::from_millis(120),
             }));
-            let _ = h.render();
+            h.paint();
             if h.ui()[view]
                 .renderer()
                 .scene()
@@ -1898,8 +1898,8 @@ fn r7_drag_point4_swing_effect_and_deterministic_character_flicker() {
             key,
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         h.send(Msg::Preview(PreviewMsg::ItemDirection {
             doc: doc.clone(),
             direction: eostudio_render::Direction::Left,
@@ -1908,7 +1908,7 @@ fn r7_drag_point4_swing_effect_and_deterministic_character_flicker() {
             doc: doc.clone(),
             action: eostudio_render::CharacterAction::Attack,
         }));
-        let _ = h.render();
+        h.paint();
         let view = {
             let editor = w2_editor(&h, &doc);
             let RecordPreview::Item(item) = editor.preview.as_ref().expect("item preview") else {
@@ -1983,7 +1983,7 @@ fn perf_client_view_drag_step_keeps_map_cached() {
     };
     let npc_id = npc_graphic.parse::<u16>().expect("npc id");
     let doc = open_gfx_document(&mut h, "gfx021", npc_id as u32);
-    let _ = h.render();
+    h.paint();
     let preview = h
         .app()
         .documents
@@ -2018,7 +2018,7 @@ fn perf_client_view_drag_step_keeps_map_cached() {
         h.pointer_move(target);
         let moved = started.elapsed().as_secs_f64() * 1000.0;
         let started_render = Instant::now();
-        let _ = h.render();
+        h.paint();
         let rendered = started_render.elapsed().as_secs_f64() * 1000.0;
         let elapsed = moved + rendered;
         if index >= WARMUP {
@@ -2028,7 +2028,7 @@ fn perf_client_view_drag_step_keeps_map_cached() {
         }
     }
     h.mouse_button(bevel::MouseButton::Left, false);
-    let _ = h.render();
+    h.paint();
     let avg = steps.iter().sum::<f64>() / steps.len().max(1) as f64;
     let max = steps.iter().copied().fold(0.0, f64::max);
     let after = h
@@ -2065,8 +2065,8 @@ fn r7_drag2_point1_client_drawing_layout_view_export_compact_fields_and_wide_lib
         };
         let doc = DocKey::ClientDrawing;
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let (
             pages,
             preview,
@@ -2230,8 +2230,8 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let preview = h
         .app()
         .documents
@@ -2278,7 +2278,7 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
         .rows[0]
         .label;
     h.click_widget(first_row_label);
-    let _ = h.render();
+    h.paint();
     let point = find_offset_point(&mut h, &doc, preview, |hit| {
         hit.group == ClientGroup::Screen
     })
@@ -2316,7 +2316,7 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
         .screen_offset(eostudio_core::client_tables::ScreenAction::Stand, 0);
     assert_eq!((after.x - before.x, after.y - before.y), (dx, dy));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Walk has Whole Figure and Per Walk Step rows, following the direction
     // chosen with the view's direction buttons.
@@ -2329,7 +2329,7 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
         .find::<Button<Msg>>("Client Direction Left")
         .expect("Client View direction Left");
     h.click_widget(left_button);
-    let _ = h.render();
+    h.paint();
     let labels = row_labels(&mut h);
     assert_eq!(labels[0], "Whole Figure");
     assert_eq!(labels[1], "Per Walk Step");
@@ -2361,7 +2361,7 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
         axis: 1,
         value: FieldValue::Int(i64::from(before_step.y) - 2),
     }));
-    let _ = h.render();
+    h.paint();
     let tables = &h.app().open.as_ref().unwrap().project.client_tables;
     assert_eq!(
         tables
@@ -2377,7 +2377,7 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
     );
     h.send(Msg::Menu(MenuMsg::Undo));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Picking another row (Hair) and Shift-dragging the figure still moves
     // the Whole Figure screen offset, not the pose layer.
@@ -2394,7 +2394,7 @@ fn r7_drag2_point2_screen_positions_whole_figure_walk_step_and_shift_drag() {
         .rows[hair_row]
         .label;
     h.click_widget(hair_label);
-    let _ = h.render();
+    h.paint();
     eprintln!(
         "DBG selected_row={} layer={:?}",
         h.app()
@@ -2474,8 +2474,8 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let preview = h
         .app()
         .documents
@@ -2509,8 +2509,8 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
             tab: 1,
             row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
     };
     let is_label_art = |src: eostudio_render::BitmapRef| {
         src.gfx == eostudio_render::map::EDITOR_MARKER_GFX && src.id >= 1_000_000
@@ -2615,7 +2615,7 @@ fn r7_drag2_point3_labels_draw_text_balloon_damage_and_health_at_places() {
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let scene = h.ui()[preview].renderer().scene().clone();
     assert!(
         scene.sprites.iter().any(|sprite| {
@@ -2701,8 +2701,8 @@ fn r7_drag3_point5_emote_row_draws_the_client_emote_bubble() {
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
         doc: doc.clone(),
         tab: 1,
@@ -2725,8 +2725,8 @@ fn r7_drag3_point5_emote_row_draws_the_client_emote_bubble() {
         tab: 1,
         row: emote_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let preview = h
         .app()
         .documents
@@ -2791,8 +2791,8 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
     assert_eq!(crate::client_drawing::DRAWING_TABS[1], "Positions");
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let rows: Vec<(String, String, bool)> = {
         let drawing = h
             .app()
@@ -2882,7 +2882,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         tab: 1,
         row: npc_health_row,
     }));
-    let _ = h.render();
+    h.paint();
     let panel = panel_labels(&mut h);
     assert_eq!(&panel[..2], ["Health Bar", "Fill"]);
     let source = h.app().bitmaps.clone().expect("bitmap source");
@@ -2917,13 +2917,13 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         axis: 1,
         value: FieldValue::Int(i64::from(before.y) + 6),
     }));
-    let _ = h.render();
+    h.paint();
     let tables = &h.app().open.as_ref().unwrap().project.client_tables;
     assert_eq!(tables.place(PlaceId::NpcHealth).x, before.x + 5);
     assert_eq!(tables.place(PlaceId::NpcHealthFill).y, before.y + 6);
     h.send(Msg::Menu(MenuMsg::Undo));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Character health bar: pose choice switches Standing/Floor/Chair and the
     // view shows the character sitting for floor and chair.
@@ -2933,7 +2933,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         tab: 1,
         row: character_health_row,
     }));
-    let _ = h.render();
+    h.paint();
     let pose_combo = {
         let drawing = h
             .app()
@@ -2971,7 +2971,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let subject = {
         let drawing = h
             .app()
@@ -3031,7 +3031,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         doc: doc.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     let subject = {
         let drawing = h
             .app()
@@ -3058,7 +3058,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         tab: 1,
         row: character_damage_row,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(&panel_labels(&mut h)[..2], ["Miss", "Damage Digits"]);
     h.send(Msg::ClientDrawing(ClientDrawingMsg::PositionPose {
         doc: doc.clone(),
@@ -3068,7 +3068,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let subject = {
         let drawing = h
             .app()
@@ -3095,7 +3095,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         tab: 1,
         row: npc_name_row,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.widget_rect(pose_combo).is_none());
     let player_name_row = row_by_label(&mut h, "Name Tag", pos("Characters"));
     h.send(Msg::ClientDrawing(ClientDrawingMsg::SelectRow {
@@ -3103,7 +3103,7 @@ fn r7_drag2_point4_positions_page_headings_groups_poses_and_clean_words() {
         tab: 1,
         row: player_name_row,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.widget_rect(pose_combo).is_none());
     let subject = {
         let drawing = h
@@ -3188,8 +3188,8 @@ fn r7_drag3_point3_left_column_fits_without_horizontal_bar_and_fixed_export() {
         };
         let doc = DocKey::ClientDrawing;
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let pages = h
             .app()
             .documents
@@ -3205,8 +3205,8 @@ fn r7_drag3_point3_left_column_fits_without_horizontal_bar_and_fixed_export() {
                 doc: doc.clone(),
                 tab,
             }));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             let (list, scroll, export) = {
                 let drawing = h
                     .app()
@@ -3281,8 +3281,8 @@ fn r7_drag3_point2_reset_all_has_its_own_row_without_overlaps_everywhere() {
         };
         let doc = DocKey::ClientDrawing;
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let tables = &project.client_tables;
         for tab in 0..3 {
             h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
@@ -3344,8 +3344,8 @@ fn r7_drag3_point2_reset_all_has_its_own_row_without_overlaps_everywhere() {
                     tab,
                     row,
                 }));
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
                 let drawing = h
                     .app()
                     .documents
@@ -3394,8 +3394,8 @@ fn r7_drag3_point2_reset_all_has_its_own_row_without_overlaps_everywhere() {
                 continue;
             };
             let lib = open_gfx_document(&mut h, file, entry.id);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             let panel = h
                 .app()
                 .documents
@@ -3432,13 +3432,13 @@ fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
         doc: doc.clone(),
         tab: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (list, selected, first_entry, heading_rows) = {
         let drawing = h
             .app()
@@ -3483,7 +3483,7 @@ fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
     let before = h.ui()[list].selection();
     let heading_y = rect.y + 2 + heading_rows[0] as i32 * 13 + 6;
     h.click(Point::new(rect.x + 20, heading_y));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[list].selection(),
         before,
@@ -3497,17 +3497,17 @@ fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
         rect.x + 20,
         rect.y + 2 + row_before_heading as i32 * 13 + 6,
     ));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[list].selection(), Some(row_before_heading));
     h.press_key(InputKey::Down, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[list].selection(),
         Some(row_after_heading),
         "Down skips the heading row"
     );
     h.press_key(InputKey::Up, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[list].selection(),
         Some(row_before_heading),
@@ -3524,14 +3524,14 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
         doc: doc.clone(),
         tab: 2,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let drawing = h
         .app()
         .documents
@@ -3559,8 +3559,8 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
         tab: 2,
         row: 1,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (reset_button, reset_row_label) = {
         let drawing = h
             .app()
@@ -3611,7 +3611,7 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
 
     // Open the existing graphic picker through the field button.
     h.click_widget(picture_button);
-    let _ = h.render();
+    h.paint();
     let picker = h.app().gfx_picker.as_ref().expect("graphic picker opened");
     let entries = picker.entry_files();
     assert!(
@@ -3639,7 +3639,7 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
     let target_stored = i32::try_from(target_entry).expect("entry fits") - 1;
     let filter = format!("#{target_entry}");
     h.send(Msg::Gfx(GfxMsg::PickerFilter(filter)));
-    let _ = h.render();
+    h.paint();
     let list_handle = h.app().gfx_picker.as_ref().expect("picker open").list;
     assert_eq!(
         h.ui()[list_handle].len(),
@@ -3648,7 +3648,7 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
     );
     let list_rect = h.widget_rect(list_handle).expect("picker list");
     h.click(Point::new(list_rect.x + 10, list_rect.y + 10));
-    let _ = h.render();
+    h.paint();
     let ok_button = h.app().gfx_picker.as_ref().expect("picker open").ok_button;
     let _ = ok_button;
     let ok_rect = h.widget_rect(ok_button).expect("picker OK");
@@ -3656,8 +3656,8 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
         ok_rect.x + ok_rect.width / 2,
         ok_rect.y + ok_rect.height / 2,
     ));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().gfx_picker.is_none(), "OK closes the picker");
     let tables = &h.app().open.as_ref().unwrap().project.client_tables;
     assert_eq!(
@@ -3685,7 +3685,7 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
     }
     let undo_before = doc_undo_len(&h, &doc);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
         old_graphic,
@@ -3703,29 +3703,29 @@ fn r7_drag3_point6_gold_piles_use_the_graphic_picker_and_show_picture_and_amount
         tab: 2,
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     // Pick again and reset through the visible Reset button.
     h.click_widget(picture_button);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::PickerFilter(format!("#{target_entry}"))));
-    let _ = h.render();
+    h.paint();
     let list_handle = h.app().gfx_picker.as_ref().expect("picker open").list;
     let list_rect = h.widget_rect(list_handle).expect("picker list");
     h.click(Point::new(list_rect.x + 10, list_rect.y + 10));
-    let _ = h.render();
+    h.paint();
     let ok_button = h.app().gfx_picker.as_ref().expect("picker open").ok_button;
     let ok_rect = h.widget_rect(ok_button).expect("picker OK");
     h.click(Point::new(
         ok_rect.x + ok_rect.width / 2,
         ok_rect.y + ok_rect.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
         target_stored
     );
     h.click_widget(reset_button);
-    let _ = h.render();
+    h.paint();
     let default_graphic = ClientTables::defaults_03x().gold[1].graphic;
     assert_eq!(
         h.app().open.as_ref().unwrap().project.client_tables.gold[1].graphic,
@@ -3745,14 +3745,14 @@ fn r7_drag4_point4_gold_pictures_use_a_fixed_column_real_size_and_grouped_amount
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
         doc: doc.clone(),
         tab: 2,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let drawing = h
         .app()
         .documents
@@ -3809,8 +3809,8 @@ fn r7_drag4_point4_gold_pictures_use_a_fixed_column_real_size_and_grouped_amount
         tab: 2,
         row: 2,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let button = h
         .find::<Button<Msg>>("Picture")
         .expect("Picture graphic button");
@@ -3853,8 +3853,8 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
         .swing_effect;
     let target_swing = if default_swing == 6 { 7 } else { 6 };
     let doc = open_gfx_document(&mut h, "gfx017", entry_id);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let panel = h
         .app()
         .documents
@@ -3892,7 +3892,7 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
     // pictures (there is no None option).
     let undo_before = doc_undo_len(&h, &doc);
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[pick].is_open(),
         "clicking the picture opens the choices"
@@ -3915,8 +3915,8 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
         origin.x + popup.x + 30,
         origin.y + popup.bottom() - 4,
     ));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(!h.ui()[pick].is_open(), "picking a picture closes the list");
     let tables = &h.app().open.as_ref().unwrap().project.client_tables;
     assert_eq!(
@@ -3937,8 +3937,8 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
         h.ui()[button].hint_text()
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -3960,14 +3960,14 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
 
     // Pick again, then Reset through the visible Reset button.
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     let popup = h.ui().popup_rect(0).expect("picture choice popup");
     h.click(Point::new(
         origin.x + popup.x + 30,
         origin.y + popup.bottom() - 4,
     ));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -3981,8 +3981,8 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
         target_swing
     );
     h.click_widget(row.reset);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -4030,21 +4030,21 @@ fn r7_client_drawing_screenshots_both_sizes() {
             hit.group == ClientGroup::Npc && !hit.label.contains("Name Tag")
         }) {
             h.pointer_move(point);
-            let _ = h.render();
+            h.paint();
             h.mouse_button(bevel::MouseButton::Left, true);
             h.pointer_move(Point::new(point.x + 24, point.y + 12));
-            let _ = h.render();
+            h.paint();
             save_app_screenshot(&mut h, &format!("r7-drag-npc-dragging-{size}.png"));
             h.mouse_button(bevel::MouseButton::Left, false);
-            let _ = h.render();
+            h.paint();
             h.send(Msg::Menu(MenuMsg::Undo));
-            let _ = h.render();
+            h.paint();
         }
         if let Some(tag) = find_offset_point(&mut h, &npc_doc, preview, |hit| {
             hit.label.contains("Name Tag")
         }) {
             h.pointer_move(tag);
-            let _ = h.render();
+            h.paint();
             save_app_screenshot(&mut h, &format!("r7-drag-name-tag-{size}.png"));
         }
 
@@ -4067,8 +4067,8 @@ fn r7_client_drawing_screenshots_both_sizes() {
             row: 0,
             value: FieldValue::Int(i64::from(old_x + 7)),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r7-changed-value-{size}.png"));
 
         let effect_id = gfx_lib::group_entries("gfx024", &project.gfx_ids("gfx024"))
@@ -4079,8 +4079,8 @@ fn r7_client_drawing_screenshots_both_sizes() {
         save_app_screenshot(&mut h, &format!("r7-effect-grid-{size}.png"));
 
         h.send(Msg::Document(DocumentMsg::Open(DocKey::ClientDrawing)));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r7-client-drawing-{size}.png"));
         let row_for_key = |h: &Harness<App>, key: &str| -> usize {
             let drawing = h
@@ -4106,8 +4106,8 @@ fn r7_client_drawing_screenshots_both_sizes() {
             tab: 1,
             row: name_row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r7-position-name-npc-{size}.png"));
         let balloon_row = row_for_key(
             &h,
@@ -4118,8 +4118,8 @@ fn r7_client_drawing_screenshots_both_sizes() {
             tab: 1,
             row: balloon_row,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r7-position-balloon-character-{size}.png"));
         let health_row = row_for_key(
             &h,
@@ -4134,15 +4134,15 @@ fn r7_client_drawing_screenshots_both_sizes() {
             doc: DocKey::ClientDrawing,
             row: 1,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r7-position-health-floor-{size}.png"));
         h.send(Msg::ClientDrawing(ClientDrawingMsg::Tab {
             doc: DocKey::ClientDrawing,
             tab: 2,
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r7-drag-gold-{size}.png"));
 
         // Weapon panel with its Swing Effect picture choice open.
@@ -4168,12 +4168,12 @@ fn r7_client_drawing_screenshots_both_sizes() {
                     .expect("Swing Effect picture choice button");
                 let pick = row.picture_pick.expect("Swing Effect picture list");
                 h.click_widget(button);
-                let _ = h.render();
-                let _ = h.render();
+                h.paint();
+                h.paint();
                 assert!(h.ui()[pick].is_open(), "swing picture choice is open");
                 save_app_screenshot(&mut h, &format!("r7-drag4-swing-choice-{size}.png"));
                 h.press_key(InputKey::Escape, Modifiers::NONE);
-                let _ = h.render();
+                h.paint();
             }
         }
     }
@@ -4189,8 +4189,8 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
     };
     let doc = DocKey::ClientDrawing;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // Edit one value so the changed-only export has content.
     let old_x = h.app().open.as_ref().unwrap().project.client_tables.npc[10].x;
@@ -4199,8 +4199,8 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
         row: 0,
         value: FieldValue::Int(-33),
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_ne!(old_x, -33);
 
     let output_dir = temp.path.join("drawing-out");
@@ -4216,7 +4216,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
         .map(|drawing| drawing.export_button)
         .expect("export button");
     h.click_widget(export_button);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().client_drawing_export_dialog.is_some());
     let (dialog_form, export_button, format_combo, category0, changed_check) = {
         let dialog = h
@@ -4245,10 +4245,10 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
     h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportResult(
         bevel::ModalResult::Cancel,
     )));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().client_drawing_export_dialog.is_none());
     h.send(Msg::Menu(MenuMsg::ExportClientDrawing));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().client_drawing_export_dialog.is_some());
 
     // Toggle changed-only and write TOML from the dialog.
@@ -4259,7 +4259,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
     h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportOutput(
         output_text.clone(),
     )));
-    let _ = h.render();
+    h.paint();
     let (export_button, status_label, format_combo, changed_check) = {
         let dialog = h
             .app()
@@ -4281,7 +4281,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
             .contains("client_drawing.toml")
     );
     h.click_widget(export_button);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().client_drawing_export_dialog.is_none());
     let toml_path = output_dir.join("client_drawing.toml");
     assert!(toml_path.exists(), "TOML export written");
@@ -4309,7 +4309,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
 
     // Reopen: the dialog remembers the same choices.
     h.send(Msg::Menu(MenuMsg::ExportClientDrawing));
-    let _ = h.render();
+    h.paint();
     let (reopened_format, reopened_changed, reopened_output) = {
         let dialog = h
             .app()
@@ -4332,7 +4332,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
             checked: false,
         }));
     }
-    let _ = h.render();
+    h.paint();
     let disabled_button = h
         .app()
         .client_drawing_export_dialog
@@ -4357,7 +4357,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
             false,
         )));
         h.send(Msg::ClientDrawing(ClientDrawingMsg::ExportFormat(index)));
-        let _ = h.render();
+        h.paint();
         let button = h
             .app()
             .client_drawing_export_dialog
@@ -4365,14 +4365,14 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
             .unwrap()
             .export_button;
         h.click_widget(button);
-        let _ = h.render();
+        h.paint();
         let path = output_dir.join(file);
         assert!(path.exists(), "{file} written");
         let content = fs::read_to_string(&path).expect("read export");
         assert!(content.contains(marker), "{file} contains {marker}");
         if index != 4 {
             h.send(Msg::Menu(MenuMsg::ExportClientDrawing));
-            let _ = h.render();
+            h.paint();
         }
     }
     let _ = project;

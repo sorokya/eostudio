@@ -16,7 +16,7 @@ fn load_project(h: &mut Harness<App>, _project_dir: &Path) {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn button_with_caption(h: &mut Harness<App>, caption: &str) -> Option<Handle<Button<Msg>>> {
@@ -34,7 +34,7 @@ fn type_into(h: &mut Harness<App>, edit: Handle<Edit<Msg>>, text: &str) {
     } else {
         h.type_text(text);
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn load_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
@@ -153,7 +153,7 @@ fn expand_tree_section(h: &mut Harness<App>, section: &str) {
         .find(section)
         .unwrap_or_else(|| panic!("tree section {section}"));
     h.send(Msg::Tree(TreeMsg::Expand(node)));
-    let _ = h.render();
+    h.paint();
 }
 
 fn export_client_map(temp: &TempDir) -> BTreeMap<String, Vec<u8>> {
@@ -194,7 +194,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
     };
     let doc = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (grid, search) = {
         let document = h
             .app()
@@ -220,7 +220,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         doc: doc.clone(),
         text: "a".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let filtered = h
         .app()
         .documents
@@ -263,8 +263,8 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
 
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1500, 720);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let wide_text = text_column(&mut h);
     let wide_grid = grid_width(&h);
     assert!(
@@ -280,8 +280,8 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         "Text column ({wide_text}) fills the wider grid ({wide_grid})"
     );
     h.ui().set_form_size(main_form, 1100, 720);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     let baseline_lines = h
         .app()
@@ -300,7 +300,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         col: 1,
         text: "Edited credit line".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let edited_line = |h: &Harness<App>| -> String {
         let document = h
             .app()
@@ -335,20 +335,20 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         Some(1)
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(edited_line(&h), baseline_lines[first_visible]);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(edited_line(&h), "Edited credit line");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Add, insert, move and remove lines, each undoable and redoable.
     h.send(Msg::Strings(StringsMsg::Filter {
         doc: doc.clone(),
         text: String::new(),
     }));
-    let _ = h.render();
+    h.paint();
     let cleared_text = text_column(&mut h);
     assert!(
         cleared_text <= initial_text && cleared_text >= initial_text - 16,
@@ -370,31 +370,31 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
     };
     let baseline = lines_of(&h);
     h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     let added = lines_of(&h);
     assert_eq!(added.len(), baseline.len() + 1);
     assert_eq!(added.last().map(String::as_str), Some(""));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(lines_of(&h), baseline);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(lines_of(&h).len(), baseline.len() + 1);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 1,
     }));
     h.send(Msg::Strings(StringsMsg::InsertLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     let inserted = lines_of(&h);
     assert_eq!(inserted.len(), baseline.len() + 1);
     assert_eq!(inserted[1], "");
     assert_eq!(inserted[2], baseline[1]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(lines_of(&h), baseline);
 
     h.send(Msg::Strings(StringsMsg::SelectLine {
@@ -405,32 +405,32 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         doc: doc.clone(),
         delta: 1,
     }));
-    let _ = h.render();
+    h.paint();
     let moved = lines_of(&h);
     assert_eq!(moved[0], baseline[1]);
     assert_eq!(moved[1], baseline[0]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(lines_of(&h), baseline);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(lines_of(&h)[0], baseline[1]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
     }));
     h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     let removed = lines_of(&h);
     assert_eq!(removed, baseline[1..]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(lines_of(&h), baseline);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(lines_of(&h), baseline[1..]);
 }
 
@@ -457,16 +457,16 @@ fn m6_a_edf_preserves_encoding_and_trailing_newline_through_save_load_export_imp
     .expect("parse dat005");
     assert_eq!(original.encoding, EdfEncoding::LineScramble(7));
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::EditCell {
         doc: doc.clone(),
         row: 0,
         col: 1,
         text: "Edited English dialog line".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
 
     let project_dir = temp.path.join("project");
     let saved_toml =
@@ -590,7 +590,7 @@ fn m6_a_help_preview_renders_tags_and_links_open_pages() {
     };
     let index_doc = DocKey::Text("help/index.txt".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(index_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (target, row) = {
         let document = h
             .app()
@@ -612,7 +612,7 @@ fn m6_a_help_preview_renders_tags_and_links_open_pages() {
         x: 60,
         y: 4 + row as i32 * 14 + 2,
     }));
-    let _ = h.render();
+    h.paint();
     let buttons_doc = DocKey::Text("help/buttons.txt".to_owned());
     let opened = h
         .app()
@@ -641,7 +641,7 @@ fn m6_a_help_source_edit_undo_redo_coalesces_and_validates() {
     };
     let doc = DocKey::Text("help/buttons.txt".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let original = h
         .app()
         .open
@@ -663,17 +663,17 @@ fn m6_a_help_source_edit_undo_redo_coalesces_and_validates() {
         doc: doc.clone(),
         text: text1,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
         doc: doc.clone(),
         text: text2,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
         doc: doc.clone(),
         text: text3.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     {
         let document = h
             .app()
@@ -703,7 +703,7 @@ fn m6_a_help_source_edit_undo_redo_coalesces_and_validates() {
         Some(&text3.clone().into_bytes())
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -715,7 +715,7 @@ fn m6_a_help_source_edit_undo_redo_coalesces_and_validates() {
         Some(&original)
     );
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app()
             .open
@@ -730,7 +730,7 @@ fn m6_a_help_source_edit_undo_redo_coalesces_and_validates() {
     // Unknown tags and broken links appear as Problems validation findings.
     let bad = append_help_line(&text3, "<bogus>Bad tag\n<link nowhere>Missing page");
     h.send(Msg::HelpDoc(HelpDocMsg::TextChanged { doc, text: bad }));
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().unwrap();
     let problems = eostudio_core::validate::validate(&open.project, &open.refs);
     assert!(
@@ -784,7 +784,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
         action: TreeAction::New,
         node_key: "table:help".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let edit = h
         .app()
         .new_help_dialog
@@ -795,7 +795,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     let ok = h.app().new_help_dialog.as_ref().unwrap().ok;
     assert!(h.ui()[ok].is_enabled());
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().new_help_dialog.is_none());
     assert!(
         current_project(&h)
@@ -811,7 +811,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     assert!(String::from_utf8_lossy(&meta).contains("getting_started.ehf"));
     h.focus_widget(h.app().project_tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         !current_project(&h)
             .client_files
@@ -823,7 +823,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
         action: TreeAction::RenameKey,
         node_key: "help:help/buttons.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let edit = h
         .app()
         .rename_key_dialog
@@ -835,7 +835,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     assert!(h.ui()[ok].is_enabled(), "rename help page valid");
     save_app_screenshot(&mut h, "m6-a-help-rename-dialog.png");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().rename_key_dialog.is_none());
     assert!(
         !current_project(&h)
@@ -858,7 +858,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     assert!(meta_text.contains("controls.ehf"));
     assert!(!meta_text.contains("buttons.ehf"));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         current_project(&h)
             .client_files
@@ -866,7 +866,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     );
     assert!(index_has_link(&h, "buttons"));
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert!(
         current_project(&h)
             .client_files
@@ -874,7 +874,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     );
     assert!(index_has_link(&h, "controls"));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Delete lists every linking page with links (D17).
     let links = crate::help_doc::help_links_to(current_project(&h).as_ref(), "index");
@@ -883,7 +883,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
         action: TreeAction::Delete,
         node_key: "help:help/index.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_some(), "delete dialog opens");
     let dialog_links: Vec<Handle<bevel::LinkLabel<Msg>>> = h
         .widgets::<bevel::LinkLabel<Msg>>()
@@ -910,7 +910,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
         .map(|index| dialog_links[index])
         .expect("buttons linking row");
     h.click_widget(buttons_link);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_none());
     assert!(
         h.app()
@@ -924,10 +924,10 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
         action: TreeAction::Delete,
         node_key: "help:help/index.txt".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let delete_button = button_with_caption(&mut h, "Delete Anyway").expect("Delete Anyway button");
     h.click_widget(delete_button);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_none());
     assert!(
         !current_project(&h)
@@ -948,7 +948,7 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
     // Project undo restores the deleted page.
     h.focus_widget(h.app().project_tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         current_project(&h)
             .client_files
@@ -966,7 +966,7 @@ fn m6_a_edited_help_survives_save_load_export_import() {
     };
     let help_doc = DocKey::Text("help/buttons.txt".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(help_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let source = help_source(
         h.app().open.as_ref().unwrap().project.as_ref(),
         "help/buttons.txt",
@@ -976,9 +976,9 @@ fn m6_a_edited_help_survives_save_load_export_import() {
         doc: help_doc,
         text: edited_help.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
 
     let project_dir = temp.path.join("project");
     let root = project_dir.to_string_lossy().into_owned();
@@ -1038,7 +1038,7 @@ fn m6_a2_passthrough_files_are_not_shown_or_openable() {
     );
     let doc = DocKey::Text(format!("passthrough/{passthrough_key}"));
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().documents.iter().any(|document| document.key == doc),
         "passthrough documents do not open"
@@ -1053,8 +1053,8 @@ fn m11_final_strings_editor_opens_at_first_line() {
     };
     let doc = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let grid = h
         .app()
         .documents
@@ -1127,7 +1127,7 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
 
     let doc = DocKey::Text("strings/dat002.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (
         grid,
         info,
@@ -1204,7 +1204,7 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
         col: 1,
         text: "TAMPERED".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[value].text(), expected_check);
     assert_eq!(
         h.app()
@@ -1222,7 +1222,7 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
 
     // The page links back to the table it is generated from.
     h.click_widget(link);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -1233,7 +1233,7 @@ fn fb5_client_credits_check_is_generated_read_only_and_round_trips() {
 
     // Export regenerates dat002 byte-identically from the current credits.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let exported = export_client_map(&temp);
     assert_eq!(
         exported.get("data/dat002.edf"),
@@ -1251,10 +1251,10 @@ fn fb5_client_credits_check_tracks_edited_credits_on_export() {
     let credits = DocKey::Text("strings/dat005.toml".to_owned());
     // Edit a regular string table to make sure its own export is preserved.
     h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
-    let _ = h.render();
+    h.paint();
     let derived = DocKey::Text("strings/dat002.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(derived.clone())));
-    let _ = h.render();
+    h.paint();
     let derived_value = h
         .app()
         .documents
@@ -1265,14 +1265,14 @@ fn fb5_client_credits_check_tracks_edited_credits_on_export() {
         .expect("derived value box");
     let call = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(call.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::EditCell {
         doc: call.clone(),
         row: 0,
         col: 1,
         text: "Endless Online AEO".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let raw = eostudio_formats::edf::encode_file(&project_edf(
         &current_project(&h),
         "strings/dat001.toml",
@@ -1285,7 +1285,7 @@ fn fb5_client_credits_check_tracks_edited_credits_on_export() {
         "open read-only credits check refreshes when credits change"
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let exported = export_client_map(&temp);
     let credits_bytes = exported.get("data/dat001.edf").expect("exported credits");
     let expected_export = eostudio_formats::edf::credits_check_text(credits_bytes);
@@ -1321,7 +1321,7 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
 
     let doc = DocKey::Text("strings/dat003.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (grid, info, title_label, sort_button) = {
         let document = h
             .app()
@@ -1362,7 +1362,7 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
 
     // Add a word, edit it, sort, remove a word, checking the persisted format.
     h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].rows(), word_count + 1);
     h.send(Msg::Strings(StringsMsg::EditCell {
         doc: doc.clone(),
@@ -1370,7 +1370,7 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
         col: 1,
         text: "zznonsense".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     expected_words.push("zznonsense".to_owned());
     let parse_words = |h: &Harness<App>| -> Vec<String> {
         let project = current_project(h);
@@ -1391,7 +1391,7 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
     };
     assert_eq!(parse_words(&h), expected_words);
     h.send(Msg::Strings(StringsMsg::SortWords { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     let mut sorted = expected_words.clone();
     sorted.sort_by_key(|word| word.to_lowercase());
     assert_eq!(parse_words(&h), sorted);
@@ -1411,21 +1411,21 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
         row: 0,
     }));
     h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     sorted.remove(0);
     assert_eq!(parse_words(&h), sorted);
 
     // Undo every action: the original bytes and single-line colon format return.
     for _ in 0..4 {
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         current_project(&h).client_files.get("strings/dat003.toml"),
         Some(&baseline_bytes)
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let exported = export_client_map(&temp);
     assert_eq!(
         exported.get("data/dat003.edf"),
@@ -1461,7 +1461,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
 
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(document_panel_title(&mut h, &dialog), "Dialog Texts");
     let (grid, info) = {
         let document = h
@@ -1496,7 +1496,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         doc: dialog.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     let columns = h.ui()[grid].columns().to_vec();
     assert_eq!(columns.len(), 9, "No. plus Title/Message per language");
     assert_eq!(
@@ -1567,7 +1567,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         doc: dialog.clone(),
         row: long_row,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].hint_text(), long_text);
     let (source_title_editor, source_editor) = h
         .app()
@@ -1594,7 +1594,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         doc: dialog.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
 
     // Editing the Dutch title cell writes only the Dutch file.
     let english_before = current_project(&h)
@@ -1608,7 +1608,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         col: 3,
         text: "Server bezet!".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat007.toml").lines[0],
         "Server bezet!"
@@ -1620,7 +1620,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     );
     assert_eq!(h.ui()[grid].cell(0, 3), "Server bezet!");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat007.toml").lines[0],
         dutch.lines[0]
@@ -1632,18 +1632,18 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         col: 4,
         text: "Probeer het later opnieuw.".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat007.toml").lines[1],
         "Probeer het later opnieuw."
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // UI texts is its own group with the same schema-defined language columns.
     let ui = DocKey::Text("strings/dat006.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(ui.clone())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(document_panel_title(&mut h, &ui), "UI Texts");
     let ui_grid = h
         .app()
@@ -1671,7 +1671,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         doc: ui.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[ui_grid]
             .columns()
@@ -1693,7 +1693,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
         "UI texts \u{00b7} 4 languages \u{00b7} 434 texts"
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let exported = export_client_map(&temp);
     assert_eq!(
         exported.get("data/dat007.edf"),
@@ -1718,7 +1718,7 @@ fn fb5_client_multilingual_missing_entries_show_empty_and_edit_creates_line() {
     };
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     let grid = h
         .app()
         .documents
@@ -1747,7 +1747,7 @@ fn fb5_client_multilingual_missing_entries_show_empty_and_edit_creates_line() {
         col: 4,
         text: "Aangevuld".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let dutch = project_edf(&current_project(&h), "strings/dat007.toml");
     assert_eq!(dutch.lines.len(), 276);
     assert_eq!(dutch.lines[275], "Aangevuld");
@@ -1783,7 +1783,7 @@ fn fb5_client_string_schema_drives_group_title_and_languages() {
 
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(document_panel_title(&mut h, &dialog), "Gesprekken");
     let grid = h
         .app()
@@ -1797,7 +1797,7 @@ fn fb5_client_string_schema_drives_group_title_and_languages() {
         doc: dialog.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid]
             .columns()
@@ -1870,7 +1870,7 @@ fn fb5_words_headers_and_tree_captions_have_no_jargon_and_keep_it_in_tooltip() {
         .find(|node| h.ui()[tree].caption(*node) == Some("Credits"))
         .expect("Credits row");
     h.send(Msg::Tree(TreeMsg::Expand(credits_node)));
-    let _ = h.render();
+    h.paint();
     let child_nodes = h.ui()[tree]
         .children(credits_node)
         .expect("Credits children")
@@ -1904,7 +1904,7 @@ fn fb5_words_headers_and_tree_captions_have_no_jargon_and_keep_it_in_tooltip() {
     for file in &docs {
         let doc = DocKey::Text(file.clone());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         let (title_label, info, grid) = {
             let document = h
                 .app()
@@ -1945,7 +1945,7 @@ fn fb5_words_headers_and_tree_captions_have_no_jargon_and_keep_it_in_tooltip() {
     for (file, stem) in crate::help_doc::help_pages(&project) {
         let doc = DocKey::Text(file.clone());
         h.send(Msg::Document(DocumentMsg::Open(doc)));
-        let _ = h.render();
+        h.paint();
         let (title_label, info, panel) = {
             let document = h
                 .app()
@@ -2009,40 +2009,40 @@ fn fb5_client_string_screenshots() {
         };
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         expand_tree_section(&mut h, "table:strings");
         let tree = h.app().project_tree;
         if let Some(credits_node) = h.ui()[tree].find("string:strings/dat001.toml") {
             h.send(Msg::Tree(TreeMsg::Expand(credits_node)));
         }
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w9-strings-tree-{suffix}.png"));
 
         let credits = DocKey::Text("strings/dat001.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(credits)));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w9-strings-credits-{suffix}.png"));
 
         let credits_check = DocKey::Text("strings/dat002.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(credits_check)));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w9-strings-credits-check-{suffix}.png"));
 
         let word_filter = DocKey::Text("strings/dat003.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(word_filter)));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w9-strings-word-filter-{suffix}.png"));
 
         let song_names = DocKey::Text("strings/dat004.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(song_names)));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w9-strings-song-names-{suffix}.png"));
 
         let dialog = DocKey::Text("strings/dat005.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(dialog)));
-        let _ = h.render();
+        h.paint();
         let grid = h
             .app()
             .documents
@@ -2076,7 +2076,7 @@ fn fb5_client_string_screenshots() {
 
         let ui = DocKey::Text("strings/dat006.toml".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(ui)));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w9-strings-ui-texts-{suffix}.png"));
     }
 }
@@ -2099,7 +2099,7 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
     for (file, first_caption, add_caption, column_count, has_sort, indexed) in cases {
         let doc = DocKey::Text(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         let grid = h
             .app()
             .documents
@@ -2161,7 +2161,7 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
     // The detail pane is present below each editable grid and hidden on generated pages.
     let derived = DocKey::Text("strings/dat002.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(derived.clone())));
-    let _ = h.render();
+    h.paint();
     let detail_group = h
         .app()
         .documents
@@ -2206,7 +2206,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
         .collect();
     let doc = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let grid = h
         .app()
         .documents
@@ -2240,7 +2240,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
 
     // Add at End appends a blank title/message pair to every language file as one step.
     h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     let after_add = current_project(&h);
     for (file, lines) in files.iter().zip(&baseline_lines) {
         let updated = project_edf(&after_add, file).lines;
@@ -2251,7 +2251,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
     assert_eq!(undo_len(&h), 1, "Add at End is one undo step");
     assert_eq!(undo_cursor(&h), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(files_match(&h, &baseline), "undo Add restores every file");
     assert_eq!(undo_cursor(&h), 0);
 
@@ -2266,7 +2266,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
         delta: 1,
     }));
     h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     assert!(
         files_match(&h, &baseline),
         "refused row edits change nothing"
@@ -2279,7 +2279,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
         row: 0,
     }));
     h.send(Msg::Strings(StringsMsg::Clear { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     let after_clear = current_project(&h);
     for (file, lines) in files.iter().zip(&baseline_lines) {
         let updated = project_edf(&after_clear, file).lines;
@@ -2291,7 +2291,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
     assert_eq!(undo_len(&h), 1, "Clear is one undo step");
     assert_eq!(undo_cursor(&h), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(files_match(&h, &baseline), "undo Clear restores every file");
 
     // UI Texts keeps one line per row: Add at End and Clear still touch all four files in one step.
@@ -2320,9 +2320,9 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
         .collect();
     let ui = DocKey::Text("strings/dat006.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(ui.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::AddLine { doc: ui.clone() }));
-    let _ = h.render();
+    h.paint();
     let after_add = current_project(&h);
     for (file, lines) in ui_files.iter().zip(&ui_lines) {
         let updated = project_edf(&after_add, file).lines;
@@ -2330,7 +2330,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
         assert_eq!(updated.last().map(String::as_str), Some(""));
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         ui_baseline
             .iter()
@@ -2342,7 +2342,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
         row: 0,
     }));
     h.send(Msg::Strings(StringsMsg::Clear { doc: ui.clone() }));
-    let _ = h.render();
+    h.paint();
     let after_clear = current_project(&h);
     for (file, lines) in ui_files.iter().zip(&ui_lines) {
         let updated = project_edf(&after_clear, file).lines;
@@ -2351,7 +2351,7 @@ fn w9_grouped_rows_add_and_clear_are_single_undo_steps() {
         assert_eq!(&updated[1..], &lines[1..]);
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         ui_baseline
             .iter()
@@ -2370,7 +2370,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     };
     let doc = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (grid, detail_editor, detail_group, detail_error) = {
         let strings = h
             .app()
@@ -2398,7 +2398,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: doc.clone(),
         row: long_index,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[detail_group].caption(),
         format!("Line {}", long_index + 1),
@@ -2416,7 +2416,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
             doc: doc.clone(),
             text: text.clone(),
         }));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
@@ -2436,7 +2436,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     );
     assert_eq!(h.ui()[detail_editor].text(), edited);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
         "Edited full credit ",
@@ -2445,7 +2445,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     for _ in 0..4 {
         h.send(Msg::Menu(MenuMsg::Undo));
     }
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
         long_text
@@ -2458,7 +2458,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: doc.clone(),
         text: "Not allowed: 世界".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat001.toml").lines[long_index],
         baseline_line,
@@ -2483,7 +2483,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: doc.clone(),
         text: "line\nbreak".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[detail_error].caption().contains("line breaks"),
         "line break message: {}",
@@ -2493,7 +2493,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: doc.clone(),
         text: "Fixed credit text".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[detail_error].caption(),
         "",
@@ -2504,7 +2504,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         "Fixed credit text"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Grid cell edits use the same refusal and keep the old cell visible.
     h.send(Msg::Strings(StringsMsg::EditCell {
@@ -2513,7 +2513,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         col: 1,
         text: "Bad 世界".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].cell(0, 1), credits.lines[0]);
     assert!(h.ui()[detail_error].caption().contains("can't display"));
 
@@ -2525,7 +2525,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         .cloned()
         .expect("dat003");
     h.send(Msg::Document(DocumentMsg::Open(filter.clone())));
-    let _ = h.render();
+    h.paint();
     let (filter_grid, filter_detail, filter_detail_group, filter_error) = {
         let strings = h
             .app()
@@ -2548,7 +2548,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         col: 1,
         text: "bad:word".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         current_project(&h).client_files.get("strings/dat003.toml"),
         Some(&filter_baseline),
@@ -2564,7 +2564,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: filter.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[filter_detail_group].caption(),
         "Word 1",
@@ -2575,7 +2575,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: filter.clone(),
         text: "another:bad".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[filter_error].caption().contains("can't contain ':'"));
     assert_eq!(
         current_project(&h).client_files.get("strings/dat003.toml"),
@@ -2585,7 +2585,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: filter.clone(),
         text: "cleanword".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[filter_error].caption(), "");
     assert_eq!(
         h.ui()[filter_grid].cell(0, 1),
@@ -2593,7 +2593,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         "original word {original_detail} edited"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         current_project(&h).client_files.get("strings/dat003.toml"),
         Some(&filter_baseline)
@@ -2602,7 +2602,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
     // Dialog Texts: selecting a message cell shows and edits the second EDF line.
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     let (dialog_grid, dialog_detail, dialog_error, dialog_editor) = {
         let strings = h
             .app()
@@ -2623,13 +2623,13 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: dialog.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui()[dialog_grid].select(Some((0, 2)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[dialog_detail].text(), english.lines[1]);
     assert_eq!(h.ui()[dialog_error].caption(), "");
     h.send(Msg::Strings(StringsMsg::EditCell {
@@ -2638,7 +2638,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         col: 2,
         text: "Bad 世界".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[dialog_error].caption().contains("can't display"));
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat005.toml").lines[1],
@@ -2648,7 +2648,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         doc: dialog.clone(),
         text: "Updated dialog message".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat005.toml").lines[1],
         "Updated dialog message"
@@ -2725,7 +2725,7 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     };
     let doc = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let grid = h
         .app()
         .documents
@@ -2748,7 +2748,7 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     h.focus_widget(grid);
     h.ui()[grid].select(Some((clip_row, 1)));
     h.send(Msg::Menu(MenuMsg::Copy));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.clipboard(),
         line_one,
@@ -2756,7 +2756,7 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     );
 
     h.send(Msg::Menu(MenuMsg::Delete));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].rows(),
         total - 1,
@@ -2764,14 +2764,14 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     );
     assert_eq!(h.ui()[grid].cell(clip_row, 1), next_text);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].rows(), total);
     assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
 
     h.ui()[grid].select(Some((clip_row - 1, 1)));
     assert!(h.has_focus(grid), "strings grid keeps focus after undo");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].rows(),
         total + 1,
@@ -2779,12 +2779,12 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     );
     assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].rows(), total);
 
     h.ui()[grid].select(Some((clip_row, 1)));
     h.send(Msg::Menu(MenuMsg::Cut));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.clipboard(),
         line_one,
@@ -2797,7 +2797,7 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     );
     assert_eq!(h.ui()[grid].cell(clip_row, 1), next_text);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[grid].rows(), total);
     assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
 }
@@ -2818,7 +2818,7 @@ fn r2_content_indexed_tables_offer_only_add_at_end_and_clear() {
         m47_v1_close_all_docs(&mut h);
         let doc = DocKey::Text(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         assert!(
             button_with_caption(&mut h, "Add at End").is_some(),
             "{file}: Add at End button"
@@ -2851,7 +2851,7 @@ fn r2_content_indexed_tables_offer_only_add_at_end_and_clear() {
             delta: 1,
         }));
         h.send(Msg::Strings(StringsMsg::RemoveLine { doc: doc.clone() }));
-        let _ = h.render();
+        h.paint();
         let after = &h
             .app()
             .open
@@ -2868,7 +2868,7 @@ fn r2_content_indexed_tables_offer_only_add_at_end_and_clear() {
         m47_v1_close_all_docs(&mut h);
         let doc = DocKey::Text(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc)));
-        let _ = h.render();
+        h.paint();
         for caption in ["Insert Above", "Remove", "Move Up", "Move Down"] {
             assert!(
                 button_with_caption(&mut h, caption).is_some(),
@@ -2896,7 +2896,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     };
     let doc = DocKey::Text("strings/dat004.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let grid = h
         .app()
         .documents
@@ -2915,9 +2915,9 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
         doc: doc.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Delete));
-    let _ = h.render();
+    h.paint();
     let after_delete = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     assert_eq!(
         after_delete.len(),
@@ -2928,7 +2928,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     assert_eq!(&after_delete[..2], &original[..2]);
     assert_eq!(&after_delete[3..], &original[3..]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat004.toml").lines,
         original
@@ -2939,10 +2939,10 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
         doc: doc.clone(),
         row: 3,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("one\ntwo");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let after_paste = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     assert_eq!(after_paste.len(), total, "Paste does not shift lines");
     assert_eq!(after_paste[3], "one");
@@ -2950,7 +2950,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     assert_eq!(&after_paste[..3], &original[..3]);
     assert_eq!(&after_paste[5..], &original[5..]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat004.toml").lines,
         original
@@ -2962,9 +2962,9 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Delete, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let after_key_delete = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     assert_eq!(
         after_key_delete.len(),
@@ -2973,16 +2973,16 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     );
     assert_eq!(after_key_delete[1], "");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     h.ui()[grid].select(Some((1, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("key paste");
     h.press_key(InputKey::Char('v'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let after_key_paste = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     assert_eq!(
         after_key_paste.len(),
@@ -2991,17 +2991,17 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     );
     assert_eq!(after_key_paste[1], "key paste");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     h.ui()[grid].select(Some((total - 1, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: total - 1,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("overflow one\noverflow two");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat004.toml").lines,
         original,
@@ -3025,7 +3025,7 @@ fn r2_content_add_while_filtered_selects_and_edits_new_row() {
     };
     let doc = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let old_count = h
         .app()
         .documents
@@ -3038,7 +3038,7 @@ fn r2_content_add_while_filtered_selects_and_edits_new_row() {
         doc: doc.clone(),
         text: "Server".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let (grid, search) = h
         .app()
         .documents
@@ -3049,7 +3049,7 @@ fn r2_content_add_while_filtered_selects_and_edits_new_row() {
         .expect("dialog controls");
     assert_eq!(h.ui()[search].text(), "Server");
     h.send(Msg::Strings(StringsMsg::AddLine { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     let (row_count, selected, filter, visible, focus) = {
         let strings = h
             .app()
@@ -3088,7 +3088,7 @@ fn r2_content_add_while_filtered_selects_and_edits_new_row() {
     );
     h.type_text("New dialog title");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let lines = project_edf(&current_project(&h), "strings/dat005.toml").lines;
     assert_eq!(
         lines[old_count * 2],
@@ -3106,19 +3106,19 @@ fn r2_content_cleared_rows_export_and_round_trip() {
     let edit = |h: &mut Harness<App>, file: &str, row: usize| {
         let doc = DocKey::Text(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Strings(StringsMsg::SelectLine {
             doc: doc.clone(),
             row,
         }));
         h.send(Msg::Strings(StringsMsg::Clear { doc }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "strings/dat004.toml", 2);
     edit(&mut h, "strings/dat005.toml", 0);
     edit(&mut h, "strings/dat006.toml", 0);
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let exported = export_client_map(&temp);
 
     let mut checked = Vec::new();
@@ -3220,19 +3220,19 @@ fn r2_content_strings_row_menu_matches_indexed_rules() {
             h.press_key(InputKey::Down, Modifiers::NONE);
         }
         h.press_key(InputKey::Enter, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     };
 
     let fixed = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(fixed.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::RowContext {
         doc: fixed.clone(),
         row: 0,
         col: 1,
         point: Point::new(40, 40),
     }));
-    let _ = h.render();
+    h.paint();
     let items = captions(&mut h);
     assert_eq!(items, vec!["Add at End", "Clear"], "fixed row menu");
     choose(&mut h, "Clear");
@@ -3240,18 +3240,18 @@ fn r2_content_strings_row_menu_matches_indexed_rules() {
     assert_eq!(&cleared[..2], &["".to_owned(), "".to_owned()]);
     assert_eq!(cleared.len(), 276);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     let plain = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(plain.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::RowContext {
         doc: plain.clone(),
         row: 0,
         col: 1,
         point: Point::new(40, 40),
     }));
-    let _ = h.render();
+    h.paint();
     let items = captions(&mut h);
     for expected in ["Insert Above", "Remove", "Move Up", "Move Down"] {
         assert!(
@@ -3266,7 +3266,7 @@ fn r2_content_strings_row_menu_matches_indexed_rules() {
         "unindexed row menu has no fixed-row actions: {items:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -3281,8 +3281,8 @@ fn r2_content_text_and_sheet_editor_screenshots() {
         };
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         for (doc, name) in [
             (
                 DocKey::Text("strings/dat005.toml".to_owned()),
@@ -3298,8 +3298,8 @@ fn r2_content_text_and_sheet_editor_screenshots() {
             ),
         ] {
             h.send(Msg::Document(DocumentMsg::Open(doc)));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             save_app_screenshot(&mut h, &format!("r2-content-{name}-{suffix}.png"));
         }
     }
@@ -3333,7 +3333,7 @@ fn r2_choose_menu(h: &mut Harness<App>, needle: &str) {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -3356,12 +3356,12 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         .collect();
     let doc = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::AllLanguages {
         doc: doc.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     let grid = r2_strings_doc(&h, &doc).grid;
 
     // Copy dialog 1 (a full grid row) and paste it on dialog 5: every language
@@ -3372,9 +3372,9 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Copy));
-    let _ = h.render();
+    h.paint();
     assert!(h.clipboard().contains('\t'), "a copied row is tabbed");
     h.focus_widget(grid);
     h.ui()[grid].select(Some((4, 1)));
@@ -3382,9 +3382,9 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         doc: doc.clone(),
         row: 4,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     for (file, before) in files.iter().zip(&baseline) {
         let after = project_edf(&current_project(&h), file).lines;
         assert_eq!(after.len(), before.len(), "{file}: paste adds no rows");
@@ -3407,7 +3407,7 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         "one undo step for a block paste"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     for (file, before) in files.iter().zip(&baseline) {
         assert_eq!(&project_edf(&current_project(&h), file).lines, before);
     }
@@ -3420,17 +3420,17 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         doc: doc.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("Alpha\tBeta\nGamma\tDelta");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let dutch = project_edf(&current_project(&h), "strings/dat007.toml").lines;
     assert_eq!(&dutch[4..8], &["Alpha", "Beta", "Gamma", "Delta"]);
     assert_eq!(dutch.len(), baseline[1].len());
     assert!(dutch.iter().all(|line| !line.contains(['\t', '\n', '\r'])));
     assert_eq!(r2_undo_cursor(&h, &doc), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat007.toml").lines,
         baseline[1]
@@ -3451,10 +3451,10 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         doc: doc.clone(),
         row: 137,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("X\nY");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         &h.app().open.as_ref().expect("open").project.client_files,
         &before,
@@ -3476,10 +3476,10 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         doc: doc.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("A\tB\tC\tD\tE\tF\tG\tH\tI");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         &h.app().open.as_ref().expect("open").project.client_files,
         &before,
@@ -3493,12 +3493,12 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::DetailChanged {
         doc: doc.clone(),
         text: "Line one\nLine two".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let detail_error = r2_strings_doc(&h, &doc).detail_error;
     let error = h.ui()[detail_error].caption().to_owned();
     assert!(
@@ -3523,12 +3523,12 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
     };
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::Filter {
         doc: dialog.clone(),
         text: "Server".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let (grid, search, first_visible, before_visible) = {
         let strings = r2_strings_doc(&h, &dialog);
         (
@@ -3545,11 +3545,11 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         doc: dialog.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::Clear {
         doc: dialog.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     let (filter, visible, selected) = {
         let strings = r2_strings_doc(&h, &dialog);
         (
@@ -3574,13 +3574,13 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         "selection moves to the nearest visible row"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Add at End while filtered still clears the filter to reveal the new row.
     h.send(Msg::Strings(StringsMsg::AddLine {
         doc: dialog.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(r2_strings_doc(&h, &dialog).filter, "");
     let status_handle = h.app().status;
     let status = h.ui()[status_handle]
@@ -3593,12 +3593,12 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         "{status:?}"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Remove keeps the filter on a non-indexed list document.
     let credits = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
-    let _ = h.render();
+    h.paint();
     let credit_lines = project_edf(&current_project(&h), "strings/dat001.toml").lines;
     let unique = credit_lines
         .iter()
@@ -3618,7 +3618,7 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         doc: credits.clone(),
         text: filter_text.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     let credit_grid = r2_strings_doc(&h, &credits).grid;
     h.focus_widget(credit_grid);
     h.ui()[credit_grid].select(Some((0, 1)));
@@ -3626,11 +3626,11 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         doc: credits.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::RemoveLine {
         doc: credits.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         r2_strings_doc(&h, &credits).filter,
         filter_text,
@@ -3643,14 +3643,14 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         credit_lines.len() - 1
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Move keeps the filter when the moved row's new position is filtered out.
     h.send(Msg::Strings(StringsMsg::Filter {
         doc: credits.clone(),
         text: "28".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let visible = r2_strings_doc(&h, &credits).visible.clone();
     let moved_row = visible
         .iter()
@@ -3666,7 +3666,7 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         doc: credits.clone(),
         delta: -1,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         r2_strings_doc(&h, &credits).filter,
         "28",
@@ -3677,7 +3677,7 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
     assert_eq!(moved[27], credit_lines[26]);
     assert!(r2_strings_doc(&h, &credits).selected.is_some());
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -3690,7 +3690,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
     };
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     let grid = r2_strings_doc(&h, &dialog).grid;
     let select_rows = |h: &mut Harness<App>, from: usize, to: usize| {
         let grid = r2_strings_doc(h, &dialog).grid;
@@ -3699,7 +3699,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
         for _ in from..to {
             h.press_key(InputKey::Down, Modifiers::SHIFT);
         }
-        let _ = h.render();
+        h.paint();
     };
     select_rows(&mut h, 0, 2);
     assert_eq!(
@@ -3709,7 +3709,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
     );
     let clear = button_with_caption(&mut h, "Clear").expect("Clear button");
     h.click_widget(clear);
-    let _ = h.render();
+    h.paint();
     for file in [
         "strings/dat005.toml",
         "strings/dat007.toml",
@@ -3733,7 +3733,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
         "clearing a selection is one undo"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Right-clicking inside the selection keeps it; the row menu clears all selected rows.
     select_rows(&mut h, 0, 1);
@@ -3743,7 +3743,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
         col: 1,
         point: Point::new(40, 40),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].selection(),
         Some(((0, 1), (1, 1))),
@@ -3757,7 +3757,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
     );
     assert!(!lines[4].is_empty(), "row 3 kept");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Right-clicking outside selects that row instead.
     select_rows(&mut h, 0, 1);
@@ -3767,30 +3767,30 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
         col: 1,
         point: Point::new(40, 40),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[grid].selection(),
         Some(((4, 1), (4, 1))),
         "right-click outside collapses selection to the clicked row"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Remove does the same in a document that keeps Remove.
     let credits = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
-    let _ = h.render();
+    h.paint();
     let credit_grid = r2_strings_doc(&h, &credits).grid;
     let credit_lines = project_edf(&current_project(&h), "strings/dat001.toml").lines;
     h.focus_widget(credit_grid);
     h.ui()[credit_grid].select(Some((1, 1)));
     h.press_key(InputKey::Down, Modifiers::SHIFT);
     h.press_key(InputKey::Down, Modifiers::SHIFT);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[credit_grid].selection(), Some(((1, 1), (3, 1))));
     let remove = button_with_caption(&mut h, "Remove").expect("Remove button");
     h.click_widget(remove);
-    let _ = h.render();
+    h.paint();
     let after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
     assert_eq!(
         after.len(),
@@ -3801,20 +3801,20 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
     assert_eq!(&after[1..], &credit_lines[4..]);
     assert_eq!(r2_undo_cursor(&h, &credits), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Row menu Remove keeps a multi-row selection inside it and removes the whole selection.
     h.focus_widget(credit_grid);
     h.ui()[credit_grid].select(Some((1, 1)));
     h.press_key(InputKey::Down, Modifiers::SHIFT);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::RowContext {
         doc: credits.clone(),
         row: 2,
         col: 1,
         point: Point::new(40, 40),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[credit_grid].selection(),
         Some(((1, 1), (2, 1))),
@@ -3837,7 +3837,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
     };
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     let dialog_files = [
         "strings/dat005.toml",
         "strings/dat007.toml",
@@ -3863,7 +3863,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
             doc: dialog.clone(),
             text: needle.to_owned(),
         }));
-        let _ = h.render();
+        h.paint();
         let visible = r2_strings_doc(&h, &dialog).visible.clone();
         if visible.len() >= 2 && visible[1] > visible[0] + 1 {
             found = Some((needle.to_owned(), visible));
@@ -3884,10 +3884,10 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
         doc: dialog.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("FOne\tFTwo\nGOne\tGTwo");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
     assert_eq!(
         (&english[first * 2], &english[first * 2 + 1]),
@@ -3917,7 +3917,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
         "filter stays on"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat005.toml").lines,
         dialog_baseline[0]
@@ -3939,10 +3939,10 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
         doc: dialog.clone(),
         row: last_visual,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("OverOne\nOverTwo");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         &h.app().open.as_ref().expect("open").project.client_files,
         &before,
@@ -3962,7 +3962,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
     // Song Names (fixed line table) does the same under a filter.
     let songs = DocKey::Text("strings/dat004.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(songs.clone())));
-    let _ = h.render();
+    h.paint();
     let song_baseline = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     let mut song_match = None;
     for needle in ["e", "a", "i", "o", "n", "s", "t", "r"] {
@@ -3970,7 +3970,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
             doc: songs.clone(),
             text: needle.to_owned(),
         }));
-        let _ = h.render();
+        h.paint();
         let visible = r2_strings_doc(&h, &songs).visible.clone();
         if visible.len() >= 2 && visible[1] > visible[0] + 1 {
             song_match = Some((needle.to_owned(), visible));
@@ -3987,10 +3987,10 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
         doc: songs.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("SongOne\nSongTwo");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let after = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     assert_eq!(after.len(), song_baseline.len());
     assert_eq!(after[sfirst], "SongOne");
@@ -4002,7 +4002,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
     );
     assert_eq!(r2_strings_doc(&h, &songs).filter, song_needle);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat004.toml").lines,
         song_baseline
@@ -4019,12 +4019,12 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     };
     let dialog = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::AllLanguages {
         doc: dialog.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     let english_baseline = project_edf(&current_project(&h), "strings/dat005.toml").lines;
     let grid = r2_strings_doc(&h, &dialog).grid;
     let paste_at = |h: &mut Harness<App>, row: usize, col: usize, text: &str| {
@@ -4035,10 +4035,10 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
             doc: dialog.clone(),
             row,
         }));
-        let _ = h.render();
+        h.paint();
         h.ui().set_clipboard_text(text);
         h.send(Msg::Menu(MenuMsg::Paste));
-        let _ = h.render();
+        h.paint();
     };
     paste_at(&mut h, 2, 1, "TitleOne\tMsgOne\n");
     let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
@@ -4049,7 +4049,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
         "one trailing LF does not blank the next dialog row"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     paste_at(&mut h, 2, 1, "CrlfTitle\tCrlfMsg\r\n");
     let english = project_edf(&current_project(&h), "strings/dat005.toml").lines;
     assert_eq!(&english[4..6], &["CrlfTitle", "CrlfMsg"]);
@@ -4059,7 +4059,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
         "one trailing CRLF does not blank the next dialog row"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat005.toml").lines,
         english_baseline
@@ -4072,12 +4072,12 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     assert_eq!(&english[6..8], &["", ""]);
     assert_eq!(&english[8..10], &["KeepThree", "KeepC"]);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Song Names overwrite paste ignores one trailing line break too.
     let songs = DocKey::Text("strings/dat004.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(songs.clone())));
-    let _ = h.render();
+    h.paint();
     let song_baseline = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     let song_grid = r2_strings_doc(&h, &songs).grid;
     h.focus_widget(song_grid);
@@ -4086,10 +4086,10 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
         doc: songs.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("TrailingSong\n");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let songs_after = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     assert_eq!(songs_after[2], "TrailingSong");
     assert_eq!(
@@ -4097,12 +4097,12 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
         "one trailing LF does not blank the next song name"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Insert-type paste on Credits adds exactly one line.
     let credits = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(credits.clone())));
-    let _ = h.render();
+    h.paint();
     let credit_baseline = project_edf(&current_project(&h), "strings/dat001.toml").lines;
     let credit_grid = r2_strings_doc(&h, &credits).grid;
     h.focus_widget(credit_grid);
@@ -4111,21 +4111,21 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
         doc: credits.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("OneCredit\n");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let credits_after = project_edf(&current_project(&h), "strings/dat001.toml").lines;
     let mut expected_credits = credit_baseline.clone();
     expected_credits.insert(2, "OneCredit".to_owned());
     assert_eq!(credits_after, expected_credits);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Insert-type paste on the Word Filter adds exactly one word.
     let filter = DocKey::Text("strings/dat003.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(filter.clone())));
-    let _ = h.render();
+    h.paint();
     let word_list = |h: &Harness<App>| -> Vec<String> {
         let edf = project_edf(&current_project(h), "strings/dat003.toml");
         let line = edf.lines.first().cloned().unwrap_or_default();
@@ -4143,44 +4143,44 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
         doc: filter.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.ui().set_clipboard_text("onewordonly\n");
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let mut expected_words = words_before;
     expected_words.insert(1, "onewordonly".to_owned());
     assert_eq!(word_list(&h), expected_words);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Rows copied inside EO Studio keep an empty last row exactly as copied.
     let dialog_grid = r2_strings_doc(&h, &dialog).grid;
     h.send(Msg::Document(DocumentMsg::Activate(dialog.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::EditCell {
         doc: dialog.clone(),
         row: 2,
         col: 8,
         text: String::new(),
     }));
-    let _ = h.render();
+    h.paint();
     h.focus_widget(dialog_grid);
     h.ui()[dialog_grid].select(Some((2, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Copy));
-    let _ = h.render();
+    h.paint();
     h.ui()[dialog_grid].select(Some((5, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 5,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     let portuguese = project_edf(&current_project(&h), "strings/dat011.toml").lines;
     assert_eq!(
         portuguese[5 * 2 + 1],
@@ -4226,8 +4226,8 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
     };
     let doc = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (
         grid,
         source_combo,
@@ -4278,7 +4278,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[source_title_editor].text(), "Hello %s [name]");
     assert_eq!(
         h.ui()[source_editor].text(),
@@ -4307,7 +4307,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         doc: doc.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     let visible = h
         .app()
         .documents
@@ -4322,7 +4322,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         doc: doc.clone(),
         checked: false,
     }));
-    let _ = h.render();
+    h.paint();
 
     // Ctrl+Enter saves the translation and moves to the next missing one.
     h.ui()[grid].select(Some((0, 4)));
@@ -4330,13 +4330,13 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[detail_editor].text(), "");
     h.focus_widget(detail_editor);
     h.type_text("Probeer later");
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     let dutch = project_edf(&current_project(&h), "strings/dat007.toml");
     assert_eq!(
         dutch.lines.get(1).map(String::as_str),
@@ -4359,12 +4359,12 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::TargetLanguage {
         doc: doc.clone(),
         row: 3,
     }));
-    let _ = h.render();
+    h.paint();
     let portuguese = project_edf(&current_project(&h), "strings/dat011.toml");
     assert_eq!(h.ui()[target_combo].selection(), Some(3));
     assert_eq!(h.ui()[target_title_editor].text(), portuguese.lines[0]);
@@ -4373,7 +4373,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[source_combo].selection(), Some(1));
     assert_eq!(h.ui()[source_title_editor].text(), "Hallo");
     assert_eq!(h.ui()[source_editor].text(), "Probeer later");
@@ -4411,8 +4411,8 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
     };
     let doc = DocKey::Text("help/buttons.txt".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (memo, link_button, title_button, bold_button, link_picker, scroll) = {
         let help = h
             .app()
@@ -4439,12 +4439,12 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         doc: doc.clone(),
         text: "Hello world\n".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let output_before = h.app().output_lines.len();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(11);
     h.type_text("x");
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().output_lines.len(),
         output_before,
@@ -4460,7 +4460,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
     // Title and Bold turn the current line into the matching line tag.
     h.ui()[memo].set_caret(2);
     h.click_widget(title_button);
-    let _ = h.render();
+    h.paint();
     let title_source = help_source(
         h.app().open.as_ref().unwrap().project.as_ref(),
         "help/buttons.txt",
@@ -4470,7 +4470,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         "Title prefixes the line: {title_source:?}"
     );
     h.click_widget(bold_button);
-    let _ = h.render();
+    h.paint();
     let bold_source = help_source(
         h.app().open.as_ref().unwrap().project.as_ref(),
         "help/buttons.txt",
@@ -4485,7 +4485,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
     h.focus_widget(memo);
     h.ui()[memo].set_caret(3);
     h.press_key(InputKey::Char(' '), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[memo].completion_open(), "tag completion opens");
     assert_eq!(
         h.ui()[memo].completion_selected(),
@@ -4493,7 +4493,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         "typing the start of a tag filters to it"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[memo].text(), "<bold>");
 
     // Insert Link picks a page by its title.
@@ -4501,11 +4501,11 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         doc: doc.clone(),
         text: "\n".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(0);
     h.click_widget(link_button);
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[link_picker].is_open(), "page picker opens");
     let row = h
         .app()
@@ -4523,7 +4523,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         doc: doc.clone(),
         row,
     }));
-    let _ = h.render();
+    h.paint();
     let linked = help_source(
         h.app().open.as_ref().unwrap().project.as_ref(),
         "help/buttons.txt",
@@ -4539,7 +4539,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         doc: doc.clone(),
         text: broken,
     }));
-    let _ = h.render();
+    h.paint();
     let link_row = h
         .app()
         .documents
@@ -4557,12 +4557,12 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         x: 60,
         y: 4 + link_row as i32 * 14 + 2,
     }));
-    let _ = h.render();
+    h.paint();
     let create = button_with_caption(&mut h, "Create This Page")
         .expect("broken link offers Create This Page");
     h.click_widget(create);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         current_project(&h)
             .client_files
@@ -4572,16 +4572,16 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
 
     // Undo in the help source removes one typed word at a time.
     h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
         doc: doc.clone(),
         text: "one\n".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(3);
     h.type_text(" two");
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         help_source(
             h.app().open.as_ref().unwrap().project.as_ref(),
@@ -4590,7 +4590,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         "one two\n"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         help_source(
             h.app().open.as_ref().unwrap().project.as_ref(),
@@ -4608,14 +4608,14 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
         doc: doc.clone(),
         text: long_source,
     }));
-    let _ = h.render();
+    h.paint();
     let end = h.ui()[memo].text().chars().count();
     h.ui()[memo].set_caret(end);
     h.send(Msg::HelpDoc(HelpDocMsg::CaretMoved {
         doc: doc.clone(),
         caret: end,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[scroll].position().y > 0,
         "preview scrolls to the caret line"
@@ -4636,9 +4636,9 @@ fn r4_translations_review_layout_title_message_languages_and_splitter() {
     };
     let doc = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
+    h.paint();
     let (
         grid,
         detail_group,
@@ -4740,7 +4740,7 @@ fn r4_translations_review_layout_title_message_languages_and_splitter() {
     // Tab moves from the one-line title to the message below.
     h.focus_widget(target_title_editor);
     h.press_key(InputKey::Tab, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.has_focus(detail_editor),
         "Tab goes from translation title to its message"
@@ -4778,7 +4778,7 @@ fn r4_translations_review_layout_title_message_languages_and_splitter() {
         doc: doc.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         captions(&mut h).len(),
         9,
@@ -4789,13 +4789,13 @@ fn r4_translations_review_layout_title_message_languages_and_splitter() {
         doc: doc.clone(),
         checked: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(captions(&mut h).len(), 5);
     h.send(Msg::Strings(StringsMsg::TargetLanguage {
         doc: doc.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         captions(&mut h),
         [
@@ -4819,9 +4819,9 @@ fn r4_translations_review_layout_title_message_languages_and_splitter() {
         splitter_rect.y + splitter_rect.height / 2,
     );
     h.drag(from, bevel::Point::new(from.x, from.y - 48));
-    let _ = h.render();
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
+    h.paint();
     let after_rect = h.widget_rect(detail_group).expect("detail after drag");
     assert!(
         after_rect.height >= before_height + 24,
@@ -4868,8 +4868,8 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
     };
     let doc = DocKey::Text("strings/dat005.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let (grid, target_title_editor, detail_editor, untranslated_check, detail_group, splitter) = {
         let strings = h
             .app()
@@ -4909,12 +4909,12 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[target_title_editor].text(), "Server bezet");
     assert_eq!(h.ui()[detail_editor].text(), "");
     h.focus_widget(detail_editor);
     h.type_text("Probeer het later.");
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         project_edf(&current_project(&h), "strings/dat007.toml").lines[1],
         "Probeer het later.",
@@ -4922,7 +4922,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
     );
     // Both parts are filled: Ctrl+Enter moves to the next missing row.
     h.press_key(InputKey::Enter, Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert_eq!(selected(&h), Some(1), "moves to the next untranslated row");
     assert!(
         h.ui()[target_title_editor].text().is_empty() && h.ui()[detail_editor].text().is_empty(),
@@ -4932,9 +4932,9 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
     // Ctrl+Enter when one part is empty stays on the row and focuses that part.
     h.focus_widget(target_title_editor);
     h.type_text("Nog een titel");
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Enter, Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert_eq!(selected(&h), Some(1));
     assert!(
         h.has_focus(detail_editor),
@@ -4950,14 +4950,14 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
         doc: doc.clone(),
         checked: true,
     }));
-    let _ = h.render();
+    h.paint();
     let count_before = visible(&h).len();
     assert!(visible(&h).contains(&1) && visible(&h).contains(&5));
     assert_eq!(h.ui()[grid].rows(), count_before);
     h.focus_widget(detail_editor);
     h.type_text("Een hele zin die in dezelfde rij landt.");
     for _ in 0..4 {
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         selected(&h),
@@ -4979,7 +4979,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
         doc: doc.clone(),
         row: 1,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         !visible(&h).contains(&1),
         "row leaves the Untranslated filter only when moving on: {:?}",
@@ -4992,22 +4992,22 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
         doc: doc.clone(),
         checked: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Strings(StringsMsg::Filter {
         doc: doc.clone(),
         text: "Zeldzaam".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(visible(&h), vec![5]);
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
     }));
-    let _ = h.render();
+    h.paint();
     h.focus_widget(target_title_editor);
     h.press_key(InputKey::Char('a'), command_modifiers());
     h.type_text("Gewoon");
-    let _ = h.render();
+    h.paint();
     assert!(
         visible(&h).contains(&5),
         "search filter keeps the row while typing in it"
@@ -5021,7 +5021,7 @@ fn r4_translations_review_title_message_shortcuts_and_filtered_editing() {
         doc: doc.clone(),
         text: String::new(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(selected(&h).is_some());
     let _ = untranslated_check;
 }
@@ -5146,11 +5146,11 @@ fn r4_help_review_source_fills_height_and_width_left_by_preview() {
         };
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width, height);
-        let _ = h.render();
+        h.paint();
         let doc = DocKey::Text("help/index.txt".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let (memo, scroll, canvas) = {
             let help = h
                 .app()
@@ -5197,8 +5197,8 @@ fn r5_strings_detail_editors_use_the_space_under_the_text() {
     ] {
         let doc = DocKey::Text(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let (group, editor, source_editor, used_by) = {
             let strings = h
                 .app()

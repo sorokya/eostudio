@@ -8,8 +8,8 @@ use bevel::{Key as BevelKey, ModalResult};
 use eostudio_core::drops::effective_drop_rates;
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn status_message(h: &mut Harness<App>) -> String {
@@ -458,7 +458,7 @@ fn ux_grids_entry_mode_tabs_adds_and_opens_the_picker() {
     let grid = npc.grid;
     h.focus_widget(grid);
     h.ui()[grid].select(Some((0, 0)));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Tab, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(h.ui()[grid].caret(), Some((0, 1)), "Tab moves right");
@@ -1139,7 +1139,7 @@ fn ux_grids_escape_restores_invalid_cell_and_drop_percent_marks_cut_rows() {
     settle(&mut h);
     h.ui()[grid].select(Some((0, rate_col)));
     h.ui()[grid].select(Some((0, chance_col)));
-    let _ = h.render();
+    h.paint();
     let zero_hint = h.ui()[grid].cell_hint(0, rate_col).unwrap_or("").to_owned();
     assert!(
         zero_hint.contains("never drops") || zero_hint.contains("chance is 0"),

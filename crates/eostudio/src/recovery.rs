@@ -10,12 +10,12 @@
 //! project, payloads have no path-bearing names, damaged data is skipped with a
 //! message and never blocks opening a project.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::{Anchors, BorderStyle, Button, Column, FormId, Label, ListItem, ListView, Ui};
@@ -1003,7 +1003,7 @@ fn spawn_snapshot(app: &mut App, ui: &mut Ui<Msg>) {
     });
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_payload(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -1012,7 +1012,74 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     file.write_all(bytes).map_err(|error| error.to_string())?;
     file.flush().map_err(|error| error.to_string())?;
-    file.sync_all().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_payload(path, bytes)?;
+    if !cfg!(test) {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Flushes snapshot payload files in parallel. Every payload is durable before
+/// `state.toml` is written, so a crash leaves either the previous complete
+/// snapshot or a temporary folder that is ignored and cleaned later.
+fn sync_payloads(paths: &[PathBuf], cancel: &AtomicBool) -> Result<(), String> {
+    if paths.is_empty() || cfg!(test) {
+        return Ok(());
+    }
+    let queue = Mutex::new(VecDeque::from(paths.to_vec()));
+    let failed = Mutex::new(None::<String>);
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .clamp(2, 8)
+        .min(paths.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let next = {
+                        let mut queue = queue
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        queue.pop_front()
+                    };
+                    let Some(path) = next else {
+                        break;
+                    };
+                    if let Err(error) = OpenOptions::new()
+                        .write(true)
+                        .open(&path)
+                        .and_then(|file| file.sync_all())
+                    {
+                        let mut failed = failed
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if failed.is_none() {
+                            *failed = Some(format!("syncing {}: {error}", path.display()));
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(error) = failed {
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -1109,6 +1176,7 @@ fn write_snapshot_items(
     let files_dir = tmp_dir.join("files");
     fs::create_dir_all(&files_dir).map_err(|error| error.to_string())?;
     let mut items = Vec::new();
+    let mut payloads = Vec::new();
     for item in source_items {
         if cancel.load(Ordering::Relaxed) {
             let _ = fs::remove_dir_all(&tmp_dir);
@@ -1125,7 +1193,11 @@ fn write_snapshot_items(
             Some(bytes) => {
                 let index = items.len();
                 let payload = files_dir.join(format!("{index}.bin"));
-                write_synced(&payload, bytes)?;
+                if let Err(error) = write_payload(&payload, bytes) {
+                    let _ = fs::remove_dir_all(&tmp_dir);
+                    return Err(error);
+                }
+                payloads.push(payload);
                 items.push(SnapshotItem {
                     path: valid,
                     base_hash: item.base_hash.clone(),
@@ -1149,6 +1221,14 @@ fn write_snapshot_items(
         let _ = fs::remove_dir_all(&tmp_dir);
         let _ = fs::remove_dir(session_dir);
         return Ok(saved_at.unwrap_or_else(unix_secs));
+    }
+    if let Err(error) = sync_payloads(&payloads, cancel) {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(error);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err("canceled".to_owned());
     }
     let saved_at = saved_at.unwrap_or_else(unix_secs);
     let state = SnapshotState {

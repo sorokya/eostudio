@@ -43,7 +43,7 @@ fn load_fixture_sized<T>(
     }
     let form = h.app().form;
     h.ui().set_form_size(form, width as i32, height as i32);
-    let _ = h.render();
+    h.paint();
     let has_link_prompt = h.widgets::<Button<Msg>>().into_iter().any(|button| {
         h.ui().form_of(button).is_some_and(|form| {
             form != h.app().form && h.ui().form_caption(form) == Some("Link Records")
@@ -51,7 +51,7 @@ fn load_fixture_sized<T>(
     });
     if has_link_prompt {
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     }
     let project = h.app().open.as_ref().unwrap().project.clone();
     Some((h, temp, hooks, project, prepared))
@@ -72,8 +72,8 @@ fn insert_quest(project: &mut Project, key: &str, source: &str) -> Key {
 fn open_quest(h: &mut Harness<App>, key: &Key) -> DocKey {
     let doc = DocKey::Quest(key.clone());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     doc
 }
 
@@ -161,7 +161,7 @@ fn wait_for_thumbs(h: &mut Harness<App>) {
     for _ in 0..20 {
         let _ = h.wait_for_message(Duration::from_millis(25));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn m8_c_quest_editor_highlight_completion_signature_and_screenshots() {
     h.focus_widget(memo);
     h.ui()[memo].select(call_char, call_char + 1);
     h.type_text("(");
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[memo].hint_open(), "signature hint opens at the call");
     assert_eq!(h.ui()[memo].hint_argument(), Some(0));
     assert!(
@@ -220,11 +220,11 @@ fn m8_c_quest_editor_highlight_completion_signature_and_screenshots() {
     if h.ui()[memo].completion_open() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
     }
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[memo].hint_open());
     save_app_screenshot(&mut h, "m8-c-signature.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Completion: typed item picker offers symbolic references with item icons.
     let token = format!("@item:{}", item_key.as_str());
@@ -236,7 +236,7 @@ fn m8_c_quest_editor_highlight_completion_signature_and_screenshots() {
     wait_for_thumbs(&mut h);
     let prefix = item_key.as_str().chars().next().unwrap_or('g').to_string();
     h.type_text(&format!("@item:{prefix}"));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[memo].completion_open(),
         "typed reference opens completion"
@@ -284,7 +284,7 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
         h.focus_widget(memo);
         h.ui()[memo].set_caret(caret_char);
         h.press_key(InputKey::Char(' '), Modifiers::CTRL);
-        let _ = h.render();
+        h.paint();
         (
             h.ui()[memo].completion_open(),
             h.ui()[memo].completion_selected().map(str::to_owned),
@@ -296,11 +296,11 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
     assert!(baseline.0, "completion opens before saving");
     assert!(baseline.2 > 0, "completion offers item references");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // (a) Save, then ask for completion without typing.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let after_save = ask_completion(&mut h);
     assert!(
         after_save.0,
@@ -309,13 +309,13 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
     assert_eq!(after_save.1, baseline.1);
     assert_eq!(after_save.2, baseline.2);
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // (c) Type a character that auto-opens completion right after the save.
     h.focus_widget(memo);
     h.ui()[memo].select(token_start, token_end);
     h.type_text("@");
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[memo].completion_open(),
         "typing @ auto-opens completion after Save"
@@ -331,11 +331,11 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
         "auto-opened completion offers item records"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Undo the typed character so the source stays unchanged for the rest.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), source);
 
     // (b) Edit an item in another tab, then ask for completion and signature help.
@@ -344,16 +344,16 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: item_doc,
         path: FieldPath::new("name"),
         value: "Renamed For Quest".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let after_edit = ask_completion(&mut h);
     assert!(
         after_edit.0,
@@ -362,14 +362,14 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
     assert_eq!(after_edit.1, baseline.1);
     assert_eq!(after_edit.2, baseline.2);
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     let call_byte = source.find("ShowHint(").expect("ShowHint call") + "ShowHint".len();
     let call_char = source[..call_byte].chars().count();
     h.focus_widget(memo);
     h.ui()[memo].select(call_char, call_char + 1);
     h.type_text("(");
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[memo].hint_open(),
         "signature help opens after editing a record in another tab"
@@ -462,7 +462,7 @@ state Next\n\
     h.focus_widget(memo);
     h.ui()[memo].set_caret_byte(goto_byte);
     h.press_key(InputKey::F(12), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let definition_byte = source.find("state Next").expect("Next definition") + "state ".len();
     let definition_char = source[..definition_byte].chars().count();
     let (sel_start, sel_end) = h.ui()[memo].selection();
@@ -475,7 +475,7 @@ state Next\n\
     h.ui()[memo].set_caret_byte(definition_byte);
     h.focus_widget(memo);
     h.press_key(InputKey::F(12), Modifiers::SHIFT);
-    let _ = h.render();
+    h.paint();
     let (row_count, goto_row) = {
         let quest = h
             .app()
@@ -497,7 +497,7 @@ state Next\n\
         doc: doc.clone(),
         row: goto_row,
     }));
-    let _ = h.render();
+    h.paint();
     let goto_char = source[..goto_byte].chars().count();
     let (sel_start, _) = h.ui()[memo].selection();
     assert_eq!(sel_start, goto_char, "activated occurrence is selected");
@@ -514,7 +514,7 @@ state Next\n\
     h.focus_widget(memo);
     h.ui()[memo].set_caret_byte(definition_byte);
     h.press_key(InputKey::F(2), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -528,12 +528,12 @@ state Next\n\
         doc: doc.clone(),
         text: "Afterwards".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Quest(QuestMsg::RenameResult {
         doc: doc.clone(),
         result: bevel::ModalResult::Ok,
     }));
-    let _ = h.render();
+    h.paint();
     let renamed = quest_current(&h, &doc);
     assert!(renamed.contains("state Afterwards"));
     assert!(renamed.contains("goto Afterwards"));
@@ -549,17 +549,17 @@ state Next\n\
 
     // Document undo/redo through the Edit menu.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), source);
     assert_eq!(h.ui()[memo].text(), source);
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), renamed);
     assert_eq!(h.ui()[memo].text(), renamed);
 
     // Save writes the quest source through the project save.
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let dirty = h
         .app()
         .documents
@@ -613,7 +613,7 @@ fn m8_c_quest_editor_coordinate_picker_inserts_map_x_y() {
     h.focus_widget(memo);
     h.ui()[memo].set_caret_byte(x_byte);
     h.press_key(InputKey::Char(' '), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[memo].completion_open());
     assert_eq!(
         h.ui()[memo].completion_selected(),
@@ -621,7 +621,7 @@ fn m8_c_quest_editor_coordinate_picker_inserts_map_x_y() {
         "coordinate arguments offer the map picker"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().coord_picker.is_some(),
         "accepting Pick on map opens the M5 coordinate picker"
@@ -654,7 +654,7 @@ fn m8_c_quest_editor_coordinate_picker_inserts_map_x_y() {
         (Point::new(rect.x + sx, rect.y + sy), rect)
     };
     h.click(point);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().coord_picker.is_none(), "picking closes the picker");
     let updated = quest_current(&h, &doc);
     assert!(
@@ -670,7 +670,7 @@ fn m8_c_quest_editor_coordinate_picker_inserts_map_x_y() {
 
     // Undo restores the original triple in one step.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), source);
     assert_eq!(h.ui()[memo].text(), source);
 }
@@ -715,11 +715,11 @@ fn m8_quest_editor_edits_update_refs_problems_and_key_rename() {
         doc: doc.clone(),
         text: edited.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(!refs_to_item(&h, &item_key), "old quest edge removed");
     assert!(refs_to_item(&h, &missing), "new quest edge indexed");
     h.run_timers_after(Duration::from_millis(300));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().problem_state.all().iter().any(|problem| {
             problem.code == eostudio_core::validate::MISSING_REF
@@ -738,7 +738,7 @@ fn m8_quest_editor_edits_update_refs_problems_and_key_rename() {
         doc: doc.clone(),
         text: source.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(refs_to_item(&h, &item_key), "original quest edge restored");
     let new_key_text = format!("{}_renamed", item_key.as_str());
     let new_item = Key::new(&new_key_text).expect("valid new key");
@@ -746,11 +746,11 @@ fn m8_quest_editor_edits_update_refs_problems_and_key_rename() {
         action: TreeAction::RenameKey,
         node_key: format!("record:items:{}", item_key.as_str()),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::RenameKeyText(new_key_text.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::RenameKeyResult(bevel::ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     let expected = source.replace(
         &format!("@item:{}", item_key.as_str()),
         &format!("@item:{}", new_item.as_str()),
@@ -782,7 +782,7 @@ fn type_into(h: &mut Harness<App>, edit: Handle<Edit<Msg>>, text: &str) {
     } else {
         h.type_text(text);
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn quest_doc_state<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::quest_doc::QuestDoc {
@@ -796,7 +796,7 @@ fn quest_doc_state<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::quest_do
 
 fn wait_graph_ready(h: &mut Harness<App>, doc: &DocKey) {
     for _ in 0..40 {
-        let _ = h.render();
+        h.paint();
         let ready = h
             .app()
             .documents
@@ -805,7 +805,7 @@ fn wait_graph_ready(h: &mut Harness<App>, doc: &DocKey) {
             .and_then(|document| document.quest.as_ref())
             .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 700);
         if ready {
-            let _ = h.render();
+            h.paint();
             return;
         }
         let _ = h.wait_for_message(Duration::from_millis(10));
@@ -912,20 +912,20 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     let tree = h.app().project_tree;
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         let meta = open.project.quest_meta.get(&alpha).expect("meta");
         assert_eq!(meta.title, "Alpha Title", "title edit undone as one step");
     }
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().open.as_ref().unwrap().project.quest_meta[&alpha].title,
         "Alpha Edited"
     );
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let meta_path = temp.path.join("project/quests/m8_d_alpha.toml");
     let meta_text = fs::read_to_string(&meta_path).expect("saved quest metadata");
     assert_eq!(
@@ -938,7 +938,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         action: TreeAction::Duplicate,
         node_key: format!("quest:{}", alpha.as_str()),
     }));
-    let _ = h.render();
+    h.paint();
     let dup = Key::new("m8_d_alpha_copy").expect("duplicate key");
     {
         let open = h.app().open.as_ref().expect("open project");
@@ -951,7 +951,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     }
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         assert!(!open.project.quests.contains_key(&dup));
@@ -963,13 +963,13 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         action: TreeAction::New,
         node_key: "table:quests".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().new_quest_dialog.is_some(), "new quest dialog opens");
     h.send(Msg::Tree(TreeMsg::NewQuestDialect(1)));
-    let _ = h.render();
+    h.paint();
     let ok = button_with_caption(&mut h, "OK").expect("OK button");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     let (new_key, newsrc) = {
         let open = h.app().open.as_ref().expect("open project");
         let key = open
@@ -1000,7 +1000,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     );
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .open
@@ -1026,13 +1026,13 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         action: TreeAction::RenameKey,
         node_key: format!("quest:{}", alpha.as_str()),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::RenameKeyText(
         renamed.as_str().to_owned(),
     )));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Tree(TreeMsg::RenameKeyResult(ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         assert!(!open.project.quests.contains_key(&alpha));
@@ -1079,7 +1079,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     );
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         assert!(open.project.quests.contains_key(&alpha));
@@ -1114,7 +1114,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         action: TreeAction::Delete,
         node_key: format!("quest:{}", alpha.as_str()),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_some(), "delete dialog opens");
     let links: Vec<Handle<LinkLabel<Msg>>> = h
         .widgets::<LinkLabel<Msg>>()
@@ -1149,7 +1149,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     save_app_screenshot(&mut h, "m8-d-quest-delete-dialog.png");
     let delete_button = button_with_caption(&mut h, "Delete Anyway").expect("Delete Anyway button");
     h.click_widget(delete_button);
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         assert!(!open.project.quests.contains_key(&alpha));
@@ -1176,7 +1176,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
     );
     h.focus_widget(tree);
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("open project");
         assert_eq!(open.project.quests[&alpha].text, alpha_source);
@@ -1206,7 +1206,7 @@ fn m8_d_quest_translation_loss_report_apply_undo_and_screenshot() {
     let doc = open_quest(&mut h, &key);
     let translate_button = quest_doc_state(&h, &doc).translate_button;
     h.click_widget(translate_button);
-    let _ = h.render();
+    h.paint();
     let (loss_count, loss_lines, expected_text) = {
         let dialog = h
             .app()
@@ -1272,7 +1272,7 @@ fn m8_d_quest_translation_loss_report_apply_undo_and_screenshot() {
         .copied()
         .expect("first loss link");
     h.click_widget(first_link);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().quest_translate_dialog.is_some(),
         "line link keeps the report open"
@@ -1296,7 +1296,7 @@ fn m8_d_quest_translation_loss_report_apply_undo_and_screenshot() {
     // Applying the translation is one undoable edit and changes dialect/extension.
     let apply = button_with_caption(&mut h, "Apply Translation").expect("Apply Translation");
     h.click_widget(apply);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().quest_translate_dialog.is_none());
     {
         let quest = quest_doc_state(&h, &doc);
@@ -1314,7 +1314,7 @@ fn m8_d_quest_translation_loss_report_apply_undo_and_screenshot() {
         assert_eq!(open.project.quests[&key].text, expected_text);
     }
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     {
         let quest = quest_doc_state(&h, &doc);
         assert_eq!(quest.dialect, Dialect::Original);
@@ -1324,10 +1324,10 @@ fn m8_d_quest_translation_loss_report_apply_undo_and_screenshot() {
         assert_eq!(open.project.quests[&key].text, source);
     }
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_doc_state(&h, &doc).dialect, Dialect::EoPlus);
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         !temp.path.join("project/quests/m8_d_translate.oqf").exists(),
         "old dialect source is removed on save"
@@ -1433,7 +1433,7 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
             clicks: 0,
         },
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         quest_doc_state(&h, &doc).graph_zoom > before_zoom,
         "wheel zooms the graph"
@@ -1461,7 +1461,7 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
             clicks: 0,
         },
     }));
-    let _ = h.render();
+    h.paint();
     let zoomed_scroll = quest_doc_state(&h, &doc);
     assert!(
         zoomed_scroll.graph_zoom > zoom_before_scroll,
@@ -1518,7 +1518,7 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
             clicks: 1,
         },
     }));
-    let _ = h.render();
+    h.paint();
     let after_pan = quest_doc_state(&h, &doc).graph_pan;
     assert!(
         (after_pan.0 - before_pan.0 - 45.0).abs() < 0.5,
@@ -1560,7 +1560,7 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
             },
         }));
     }
-    let _ = h.render();
+    h.paint();
     let (memo, pages, source_text) = {
         let quest = quest_doc_state(&h, &doc);
         assert_eq!(quest.active_tab, 0);
@@ -1610,7 +1610,7 @@ fn polish1_quest_tree_shows_metadata_title_tooltip() {
     let tree = h.app().project_tree;
     let root = h.ui()[tree].find("table:quests").expect("Quests root");
     h.send(Msg::Tree(TreeMsg::Expand(root)));
-    let _ = h.render();
+    h.paint();
     let titled_node = h.ui()[tree]
         .find(&format!("quest:{}", titled.as_str()))
         .expect("titled quest node");
@@ -1706,9 +1706,9 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         dock_rect.x + tab.x + tab.width / 2,
         dock_rect.y + tab.y + tab.height / 2,
     ));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui().has_tooltip(), "the document tab shows its tooltip");
     let tip = h.ui().tooltip_text().unwrap_or("").to_owned();
     assert!(
@@ -1716,7 +1716,7 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         "the quest tab tooltip includes the key: {tip:?}"
     );
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 
     // Metadata title wins over the source questname in the tab and header.
     let doc_meta = open_quest(&mut h, &titled);
@@ -1802,11 +1802,11 @@ fn m11_final_quest_graph_full_edges_and_hover_tooltip() {
     let local = hit.expect("a hit point on a graph edge");
     let point = Point::new(rect.x + local.x, rect.y + local.y);
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui().has_tooltip(),
         "the quest graph shows no tooltip over its canvas"
@@ -1823,7 +1823,7 @@ fn m11_final_quest_graph_full_edges_and_hover_tooltip() {
         "hovering an edge marks it as highlighted"
     );
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -1858,7 +1858,7 @@ fn m11_final_quest_chips_only_render_resolved_references() {
         doc: doc.clone(),
         text: typed,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[memo].chips().len(),
         1,
@@ -1900,7 +1900,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         let quest = quest_doc_state(&h, &doc);
         (quest.side_button, quest.translate_button)
     };
-    let _ = h.render();
+    h.paint();
     let label_rect = h.widget_rect(title_label).expect("Title: label");
     let edit_rect = h.widget_rect(title_edit).expect("title edit");
     let format_rect = h.widget_rect(dialect_label).expect("format label");
@@ -1925,7 +1925,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         doc: doc.clone(),
         text: "Harbor Tour".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[title_label].caption(), "Title:");
     assert_eq!(h.ui()[title_edit].text(), "Harbor Tour");
     assert_eq!(
@@ -1944,7 +1944,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         doc: doc.clone(),
         text: String::new(),
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[title_edit].text(),
         "Final Tour",
@@ -1967,7 +1967,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         index: 1,
     }));
     for _ in 0..40 {
-        let _ = h.render();
+        h.paint();
         if quest_doc_state(&h, &doc).graph_fitted {
             break;
         }
@@ -2576,7 +2576,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
         // Keyboard zoom in/out and pan, then fit to the window.
         h.focus_widget(canvas);
         h.press_key(InputKey::Char('+'), Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         let zoomed_in = quest_doc_state(&h, &doc).graph_zoom;
         assert!(
             zoomed_in > initial_zoom + 0.01,
@@ -2588,7 +2588,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
             "{label}: the zoom label follows the scale"
         );
         h.press_key(InputKey::Char('-'), Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         let zoomed_out = quest_doc_state(&h, &doc).graph_zoom;
         assert!(
             zoomed_out < zoomed_in - 0.01,
@@ -2597,7 +2597,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
         // Pan with arrows.
         let before_pan = quest_doc_state(&h, &doc).graph_pan;
         h.press_key(InputKey::Right, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         let after_pan = quest_doc_state(&h, &doc).graph_pan;
         assert!(
             (after_pan.0 - before_pan.0).abs() > 1.0,
@@ -2605,7 +2605,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
         );
         // Fit to Window shows the whole graph.
         h.press_key(InputKey::Home, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         let (fit_pan, fit_zoom) = {
             let quest = quest_doc_state(&h, &doc);
             (quest.graph_pan, quest.graph_zoom)
@@ -2629,7 +2629,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
         let mut scroll_axis = None;
         for _ in 0..8 {
             h.press_key(InputKey::Char('+'), Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             let (hbar_enabled, vbar_enabled) =
                 (h.ui()[hbar].is_enabled(), h.ui()[vbar].is_enabled());
             if hbar_enabled || vbar_enabled {
@@ -2647,7 +2647,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
                 horizontal: true,
                 pos: pos + 24,
             }));
-            let _ = h.render();
+            h.paint();
             let after = quest_doc_state(&h, &doc).graph_pan.0;
             assert!(
                 (after - before).abs() > 1.0,
@@ -2662,7 +2662,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
                 horizontal: false,
                 pos: pos + 24,
             }));
-            let _ = h.render();
+            h.paint();
             let after = quest_doc_state(&h, &doc).graph_pan.1;
             assert!(
                 (after - before).abs() > 1.0,
@@ -2687,7 +2687,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
                 dx: (target_x - pan.0).round() as i32,
                 dy: (target_y - pan.1).round() as i32,
             }));
-            let _ = h.render();
+            h.paint();
             let quest = quest_doc_state(&h, &doc);
             let left = quest.graph_pan.0 + node.x * quest.graph_zoom;
             let top = quest.graph_pan.1 + node.y * quest.graph_zoom;
@@ -2726,7 +2726,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
     let begin_end_chars = source[..begin_end].chars().count();
     h.ui()[memo].select(begin_start, begin_end_chars);
     h.send(Msg::Menu(MenuMsg::Copy));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.clipboard(),
         "Begin",
@@ -2735,7 +2735,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
 
     h.ui()[memo].set_caret(source_chars);
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_current(&h, &doc),
         format!("{source}Begin"),
@@ -2745,7 +2745,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
     let pasted_end = source_chars + "Begin".chars().count();
     h.ui()[memo].select(source_chars, pasted_end);
     h.send(Msg::Menu(MenuMsg::Delete));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_current(&h, &doc),
         source,
@@ -2754,7 +2754,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
 
     h.ui()[memo].select(begin_start, begin_end_chars);
     h.send(Msg::Menu(MenuMsg::Cut));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.clipboard(), "Begin", "Edit > Cut copies the selection");
     assert_eq!(
         quest_current(&h, &doc),
@@ -2769,7 +2769,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
         "quest edit marks the caption dirty: {caption}"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_current(&h, &doc),
         source,
@@ -2824,13 +2824,13 @@ state Done\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         return;
     };
     let doc = open_quest(&mut h, &key);
-    let _ = h.render();
+    h.paint();
     let side = quest_doc_state(&h, &doc).side.panel;
     let used_tree = quest_doc_state(&h, &doc).side.used_tree;
     let states_list = quest_doc_state(&h, &doc).side.states_list;
     let mut shown = false;
     for _ in 0..10 {
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(20));
         if h.ui()[side].is_visible() {
             shown = true;
@@ -2876,7 +2876,7 @@ state Done\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         doc: doc.clone(),
         caret,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_doc_state(&h, &doc).side.current_state.as_deref(),
         Some("Middle")
@@ -2915,7 +2915,7 @@ state Done\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         doc: doc.clone(),
         row: 2,
     }));
-    let _ = h.render();
+    h.paint();
     let done_byte = source.find("state Done").unwrap() + "state ".len();
     let done_char = source[..done_byte].chars().count();
     assert_eq!(
@@ -2960,7 +2960,7 @@ fn r3_quest_references_are_live_in_text() {
     let token = format!("@item:{}", item_key.as_str());
     // Wait for the item's thumbnail so the chip exists.
     wait_for_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_doc_state(&h, &doc).chip_refs.len(), 4);
     let center = chip_center(&mut h, memo, &source, &token);
 
@@ -2987,7 +2987,7 @@ fn r3_quest_references_are_live_in_text() {
 
     // Double-clicking the chip opens the normal record picker with the current record selected.
     h.double_click(center);
-    let _ = h.render();
+    h.paint();
     let session = h
         .app()
         .quest_pick_session
@@ -3016,7 +3016,7 @@ fn r3_quest_references_are_live_in_text() {
         .expect("another item exists");
     let other_key = session.rows[other_row].as_ref().unwrap().key.clone();
     h.send(Msg::Quest(QuestMsg::Picked(other_row)));
-    let _ = h.render();
+    h.paint();
     let updated = quest_current(&h, &doc);
     assert!(
         updated.contains(&format!("@item:{}", other_key.as_str())),
@@ -3025,7 +3025,7 @@ fn r3_quest_references_are_live_in_text() {
     assert!(!updated.contains(&token));
     // One undo step restores the original reference.
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_current(&h, &doc),
         source,
@@ -3034,7 +3034,7 @@ fn r3_quest_references_are_live_in_text() {
 
     // Right-click offers the reference commands and the normal edit commands.
     h.right_click(center);
-    let _ = h.render();
+    h.paint();
     let items = h.menu_items_with_shortcuts();
     let captions: Vec<String> = items
         .iter()
@@ -3086,7 +3086,7 @@ fn r3_quest_references_are_live_in_text() {
         "Change shows its key"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // F12 and Ctrl+click open the record; Back returns to the same place.
     let token_byte = source.find(&token).unwrap();
@@ -3095,7 +3095,7 @@ fn r3_quest_references_are_live_in_text() {
     h.ui()[memo].set_caret(token_char);
     let caret_before = h.ui()[memo].caret();
     h.press_key(InputKey::F(12), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let record_doc = DocKey::Record {
         table: "items".to_owned(),
         key: item_key.clone(),
@@ -3107,7 +3107,7 @@ fn r3_quest_references_are_live_in_text() {
         "F12 opens the referenced record"
     );
     h.send(Msg::View(ViewMsg::MapBack));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id().map(str::to_owned),
         Some(doc.panel_id())
@@ -3122,14 +3122,14 @@ fn r3_quest_references_are_live_in_text() {
     h.hold(Modifiers::CTRL);
     h.click(center);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id().map(str::to_owned),
         Some(record_doc.panel_id()),
         "Ctrl+click opens the referenced record"
     );
     h.send(Msg::View(ViewMsg::MapBack));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id().map(str::to_owned),
         Some(doc.panel_id())
@@ -3139,13 +3139,13 @@ fn r3_quest_references_are_live_in_text() {
     h.focus_widget(memo);
     h.ui()[memo].set_caret(token_char);
     h.press_key(InputKey::Enter, Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().quest_pick_session.is_some(),
         "Ctrl+Enter opens the picker"
     );
     h.send(Msg::Quest(QuestMsg::PickCancelled));
-    let _ = h.render();
+    h.paint();
     // The other reference kinds are chips too.
     assert!(
         source.contains(&format!("@npc:{}", npc_key.as_str()))
@@ -3188,7 +3188,7 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
     let source = quest_current(&h, &doc);
-    let _ = h.render();
+    h.paint();
     let issues = quest_doc_state(&h, &doc).issues.clone();
     assert!(
         !h.ui()[memo].decorations().is_empty(),
@@ -3254,7 +3254,7 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
     let caret = h.ui()[memo].caret_rect_at(number_char).unwrap();
     let point = Point::new(widget.x + caret.x, widget.y + caret.y + 4);
     h.right_click(point);
-    let _ = h.render();
+    h.paint();
     let captions: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -3267,7 +3267,7 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
         "quick fix in context menu: {captions:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Choosing an item replaces the number as one undo step.
     h.send(Msg::Quest(QuestMsg::ChooseAt {
@@ -3276,7 +3276,7 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
         span_end: unknown.span.end,
         param: eostudio_quest::ParamType::Item,
     }));
-    let _ = h.render();
+    h.paint();
     let session = h.app().quest_pick_session.clone().expect("picker opened");
     let row = session
         .rows
@@ -3284,14 +3284,14 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
         .position(|row| row.as_ref().is_some_and(|choice| choice.key == item_key))
         .expect("item row");
     h.send(Msg::Quest(QuestMsg::Picked(row)));
-    let _ = h.render();
+    h.paint();
     let updated = quest_current(&h, &doc);
     assert!(
         updated.contains(&format!("@item:{}", item_key.as_str())),
         "{updated}"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), source);
 
     // Linking the resolved number uses the analyser's edit.
@@ -3305,26 +3305,26 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
         doc: doc.clone(),
         edits: link_fix.edits,
     }));
-    let _ = h.render();
+    h.paint();
     let linked = quest_current(&h, &doc);
     assert!(
         linked.contains(&format!("@item:{}", item_key.as_str())),
         "{linked}"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
 
     // Ctrl+. with a single quick fix applies it (opens the picker for Choose Item…).
     h.focus_widget(memo);
     h.ui()[memo].set_caret(number_char);
     h.press_key(InputKey::Char('.'), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().quest_pick_session.is_some(),
         "Ctrl+. offers the choose fix"
     );
     h.send(Msg::Quest(QuestMsg::PickCancelled));
-    let _ = h.render();
+    h.paint();
 
     // The missing NPC reference can be fixed with a real quest NPC.
     h.send(Msg::Quest(QuestMsg::ChooseAt {
@@ -3333,7 +3333,7 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
         span_end: missing.span.end,
         param: eostudio_quest::ParamType::NpcBehavior,
     }));
-    let _ = h.render();
+    h.paint();
     let session = h
         .app()
         .quest_pick_session
@@ -3345,7 +3345,7 @@ state Begin\n{{\n\tdesc \"Fix things\"\n\taction GiveItem(999999, 1)\n\taction G
         .position(|row| row.as_ref().is_some_and(|choice| choice.key == npc_key))
         .expect("quest NPC row");
     h.send(Msg::Quest(QuestMsg::Picked(row)));
-    let _ = h.render();
+    h.paint();
     let fixed = quest_current(&h, &doc);
     assert!(
         fixed.contains(&format!("@npc:{}", npc_key.as_str())),
@@ -3397,7 +3397,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
     wait_for_thumbs(&mut h);
-    let _ = h.render();
+    h.paint();
     let source = quest_current(&h, &doc);
     let item_name = {
         let open = h.app().open.as_ref().unwrap();
@@ -3417,13 +3417,13 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         doc: doc.clone(),
         text: source_with_comp.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     let call_pos = source_with_comp.find("GiveItem()").unwrap() + "GiveItem(".len();
     let call_char = source_with_comp[..call_pos].chars().count();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(call_char);
     h.type_text(&word);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[memo].completion_open(),
         "typing a display name word opens item completion"
@@ -3434,7 +3434,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         "completion offers the item by display name, got {selected:?}"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let after_ref = quest_current(&h, &doc);
     assert!(
         after_ref.contains(&format!("GiveItem(@item:{}", item_key.as_str())),
@@ -3448,13 +3448,13 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         doc: doc.clone(),
         text: comp_text.clone(),
     }));
-    let _ = h.render();
+    h.paint();
     let show_pos = comp_text.find("\taction Show\n").unwrap() + "\taction Show".len();
     let show_char = comp_text[..show_pos].chars().count();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(show_char);
     h.press_key(InputKey::Char(' '), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[memo].completion_open());
     assert_eq!(
         h.ui()[memo].completion_selected(),
@@ -3462,7 +3462,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         "action completion offers ShowHint"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let with_template = quest_current(&h, &doc);
     assert!(
         with_template.contains("action ShowHint()"),
@@ -3471,7 +3471,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
     assert!(h.ui()[memo].hint_open(), "call hint opens on the template");
     assert_eq!(h.ui()[memo].hint_argument(), Some(0));
     h.type_text("\"Hi\"");
-    let _ = h.render();
+    h.paint();
     assert!(quest_current(&h, &doc).contains("ShowHint(\"Hi\")"));
 
     // Insert Reference… via its shortcut opens a grouped picker and inserts at the caret.
@@ -3487,7 +3487,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
             ..Modifiers::NONE
         },
     );
-    let _ = h.render();
+    h.paint();
     let session = h
         .app()
         .quest_pick_session
@@ -3507,14 +3507,14 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         })
         .expect("map row");
     h.send(Msg::Quest(QuestMsg::Picked(map_row)));
-    let _ = h.render();
+    h.paint();
     let inserted = quest_current(&h, &doc);
     assert!(
         inserted.ends_with(&format!("@map:{}", map_key.as_str())),
         "reference inserted at the caret: {inserted}"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_current(&h, &doc),
         before_insert,
@@ -3525,7 +3525,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
     let side_panel = quest_doc_state(&h, &doc).side.panel;
     let mut shown = false;
     for _ in 0..10 {
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(20));
         if h.ui()[side_panel].is_visible() {
             shown = true;
@@ -3573,7 +3573,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         doc: doc.clone(),
         node: use_node.0,
     }));
-    let _ = h.render();
+    h.paint();
     let token = format!("@item:{}", item_key.as_str());
     assert!(h.ui()[memo].selected_text().starts_with(&token));
 
@@ -3584,7 +3584,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         node: item_node,
         point: Point::new(tree_rect.x + 30, tree_rect.y + 30),
     }));
-    let _ = h.render();
+    h.paint();
     let menu: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -3597,13 +3597,13 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         );
     }
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Quest(QuestMsg::UsedAction {
         doc: doc.clone(),
         node: item_node,
         action: crate::msg::UsedRefAction::CopyName,
     }));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.clipboard(), item_name);
 
     // Replace Everywhere replaces every use in one undo step.
@@ -3613,7 +3613,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         node: item_node,
         action: crate::msg::UsedRefAction::ReplaceAll,
     }));
-    let _ = h.render();
+    h.paint();
     let session = h
         .app()
         .quest_pick_session
@@ -3625,7 +3625,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         .position(|row| row.as_ref().is_some_and(|choice| choice.key == other_item))
         .expect("other item row");
     h.send(Msg::Quest(QuestMsg::Picked(other_row)));
-    let _ = h.render();
+    h.paint();
     let replaced = quest_current(&h, &doc);
     assert!(!replaced.contains(&token), "old reference gone: {replaced}");
     assert_eq!(
@@ -3636,7 +3636,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         "every use replaced"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), before_replace, "one undo step");
 
     // Double-clicking a row opens the record; Back returns to the quest.
@@ -3657,7 +3657,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         doc: doc.clone(),
         node: item_node,
     }));
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     let record_doc = DocKey::Record {
         table: "items".to_owned(),
@@ -3668,7 +3668,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         Some(record_doc.panel_id())
     );
     h.send(Msg::View(ViewMsg::MapBack));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id().map(str::to_owned),
         Some(doc.panel_id())
@@ -3676,7 +3676,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
 
     // The header button hides the panel and the choice is remembered in settings.
     h.send(Msg::Quest(QuestMsg::ToggleSide { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     assert!(!h.ui()[side_panel].is_visible());
     let project_path = h.app().open.as_ref().unwrap().path.clone();
     let settings_key = Settings::project_key(&project_path);
@@ -3689,7 +3689,7 @@ state Extra\n{{\n\tdesc \"Extra\"\n\taction GiveItem(@item:{item}, 2)\n}}\n"
         Some(false)
     );
     h.send(Msg::Quest(QuestMsg::ToggleSide { doc: doc.clone() }));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[side_panel].is_visible());
     let _ = (npc_key, map_key);
 }
@@ -3724,10 +3724,10 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
     h.focus_widget(memo);
     h.ui()[memo].set_caret(end_char);
     h.type_text("// done");
-    let _ = h.render();
+    h.paint();
     assert!(quest_current(&h, &doc).contains("// done"));
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let path = temp.path.join("project/quests/r3_crlf.oqf");
     let bytes = fs::read(&path).expect("saved CRLF quest");
     let text = String::from_utf8(bytes.clone()).expect("utf8");
@@ -3748,17 +3748,17 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
     let end_char = h.ui()[memo].text().chars().count();
     h.ui()[memo].set_caret(end_char);
     h.type_text("abc");
-    let _ = h.render();
+    h.paint();
     assert!(quest_current(&h, &doc).ends_with("abc"));
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_current(&h, &doc),
         original,
         "undo removes a typed word, not one letter and not the whole document"
     );
     h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
+    h.paint();
     assert!(quest_current(&h, &doc).ends_with("abc"));
 
     // Enter between braces keeps the indent and leaves `}` on its own line.
@@ -3768,13 +3768,13 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
         doc: doc.clone(),
         text: opened.to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let after_brace = opened.find('{').unwrap() + 1;
     let brace_char = opened[..after_brace].chars().count();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(brace_char);
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let indented = quest_current(&h, &doc);
     assert_eq!(indented, "Main\n{\n\t\n}\n", "auto-indent between braces");
 
@@ -3786,7 +3786,7 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
         doc: doc.clone(),
         text: body.to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let line_start = body.find("\taction End()").unwrap();
     let line_end = line_start + "\taction End()".len();
     let start_char = body[..line_start].chars().count();
@@ -3794,13 +3794,13 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
     h.focus_widget(memo);
     h.ui()[memo].select(start_char, end_char);
     h.press_key(InputKey::Char('/'), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert!(
         quest_current(&h, &doc).contains("\t// action End()"),
         "Ctrl+/ comments the selected line"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         quest_current(&h, &doc),
         body,
@@ -3860,7 +3860,7 @@ fn r3_duplicate_names_show_what_differs_in_completion_picker_panel_and_hover() {
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
     let source = quest_current(&h, &doc);
-    let _ = h.render();
+    h.paint();
 
     // Completion: equal names carry their differing level, and no row repeats the kind word
     // when every row is an item.
@@ -3956,7 +3956,7 @@ fn r3_duplicate_names_show_what_differs_in_completion_picker_panel_and_hover() {
     let side_panel = quest_doc_state(&h, &doc).side.panel;
     let mut shown = false;
     for _ in 0..10 {
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(20));
         if h.ui()[side_panel].is_visible() {
             shown = true;
@@ -4004,7 +4004,7 @@ fn r3_duplicate_names_show_what_differs_in_completion_picker_panel_and_hover() {
         "hover card shows the duplicate detail: {card}"
     );
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -4034,7 +4034,7 @@ fn r3_quest_references_have_chip_picker_panel_group_completion_and_hover() {
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
     let source = quest_current(&h, &doc);
-    let _ = h.render();
+    h.paint();
     let token = "@quest:r3_helper";
     let chips = h.ui()[memo].chips();
     let byte = source.find(token).expect("quest token in source");
@@ -4077,7 +4077,7 @@ fn r3_quest_references_have_chip_picker_panel_group_completion_and_hover() {
 
     // Chip menu names the quest.
     h.right_click(center);
-    let _ = h.render();
+    h.paint();
     let captions: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -4090,11 +4090,11 @@ fn r3_quest_references_have_chip_picker_panel_group_completion_and_hover() {
         "quest chip menu names the quest: {captions:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Chip picker lists quests and selects the referenced quest.
     h.double_click(center);
-    let _ = h.render();
+    h.paint();
     let session = h
         .app()
         .quest_pick_session
@@ -4112,12 +4112,12 @@ fn r3_quest_references_have_chip_picker_panel_group_completion_and_hover() {
     let pick = h.app().quest_pick;
     assert_eq!(h.ui()[pick].selected(), Some(row));
     h.send(Msg::Quest(QuestMsg::PickCancelled));
-    let _ = h.render();
+    h.paint();
 
     // Side panel has a Quests group with the quest's display name.
     let side_panel = quest_doc_state(&h, &doc).side.panel;
     for _ in 0..10 {
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(20));
         if h.ui()[side_panel].is_visible() {
             break;
@@ -4314,7 +4314,7 @@ fn r3_new_quest_templates_and_dialog() {
         action: TreeAction::New,
         node_key: "table:quests".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let dialog = h.app().new_quest_dialog.as_ref().expect("dialog open");
     let title_edit = dialog.title_edit;
     let validation = dialog.validation;
@@ -4340,7 +4340,7 @@ fn r3_new_quest_templates_and_dialog() {
     h.send(Msg::Tree(TreeMsg::NewQuestTemplate(
         crate::quest_doc::new_quest::QuestStartingPoint::Talk.index(),
     )));
-    let _ = h.render();
+    h.paint();
     let dialog = h.app().new_quest_dialog.as_ref().unwrap();
     let talk_height = h.form_rect(dialog.form).unwrap().height;
     assert!(
@@ -4357,7 +4357,7 @@ fn r3_new_quest_templates_and_dialog() {
         "the kept NPC filter explains itself: {message}"
     );
     h.send(Msg::Tree(TreeMsg::NewQuestPick(0)));
-    let _ = h.render();
+    h.paint();
     let choices = h
         .app()
         .new_quest_dialog
@@ -4373,19 +4373,19 @@ fn r3_new_quest_templates_and_dialog() {
         "the picker lists NPCs with a quest number"
     );
     h.send(Msg::Tree(TreeMsg::NewQuestPickCancelled));
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Tree(TreeMsg::NewQuestDialect(1)));
     h.send(Msg::Tree(TreeMsg::NewQuestTitle("Rat Hunt".to_owned())));
     h.send(Msg::Tree(TreeMsg::NewQuestTemplate(
         crate::quest_doc::new_quest::QuestStartingPoint::Kill.index(),
     )));
-    let _ = h.render();
+    h.paint();
     let dialog = h.app().new_quest_dialog.as_ref().unwrap();
     let ok = dialog.ok;
     assert!(!h.ui()[ok].is_enabled(), "OK waits for the NPC");
     h.send(Msg::Tree(TreeMsg::NewQuestPick(0)));
-    let _ = h.render();
+    h.paint();
     let choices = h
         .app()
         .new_quest_dialog
@@ -4396,11 +4396,11 @@ fn r3_new_quest_templates_and_dialog() {
     assert!(!choices.is_empty(), "the NPC picker lists NPCs");
     h.send(Msg::Tree(TreeMsg::NewQuestPicked(0)));
     h.send(Msg::Tree(TreeMsg::NewQuestAmount("4".to_owned())));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[ok].is_enabled(), "OK enabled once the NPC is chosen");
     let ok = h.app().new_quest_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     let (key, source) = {
         let open = h.app().open.as_ref().expect("open project");
         let key = Key::new("rat_hunt").expect("key");
@@ -4444,7 +4444,7 @@ fn r3_new_quest_dialog_focuses_selects_title_and_enter_confirms() {
         action: TreeAction::New,
         node_key: "table:quests".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let (title_edit, form) = {
         let dialog = h.app().new_quest_dialog.as_ref().expect("New Quest dialog");
         (dialog.title_edit, dialog.form)
@@ -4457,7 +4457,7 @@ fn r3_new_quest_dialog_focuses_selects_title_and_enter_confirms() {
     );
     // Typing replaces the selected title, the way the focused selection implies.
     h.type_text("Enter Quest");
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[title_edit].text(), "Enter Quest");
     assert_eq!(
         h.app()
@@ -4468,7 +4468,7 @@ fn r3_new_quest_dialog_focuses_selects_title_and_enter_confirms() {
     );
     // Enter in the title box clicks the default OK button.
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().new_quest_dialog.is_none(),
         "Enter closes the dialog instead of leaving it open"
@@ -4599,7 +4599,7 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
     h.hold(Modifiers::CTRL);
     h.click(point);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     let record_doc = DocKey::Record {
         table: "npcs".to_owned(),
@@ -4611,7 +4611,7 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         "Ctrl+click on a graph label link opens the record"
     );
     h.send(Msg::View(ViewMsg::MapBack));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id().map(str::to_owned),
         Some(doc.panel_id())
@@ -4633,13 +4633,13 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
     );
     // Double-click opens the change picker.
     h.double_click(point);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().quest_pick_session.is_some(),
         "double-click on a graph label link opens the picker"
     );
     h.send(Msg::Quest(QuestMsg::PickCancelled));
-    let _ = h.render();
+    h.paint();
 
     // Clicking a state shows it in the text (switches to the Source tab and selects it).
     h.send(Msg::Quest(QuestMsg::TabSelected {
@@ -4661,7 +4661,7 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         canvas_rect.y + (pan.1 + (node_rect.1 + node_rect.3 / 2.0) * zoom) as i32,
     );
     h.click(node_point);
-    let _ = h.render();
+    h.paint();
     let (active_tab, memo_handle, current) = {
         let quest = quest_doc_state(&h, &doc);
         (quest.active_tab, quest.memo, quest.current.clone())
@@ -4710,7 +4710,7 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
             },
         }));
     }
-    let _ = h.render();
+    h.paint();
     let (active_tab, memo_handle, current) = {
         let quest = quest_doc_state(&h, &doc);
         (quest.active_tab, quest.memo, quest.current.clone())
@@ -4754,16 +4754,16 @@ fn r3_long_real_quest_screenshots_at_both_sizes() {
         };
         let doc = open_quest(&mut h, &long_key);
         let memo = quest_memo(&h, &doc);
-        let _ = h.render();
+        h.paint();
         let side_panel = quest_doc_state(&h, &doc).side.panel;
         for _ in 0..8 {
-            let _ = h.render();
+            h.paint();
             h.run_timers_after(Duration::from_millis(20));
         }
         if !h.ui()[side_panel].is_visible() {
             h.send(Msg::Quest(QuestMsg::ToggleSide { doc: doc.clone() }));
             for _ in 0..4 {
-                let _ = h.render();
+                h.paint();
                 h.run_timers_after(Duration::from_millis(20));
             }
         }
@@ -4781,7 +4781,7 @@ fn r3_long_real_quest_screenshots_at_both_sizes() {
             doc: doc.clone(),
             caret,
         }));
-        let _ = h.render();
+        h.paint();
         assert!(
             h.ui()[side_panel].is_visible(),
             "side panel is shown for the long quest screenshot"
@@ -4835,11 +4835,11 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
         let doc = open_quest(&mut h, &key);
         let memo = quest_memo(&h, &doc);
         wait_for_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         // Open the references panel at narrow widths so both layouts are reviewed.
         let side_panel = quest_doc_state(&h, &doc).side.panel;
         for _ in 0..8 {
-            let _ = h.render();
+            h.paint();
             h.run_timers_after(Duration::from_millis(20));
             if h.ui()[side_panel].is_visible() {
                 break;
@@ -4860,7 +4860,7 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
             h.send(Msg::Quest(QuestMsg::ToggleSide { doc: doc.clone() }));
         }
         for _ in 0..5 {
-            let _ = h.render();
+            h.paint();
             h.run_timers_after(Duration::from_millis(20));
         }
         assert!(
@@ -4877,27 +4877,27 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
             doc: doc.clone(),
             caret,
         }));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r3-quest-text-panel-{width}x{height}.png"));
 
         // Picker from a chip.
         let token = format!("@item:{}", item_key.as_str());
         let center = chip_center(&mut h, memo, &source, &token);
         h.double_click(center);
-        let _ = h.render();
+        h.paint();
         assert!(h.app().quest_pick_session.is_some(), "chip picker open");
         save_app_screenshot(&mut h, &format!("r3-quest-picker-{width}x{height}.png"));
         h.send(Msg::Quest(QuestMsg::PickCancelled));
-        let _ = h.render();
+        h.paint();
 
         // Context menu on the chip.
         let center = chip_center(&mut h, memo, &source, &token);
         h.right_click(center);
-        let _ = h.render();
+        h.paint();
         assert!(!h.menu_items().is_empty(), "chip context menu open");
         save_app_screenshot(&mut h, &format!("r3-quest-menu-{width}x{height}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Squiggle with its quick-fix menu on the raw numeric item id.
         let number = known_id.to_string();
@@ -4906,7 +4906,7 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
         h.focus_widget(memo);
         h.ui()[memo].set_caret(number_char);
         h.send(Msg::Quest(QuestMsg::QuickFix { doc: doc.clone() }));
-        let _ = h.render();
+        h.paint();
         assert!(!h.menu_items().is_empty(), "quick-fix menu open");
         let widget = h.widget_rect(memo).expect("memo visible");
         let form = h.app().form;
@@ -4920,7 +4920,7 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
         );
         save_app_screenshot(&mut h, &format!("r3-quest-squiggle-{width}x{height}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Completion list in an item argument, with pictures and display names.
         let item_token_byte = source
@@ -4930,30 +4930,30 @@ state Done\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n"
         h.focus_widget(memo);
         h.ui()[memo].set_caret(inside);
         h.press_key(InputKey::Char(' '), Modifiers::CTRL);
-        let _ = h.render();
+        h.paint();
         assert!(
             h.ui()[memo].completion_open(),
             "completion open for screenshot"
         );
         save_app_screenshot(&mut h, &format!("r3-quest-completion-{width}x{height}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // New Quest dialog with a starting point chosen.
         h.send(Msg::Tree(TreeMsg::ContextAction {
             action: TreeAction::New,
             node_key: "table:quests".to_owned(),
         }));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Tree(TreeMsg::NewQuestTemplate(
             crate::quest_doc::new_quest::QuestStartingPoint::Talk.index(),
         )));
-        let _ = h.render();
+        h.paint();
         assert!(h.app().new_quest_dialog.is_some());
         save_app_screenshot(&mut h, &format!("r3-quest-new-quest-{width}x{height}.png"));
         let cancel = button_with_caption(&mut h, "Cancel").expect("Cancel button");
         h.click_widget(cancel);
-        let _ = h.render();
+        h.paint();
 
         // State graph.
         h.send(Msg::Quest(QuestMsg::TabSelected {
@@ -5018,8 +5018,8 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     };
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.focus_widget(memo);
 
     // Ctrl+hover underlines the state name in the link color and uses a hand cursor;
@@ -5030,7 +5030,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     h.hold(Modifiers::CTRL);
     h.key_down(InputKey::Control, Modifiers::CTRL);
     h.pointer_move(goto_point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.cursor(), bevel::Cursor::Hand, "Ctrl+hover uses a hand");
     let name_byte = source.find("goto finish").unwrap() + "goto ".len();
     let name_start = source[..name_byte].chars().count();
@@ -5050,7 +5050,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     );
     h.hold(Modifiers::NONE);
     h.key_up(InputKey::Control, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_ne!(
         h.cursor(),
         bevel::Cursor::Hand,
@@ -5083,7 +5083,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     // An unknown state has no underline or hand; clicking it reports the missing state.
     let missing_point = text_point_at(&mut h, memo, &source, "missing_state");
     h.pointer_move(missing_point);
-    let _ = h.render();
+    h.paint();
     assert_ne!(
         h.cursor(),
         bevel::Cursor::Hand,
@@ -5110,7 +5110,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     h.hold(Modifiers::CTRL);
     h.click(missing_point);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         status_message_text(&mut h),
         "There is no state 'missing_state'"
@@ -5122,7 +5122,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     h.hold(Modifiers::CTRL);
     h.click(goto_point);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let definition_byte = source.find("state finish").expect("finish definition") + "state ".len();
     let definition_start = source[..definition_byte].chars().count();
     let definition_end = definition_start + "finish".len();
@@ -5146,7 +5146,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     );
     h.focus_widget(memo);
     h.press_key(InputKey::Left, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     let clicked_char = source[..name_byte].chars().count();
     assert_eq!(
         h.ui()[memo].caret(),
@@ -5159,7 +5159,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     h.hold(Modifiers::CTRL);
     h.click(setstate_point);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[memo].selection(),
         (definition_start, definition_end),
@@ -5171,7 +5171,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
     h.hold(Modifiers::CTRL);
     h.click(definition_point);
     h.hold(Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let list = quest_doc_state(&h, &doc)
         .reference_list
         .as_ref()
@@ -5185,7 +5185,7 @@ state begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto finish\n\taction SetSt
         doc: doc.clone(),
         result: ModalResult::Cancel,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 fn choose_open_menu_item(h: &mut Harness<App>, needle: &str) {
@@ -5198,7 +5198,7 @@ fn choose_open_menu_item(h: &mut Harness<App>, needle: &str) {
         h.press_key(InputKey::Down, Modifiers::NONE);
     }
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -5232,18 +5232,18 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
     wait_for_thumbs(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(0);
     h.ui().set_clipboard_text("");
-    let _ = h.render();
+    h.paint();
 
     let state_point = text_point_at(&mut h, memo, &source, "finish");
     let state_byte = source.find("goto finish").unwrap() + "goto ".len();
     let state_char = source[..state_byte].chars().count();
     h.right_click(state_point);
-    let _ = h.render();
+    h.paint();
     assert!(
         (state_char..state_char + "finish".len()).contains(&h.ui()[memo].caret()),
         "right-click puts the caret on the state name: {} vs {state_char}",
@@ -5342,11 +5342,11 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     assert!(!enabled("Paste"), "empty clipboard grays Paste");
     assert!(enabled("Select All"));
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Choosing Go to State uses the same command as F12.
     h.right_click(state_point);
-    let _ = h.render();
+    h.paint();
     choose_open_menu_item(&mut h, "Go to State 'finish'");
     let definition_byte = source.find("state finish").expect("finish definition") + "state ".len();
     let definition_start = source[..definition_byte].chars().count();
@@ -5360,7 +5360,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     let sel_end = sel_start + "finish".len();
     h.ui()[memo].select(sel_start, sel_end);
     h.right_click(state_point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[memo].selection(),
         (sel_start, sel_end),
@@ -5376,11 +5376,11 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     };
     assert!(enabled_in("Cut") && enabled_in("Copy") && enabled_in("Delete"));
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     let other_point = text_point_at(&mut h, memo, &source, "state begin");
     h.right_click(other_point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[memo].selection(),
         {
@@ -5390,13 +5390,13 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         "right-click outside the selection puts the caret there"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // All selected grays Select All; pasting text enables Paste.
     h.ui()[memo].select_all();
     h.ui().set_clipboard_text("clip");
     h.right_click(state_point);
-    let _ = h.render();
+    h.paint();
     let all_captions = h.menu_items();
     let enabled_all = |caption: &str| {
         all_captions
@@ -5408,16 +5408,16 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     assert!(!enabled_all("Select All"), "all selected grays Select All");
     assert!(enabled_all("Paste"), "clipboard text enables Paste");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.ui()[memo].select(0, 0);
     h.ui().set_clipboard_text("");
-    let _ = h.render();
+    h.paint();
 
     // On a reference the menu opens Open, Change and Find References with the record's name.
     let token = format!("@item:{}", item_key.as_str());
     let chip_point = chip_center(&mut h, memo, &source, &token);
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     let chip_index = source[..source.find(&token).unwrap()].chars().count();
     assert!(
         (chip_index..chip_index + token.chars().count()).contains(&h.ui()[memo].caret()),
@@ -5469,12 +5469,12 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         )
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Quick fixes appear on an unknown state, before the edit commands.
     let missing_point = text_point_at(&mut h, memo, &source, "missing_state");
     h.right_click(missing_point);
-    let _ = h.render();
+    h.paint();
     let missing_captions: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -5499,7 +5499,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         "quick fix appends the missing state: {created}"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), source);
 
     // Shift+F10 and the Menu key open the menu at the caret.
@@ -5509,9 +5509,9 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         doc: doc.clone(),
         caret: state_char,
     }));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::F(10), Modifiers::SHIFT);
-    let _ = h.render();
+    h.paint();
     let shift_f10: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -5524,9 +5524,9 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         "Shift+F10 opens the state menu at the caret: {shift_f10:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::ContextMenu, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let menu_key: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -5539,7 +5539,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         "the Menu key opens the state menu at the caret: {menu_key:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -5575,28 +5575,28 @@ state finish\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n",
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
     wait_for_thumbs(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.focus_widget(memo);
 
     // Underlined state while Ctrl is held.
     let state_point = text_point_at(&mut h, memo, &source, "finish");
     h.hold(Modifiers::CTRL);
     h.pointer_move(state_point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.cursor(), bevel::Cursor::Hand);
     save_app_screenshot(&mut h, "r7-underlined-state-1024.png");
     h.hold(Modifiers::NONE);
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 
     // Right-click menu on the state name.
     h.right_click(state_point);
-    let _ = h.render();
+    h.paint();
     assert!(!h.menu_items().is_empty());
     save_app_screenshot(&mut h, "r7-quest-state-menu-1024.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Right-click menu on a reference chip.
     let token_byte = source.find("@item:").unwrap();
@@ -5606,11 +5606,11 @@ state finish\n{{\n\tdesc \"All done\"\n\taction End()\n}}\n",
     let token = &source[token_byte..token_end];
     let chip_point = chip_center(&mut h, memo, &source, token);
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     assert!(!h.menu_items().is_empty());
     save_app_screenshot(&mut h, "r7-quest-reference-menu-1024.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -5642,17 +5642,17 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
     wait_for_thumbs(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.focus_widget(memo);
     h.ui()[memo].set_caret(0);
     h.ui().set_clipboard_text("");
-    let _ = h.render();
+    h.paint();
 
     let token = format!("@item:{}", item_key.as_str());
     let chip_point = chip_center(&mut h, memo, &source, &token);
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     let raw = h.menu_items_with_shortcuts();
     let captions: Vec<String> = raw
         .iter()
@@ -5739,24 +5739,24 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         )
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Read-only grays Insert Reference.
     h.ui()[memo].set_read_only(true);
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     assert!(
         !enabled(&h, "Insert Reference\u{2026}"),
         "read-only quest text grays Insert Reference"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.ui()[memo].set_read_only(false);
 
     // State menu has the restored Insert Reference, Undo and Redo too.
     let state_point = text_point_at(&mut h, memo, &source, "finish");
     h.right_click(state_point);
-    let _ = h.render();
+    h.paint();
     let state_captions: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -5778,11 +5778,11 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         "state menu has no record tree command: {state_captions:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Show in Project Tree selects the referenced record and focuses the tree.
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     choose_open_menu_item(&mut h, &format!("Show '{item_name}' in Project Tree"));
     let tree = h.app().project_tree;
     let node = h.ui()[tree]
@@ -5796,29 +5796,29 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         h.widget_rect(h.app().project_panel).is_some(),
         "Show in Project Tree shows the Project panel"
     );
-    let _ = h.render();
+    h.paint();
 
     // Insert Reference opens the reference picker at the caret.
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     choose_open_menu_item(&mut h, "Insert Reference\u{2026}");
     assert!(
         h.app().quest_pick_session.is_some(),
         "Insert Reference opens the picker"
     );
     h.send(Msg::Quest(QuestMsg::PickCancelled));
-    let _ = h.render();
+    h.paint();
 
     // Undo and Redo in the menu use the quest document stack.
     h.focus_widget(memo);
     let end_char = h.ui()[memo].text().chars().count();
     h.ui()[memo].set_caret(end_char);
     h.type_text("x");
-    let _ = h.render();
+    h.paint();
     let edited = quest_current(&h, &doc);
     assert!(edited.ends_with('x'));
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     assert!(enabled(&h, "Undo"), "an edit enables Undo");
     assert!(!enabled(&h, "Redo"), "no undo yet grays Redo");
     choose_open_menu_item(&mut h, "Undo");
@@ -5828,13 +5828,13 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         "menu Undo reverts the edit"
     );
     h.right_click(chip_point);
-    let _ = h.render();
+    h.paint();
     assert!(!enabled(&h, "Undo"), "nothing left to undo");
     assert!(enabled(&h, "Redo"), "undo enables Redo");
     choose_open_menu_item(&mut h, "Redo");
     assert_eq!(quest_current(&h, &doc), edited, "menu Redo reapplies it");
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(quest_current(&h, &doc), source);
 }
 
@@ -5855,8 +5855,8 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
     };
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.focus_widget(memo);
 
     let alpha_byte = source.find("state alpha").unwrap() + "state ".len();
@@ -5890,7 +5890,7 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
     // Go to State acts on the clicked state inside the selection, not the caret's state.
     select_three_lines(&mut h);
     h.right_click(alpha_point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[memo].selection(),
         (selection_start, selection_end),
@@ -5906,7 +5906,7 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
     // Find References opens the list for the clicked state.
     select_three_lines(&mut h);
     h.right_click(alpha_point);
-    let _ = h.render();
+    h.paint();
     choose_open_menu_item(&mut h, "Find References");
     let list = quest_doc_state(&h, &doc)
         .reference_list
@@ -5917,12 +5917,12 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
         "Find References uses the clicked state, not the caret"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Rename State opens the dialog for the clicked state.
     select_three_lines(&mut h);
     h.right_click(alpha_point);
-    let _ = h.render();
+    h.paint();
     choose_open_menu_item(&mut h, "Rename State\u{2026}");
     let rename = quest_doc_state(&h, &doc)
         .rename
@@ -5933,7 +5933,7 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
         "Rename State uses the clicked state, not the caret"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -5997,8 +5997,8 @@ fn r7_create_state_quick_fix_both_formats_line_endings_and_caret() {
     for (label, key, dialect, raw, normalized) in cases {
         let doc = open_quest(&mut h, &key);
         let memo = quest_memo(&h, &doc);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert_eq!(
             quest_doc_state(&h, &doc).line_ending == crate::quest_doc::LineEnding::CrLf,
             raw.contains("\r\n"),
@@ -6015,8 +6015,8 @@ fn r7_create_state_quick_fix_both_formats_line_endings_and_caret() {
             doc: doc.clone(),
             edits: fix.edits.clone(),
         }));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let quest = quest_doc_state(&h, &doc);
         let updated = quest.current.clone();
         assert!(
@@ -6055,21 +6055,21 @@ fn r7_create_state_quick_fix_both_formats_line_endings_and_caret() {
             "{label}: new state line {target_line} is in view (first {first}, visible {visible})"
         );
         h.send(Msg::Menu(MenuMsg::Undo));
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             quest_current(&h, &doc),
             normalized,
             "{label}: one undo removes the created state"
         );
         h.send(Msg::Menu(MenuMsg::Redo));
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             quest_current(&h, &doc),
             updated,
             "{label}: redo restores it"
         );
         h.send(Msg::Menu(MenuMsg::Save));
-        let _ = h.render();
+        h.paint();
         let extension = match dialect {
             QuestDialect::Original => "oqf",
             QuestDialect::EoPlus => "eqf",
@@ -6115,8 +6115,8 @@ state beta\n{\n\tdesc \"Beta\"\n\taction End()\n}\n";
     };
     let doc = open_quest(&mut h, &key);
     let memo = quest_memo(&h, &doc);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     h.focus_widget(memo);
     let doc_line = |h: &mut Harness<App>, char_index: usize| -> u32 {
         let byte = h.ui()[memo].byte_at_char(char_index);
@@ -6130,7 +6130,7 @@ state beta\n{\n\tdesc \"Beta\"\n\taction End()\n}\n";
     h.ui()[memo].set_caret(target_char);
     let f12_line = doc_line(&mut h, target_char);
     h.press_key(InputKey::F(12), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let beta_definition = source.find("state beta").unwrap() + "state ".len();
     let beta_char = source[..beta_definition].chars().count();
     assert_eq!(
@@ -6139,7 +6139,7 @@ state beta\n{\n\tdesc \"Beta\"\n\taction End()\n}\n";
         "F12 jumps to the beta definition"
     );
     h.press_key(InputKey::Left, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     let after_f12_caret = h.ui()[memo].caret();
     assert_eq!(
         doc_line(&mut h, after_f12_caret),
@@ -6162,7 +6162,7 @@ state beta\n{\n\tdesc \"Beta\"\n\taction End()\n}\n";
     h.ui()[memo].select(sel_start, sel_end);
     let beta_point = text_point_at(&mut h, memo, source, "beta");
     h.right_click(beta_point);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[memo].selection(), (sel_start, sel_end));
     choose_open_menu_item(&mut h, "Go to State 'beta'");
     assert_eq!(
@@ -6171,7 +6171,7 @@ state beta\n{\n\tdesc \"Beta\"\n\taction End()\n}\n";
         "the menu jump goes to the clicked state"
     );
     h.press_key(InputKey::Left, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     let back_caret = h.ui()[memo].caret();
     let back_line = doc_line(&mut h, back_caret);
     assert_eq!(
@@ -6199,14 +6199,14 @@ fn perf_quest_keystroke_longest_quest() {
     };
     let doc = open_quest(&mut h, &longest);
     for _ in 0..5 {
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(20));
     }
     // Keep the longest quest's side panel visible at 1920 so typing includes its update.
     let side_panel = quest_doc_state(&h, &doc).side.panel;
     if !h.ui()[side_panel].is_visible() {
         h.send(Msg::Quest(QuestMsg::ToggleSide { doc: doc.clone() }));
-        let _ = h.render();
+        h.paint();
     }
     let base = quest_current(&h, &doc);
     let mut times = Vec::new();

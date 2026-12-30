@@ -526,7 +526,7 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
     // Combat is a long tab: focusing its last field scrolls that tab's scroll box.
     select_doc_tab(&mut h, &npc_doc, "Combat");
     let combat_scroll = doc_tab_scroll(&h, &npc_doc, "Combat");
-    h.render();
+    h.paint();
     h.focus_widget(experience_spin);
     assert!(h.has_focus(experience_spin), "experience takes focus");
     assert!(
@@ -573,7 +573,7 @@ fn record_help_updates_on_tab_without_timer_advance() {
         key: item_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     select_doc_tab(&mut h, &doc, "General");
     let (subtype_widget, special_widget) = {
         let document = h
@@ -752,7 +752,7 @@ fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
             h.wait_for_message(Duration::from_secs(30)),
             "project load did not deliver a message"
         );
-        let _ = h.render();
+        h.paint();
     }
     let project = h.app().open.as_ref().expect("open project").project.clone();
 
@@ -820,15 +820,15 @@ fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
     // Skill master: the spell lives in the skills table, not the detail pane.
     drop(inn_doc);
     h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
+    h.paint();
     let master_doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: master_doc.clone(),
         path: FieldPath::new("skills"),
         row: master_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let skill_path = FieldPath::new(format!("skills[{master_row}].skill_id"));
     let master_editor = w2_editor(&h, &master_doc);
     assert!(
@@ -902,7 +902,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         key: src_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(src_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let (name_path, name_edit, hp_path, hp_spin, drops_grid) = {
         let document = h
             .app()
@@ -940,14 +940,14 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     };
     h.focus_widget(name_edit);
     h.send(Msg::Menu(MenuMsg::Copy));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.clipboard(),
         old_name,
         "Edit > Copy copies selected field text"
     );
     h.send(Msg::Menu(MenuMsg::Cut));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.clipboard(), old_name);
     assert_eq!(
         edit::value_at(
@@ -961,7 +961,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     );
     h.focus_widget(name_edit);
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         edit::value_at(
             &h.app().open.as_ref().unwrap().project,
@@ -975,7 +975,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     h.focus_widget(name_edit);
     h.ui()[name_edit].select_all();
     h.send(Msg::Menu(MenuMsg::Delete));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         edit::value_at(
             &h.app().open.as_ref().unwrap().project,
@@ -987,7 +987,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         "Edit > Delete clears the selected field text"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         edit::value_at(
             &h.app().open.as_ref().unwrap().project,
@@ -1006,7 +1006,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     };
     h.focus_widget(hp_spin);
     h.send(Msg::Menu(MenuMsg::Copy));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.clipboard(),
         old_hp.to_string(),
@@ -1032,7 +1032,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     h.ui()[drops_grid].select(Some((0, 0)));
     h.focus_widget(drops_grid);
     h.send(Msg::Menu(MenuMsg::Copy));
-    let _ = h.render();
+    h.paint();
     let copied_text = h.ui()[drops_grid].cell(0, 0);
     assert!(
         !h.clipboard().is_empty() && h.clipboard() == copied_text,
@@ -1044,7 +1044,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         key: dst_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(dst_doc.clone())));
-    let _ = h.render();
+    h.paint();
     select_doc_tab(&mut h, &dst_doc, "Drops");
     let dst_grid = {
         let document = h
@@ -1074,8 +1074,8 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     h.ui()[dst_grid].select(Some((0, 0)));
     h.focus_widget(dst_grid);
     h.send(Msg::Menu(MenuMsg::Paste));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.ui()[dst_grid].cell(0, 0),
         copied_text,
@@ -1091,7 +1091,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     h.ui()[dst_grid].select(Some((0, 0)));
     h.focus_widget(dst_grid);
     h.send(Msg::Menu(MenuMsg::Delete));
-    let _ = h.render();
+    h.paint();
     let after_delete = match edit::value_at(
         &h.app().open.as_ref().unwrap().project,
         &dst_target,
@@ -1108,7 +1108,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         "Delete removes the selected row"
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     let restored = match edit::value_at(
         &h.app().open.as_ref().unwrap().project,
         &dst_target,
@@ -1139,7 +1139,7 @@ fn w6_inline_field_error_keeps_value_blocks_save_and_focuses_field() {
         key: npc_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     select_doc_tab(&mut h, &doc, "Combat");
     let (hp_spin, name_edit, hp_path, name_path) = {
         let document = h
@@ -1198,7 +1198,7 @@ fn w6_inline_field_error_keeps_value_blocks_save_and_focuses_field() {
         value: "W6 Unsaved".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.as_ref().unwrap().project.is_dirty(),
         "valid edit dirties the project"
@@ -1206,7 +1206,7 @@ fn w6_inline_field_error_keeps_value_blocks_save_and_focuses_field() {
     let before_save = tree_contents(&temp.path.join("project"));
     h.focus_widget(name_edit);
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui().has_focus(hp_spin),
         "saving moves focus to the first invalid field"
@@ -1247,7 +1247,7 @@ fn w6_inline_field_error_keeps_value_blocks_save_and_focuses_field() {
     assert!(error_cleared, "fixing the field clears its inline error");
     h.focus_widget(hp_spin);
     h.press_key(InputKey::Char('s'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().open.as_ref().unwrap().project.is_dirty(),
         "saving succeeds once the invalid value is fixed"
@@ -1274,7 +1274,7 @@ fn w6_editing_screenshots_inline_error_and_grid_paste() {
             key: npc_key.clone(),
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         let (hp_spin, drops_grid) = {
             let document = h
                 .app()
@@ -1295,22 +1295,22 @@ fn w6_editing_screenshots_inline_error_and_grid_paste() {
             (hp_spin, drops_grid)
         };
         select_doc_tab(&mut h, &doc, "Drops");
-        let _ = h.render();
+        h.paint();
         h.ui()[drops_grid].select(Some((0, 0)));
         h.focus_widget(drops_grid);
         h.send(Msg::Menu(MenuMsg::Copy));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::Paste));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w6-editing-grid-paste-{size}.png"));
 
         select_doc_tab(&mut h, &doc, "Combat");
-        let _ = h.render();
+        h.paint();
         h.focus_widget(hp_spin);
         h.type_text("abc");
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w6-editing-field-error-{size}.png"));
     }
 }

@@ -131,7 +131,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
     // 3. NPC library document: sheets, preview and animation.
     let npc_doc = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    h.render();
+    h.paint();
     let buttons = h.widgets::<bevel::Button<crate::msg::Msg>>();
     let mut library_buttons = Vec::new();
     for button in buttons {
@@ -233,7 +233,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
     // 4. Hat library document: paperdoll preview on the male character.
     let hat_doc = DocKey::Gfx("gfx015".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(hat_doc.clone())));
-    h.render();
+    h.paint();
     let (hat_entries, hat_preview, hat_kind) = {
         let index = doc_index(&h, &hat_doc);
         let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
@@ -260,7 +260,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    h.render();
+    h.paint();
     let (picker_button, old_graphic, graphic_path, item_scroll) = {
         let index = doc_index(&h, &item_doc);
         let editor = h.app().documents[index].editor.as_ref().expect("editor");
@@ -277,7 +277,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         (button, old, path, editor.scroll)
     };
     crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
-    h.render();
+    h.paint();
     h.click_widget(picker_button);
     assert!(
         h.app().gfx_picker.is_some(),
@@ -344,7 +344,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         key: sized_item.0.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(sized_doc.clone())));
-    h.render();
+    h.paint();
     let (size, icon_viewport, ground_viewport, item_graphic) = {
         let index = doc_index(&h, &sized_doc);
         let editor = h.app().documents[index].editor.as_ref().expect("editor");
@@ -460,7 +460,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    h.render();
+    h.paint();
     let (picker_button, item_scroll) = {
         let index = doc_index(&h, &item_doc);
         let editor = h.app().documents[index]
@@ -476,9 +476,9 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         )
     };
     crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
-    h.render();
+    h.paint();
     h.click_widget(picker_button);
-    h.render();
+    h.paint();
     let picker_list = h.app().gfx_picker.as_ref().expect("picker open").list;
     let picker_entries = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"));
     let expected_row = picker_entries
@@ -521,7 +521,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     );
     save_app_screenshot(&mut h, "m46-g1-picker-preselect.png");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    h.render();
+    h.paint();
     assert!(
         h.app().gfx_picker.is_none(),
         "Enter activates the focused grid selection and closes with OK"
@@ -531,7 +531,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     // and the preview is anchored on the iso stage.
     let armor_doc = DocKey::Gfx("gfx014".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(armor_doc.clone())));
-    h.render();
+    h.paint();
     let (armor_preview, armor_combo, armor_ground_id) = {
         let gfx = h.app().documents[doc_index(&h, &armor_doc)]
             .gfx
@@ -625,7 +625,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     // NPC sheet: iso backdrop, anchored NPC and stable action selection.
     let npc_doc = DocKey::Gfx("gfx021".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    h.render();
+    h.paint();
     let (npc_list, npc_preview, npc_combo) = {
         let gfx = h.app().documents[doc_index(&h, &npc_doc)]
             .gfx
@@ -649,7 +649,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         ),
         -5.0,
     );
-    h.render();
+    h.paint();
     let scrolled_top = h.ui()[npc_list].top_row();
     assert!(scrolled_top > 0, "wheel scrolled the grid");
     let (cols, page, bands) =
@@ -660,7 +660,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     );
     let click_point = Point::new(list_rect.x + 10, list_rect.y + 10);
     h.click(click_point);
-    h.render();
+    h.paint();
     assert_eq!(
         h.ui()[npc_list].top_row(),
         scrolled_top,
@@ -674,7 +674,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     let _ = cols;
     for step in 0..page.saturating_sub(1) {
         h.press_key(InputKey::Down, Modifiers::NONE);
-        h.render();
+        h.paint();
         assert_eq!(
             h.ui()[npc_list].top_row(),
             scrolled_top,
@@ -684,7 +684,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     let mut extra = 0;
     while h.ui()[npc_list].top_row() == scrolled_top && extra < 4 {
         h.press_key(InputKey::Down, Modifiers::NONE);
-        h.render();
+        h.paint();
         extra += 1;
     }
     assert_eq!(
@@ -694,12 +694,12 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     );
 
     h.wheel_notches(Point::new(list_rect.x + 50, list_rect.y + 100), 20.0);
-    h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::DocSelect {
         doc: npc_doc.clone(),
         row: 1,
     }));
-    h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::DocAction {
         doc: npc_doc.clone(),
         row: 1,
@@ -757,7 +757,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         doc: npc_doc.clone(),
         row: 0,
     }));
-    h.render();
+    h.paint();
     {
         let scene = h.ui()[npc_preview].renderer().scene().clone();
         assert!(
@@ -774,7 +774,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     // Effects also render over the iso stage.
     let effect_doc = DocKey::Gfx("gfx024".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(effect_doc.clone())));
-    h.render();
+    h.paint();
     let effect_preview = h.app().documents[doc_index(&h, &effect_doc)]
         .gfx
         .as_ref()
@@ -801,7 +801,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     assert_eq!(gfx_lib::default_library_name("gfx025"), Some("Spell Icons"));
     let icon_doc = DocKey::Gfx("gfx025".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(icon_doc.clone())));
-    h.render();
+    h.paint();
     let (icon_preview, icon_entry) = {
         let gfx = h.app().documents[doc_index(&h, &icon_doc)]
             .gfx
@@ -857,7 +857,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         preview_rect.x + preview_rect.width / 2,
         preview_rect.y + preview_rect.height / 2,
     ));
-    h.render();
+    h.paint();
     assert!(
         h.app().documents[doc_index(&h, &icon_doc)]
             .gfx
@@ -881,7 +881,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     // 7. Interface libraries: standalone images stay unkeyed and opaque.
     let iface_doc = DocKey::Gfx("gfx002".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(iface_doc.clone())));
-    h.render();
+    h.paint();
     w2_settle_thumbs(&mut h);
     let (iface_row, iface_id, iface_preview, iface_image_view, iface_images, iface_indices) = {
         let gfx = h.app().documents[doc_index(&h, &iface_doc)]
@@ -906,7 +906,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         doc: iface_doc.clone(),
         row: iface_row,
     }));
-    h.render();
+    h.paint();
     let raw_iface = source
         .pixels(BitmapRef::new(2, iface_id))
         .expect("gfx002 source bitmap");
@@ -1016,7 +1016,7 @@ fn m46_g1_character_bodies_and_screenshot() {
 
     let doc_key = DocKey::Gfx("gfx008".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
-    h.render();
+    h.paint();
     let (list, preview, combo, gender_combo, bodies_used_by) = {
         let gfx = h.app().documents[doc_index(&h, &doc_key)]
             .gfx
@@ -1188,7 +1188,7 @@ fn m46_g1_character_bodies_and_screenshot() {
         doc: doc_key.clone(),
         raw: true,
     }));
-    h.render();
+    h.paint();
     let (raw_entries, raw_selected_row) = {
         let gfx = h.app().documents[doc_index(&h, &doc_key)]
             .gfx
@@ -1241,7 +1241,7 @@ fn m46_g1_character_bodies_and_screenshot() {
         doc: doc_key.clone(),
         raw: false,
     }));
-    h.render();
+    h.paint();
     assert_eq!(
         h.app().documents[doc_index(&h, &doc_key)]
             .gfx
@@ -1272,7 +1272,7 @@ fn m46_g1_character_bodies_and_screenshot() {
         doc: doc_key.clone(),
         animate: false,
     }));
-    h.render();
+    h.paint();
     let bodies_scene = h.ui()[preview].renderer().scene().clone();
     assert!(
         bodies_scene
@@ -1416,7 +1416,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
     // styled like a reference field (16x16 icon + name, no raw key).
     let armor_doc = DocKey::Gfx("gfx014".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(armor_doc.clone())));
-    h.render();
+    h.paint();
     let armor_row = {
         let gfx = h.app().documents[doc_index(&h, &armor_doc)]
             .gfx
@@ -1431,7 +1431,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         doc: armor_doc.clone(),
         row: armor_row,
     }));
-    h.render();
+    h.paint();
     let (used_by, link_handles, link_icons) = {
         let gfx = h.app().documents[doc_index(&h, &armor_doc)]
             .gfx
@@ -1469,7 +1469,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         "every record link has a 16x16 thumbnail key"
     );
     g2_wait_usage_icons(&mut h, &link_icons);
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m46-g2-female-armor-usedby.png");
 
     // Clicking the armour link opens its record editor.
@@ -1479,7 +1479,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         .find_map(|(link, caption)| (caption == &armor_name).then_some(*link))
         .expect("armor item link handle");
     h.click_widget(armor_link);
-    h.render();
+    h.paint();
     assert!(
         h.app().documents.iter().any(|document| {
             document.key
@@ -1497,12 +1497,12 @@ fn m46_g2_usage_records_links_and_screenshots() {
         key: armor_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::OpenPicker {
         doc: item_doc.clone(),
         path: FieldPath::new("spec1"),
     }));
-    h.render();
+    h.paint();
     let (picker_link_handles, picker_icons) = {
         let picker = h
             .app()
@@ -1533,23 +1533,23 @@ fn m46_g2_usage_records_links_and_screenshots() {
         "picker Used by links show names, not raw keys: {picker_links:?}"
     );
     g2_wait_usage_icons(&mut h, &picker_icons);
-    h.render();
+    h.paint();
     g2_assert_picker_buttons_inside(&h);
     save_app_screenshot(&mut h, "m46-g2-picker-usedby.png");
 
     // The dialog fits smaller windows and resizing keeps the grid flexible
     // while the fixed Used-by list and buttons stay inside the client rect.
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    h.render();
+    h.paint();
     assert!(h.app().gfx_picker.is_none());
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 640, 480);
-    h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::OpenPicker {
         doc: item_doc.clone(),
         path: FieldPath::new("spec1"),
     }));
-    h.render();
+    h.paint();
     g2_assert_picker_buttons_inside(&h);
     let (small_picker_form, small_list_height, picker_rect, owner_rect) = {
         let picker = h.app().gfx_picker.as_ref().expect("picker open");
@@ -1571,7 +1571,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
     );
     let picker_width = picker_rect.width;
     h.ui().set_form_size(small_picker_form, picker_width, 340);
-    h.render();
+    h.paint();
     g2_assert_picker_buttons_inside(&h);
     let resized_list_height = {
         let picker = h.app().gfx_picker.as_ref().expect("picker open");
@@ -1584,9 +1584,9 @@ fn m46_g2_usage_records_links_and_screenshots() {
         "resizing the dialog gives the grid the extra/freed height: {resized_list_height} vs {small_list_height}"
     );
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-    h.render();
+    h.paint();
     h.ui().set_form_size(main_form, 1100, 720);
-    h.render();
+    h.paint();
 }
 
 #[test]
@@ -1721,7 +1721,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     // first map link: the map document opens centred on and selecting the tile.
     let tile_doc = DocKey::Gfx("gfx003".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(tile_doc.clone())));
-    h.render();
+    h.paint();
     let tile_row = {
         let gfx = h.app().documents[doc_index(&h, &tile_doc)]
             .gfx
@@ -1736,7 +1736,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         doc: tile_doc.clone(),
         row: tile_row,
     }));
-    h.render();
+    h.paint();
     {
         let preview = h.app().documents[doc_index(&h, &tile_doc)]
             .gfx
@@ -1795,11 +1795,11 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         "map links show names, not raw map keys: {map_captions:?}"
     );
     let _ = map_icons;
-    h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m46-g2-tile-maps.png");
 
     h.click_widget(map_link);
-    h.render();
+    h.paint();
     let map_doc_key = DocKey::Map(expected_map.clone());
     let map_document = h
         .app()
@@ -1827,7 +1827,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         .find(|resource| source.size(BitmapRef::new(3, *resource)) == Some((256, 32)))
         .expect("an animated 4-frame gfx003 tile sheet");
     h.send(Msg::Document(DocumentMsg::Open(tile_doc.clone())));
-    h.render();
+    h.paint();
     let animated_row = {
         let gfx = h.app().documents[doc_index(&h, &tile_doc)]
             .gfx
@@ -1842,7 +1842,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         doc: tile_doc.clone(),
         row: animated_row,
     }));
-    h.render();
+    h.paint();
     let preview = h.app().documents[doc_index(&h, &tile_doc)]
         .gfx
         .as_ref()
@@ -1890,7 +1890,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     ] {
         let doc = DocKey::Gfx(file.to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        h.render();
+        h.paint();
         let row = {
             let gfx = h.app().documents[doc_index(&h, &doc)]
                 .gfx
@@ -1913,7 +1913,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
             doc: doc.clone(),
             row,
         }));
-        h.render();
+        h.paint();
         let (entry_id, preview, iso_ground) = {
             let gfx = h.app().documents[doc_index(&h, &doc)]
                 .gfx
@@ -1979,12 +1979,12 @@ fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
             h.wait_for_message(Duration::from_secs(30)),
             "project load did not deliver a message"
         );
-        let _ = h.render();
+        h.paint();
     }
     let source = h.app().bitmaps.clone().expect("bitmap source");
     let doc = m47_v1_open_record(&mut h, "npcs", &wraith_key);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // The stand frame (6901) is blank in gfx021; the record preview falls back
     // to the first visible frame (6913) and draws the wraith translucent.
@@ -2036,8 +2036,8 @@ fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
         doc: doc.clone(),
         action: eostudio_render::NpcAction::Attack,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         visible_npc_pixels(&mut h, viewport) > 0,
         "Ancient Wraith attack preview draws visible art"
@@ -2146,7 +2146,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
     let item_name = crate::display::record_name(&project, "items", &item_key);
     let gfx_doc = DocKey::Gfx("gfx023".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(gfx_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let row = {
         let gfx = h
             .app()
@@ -2164,12 +2164,12 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
         doc: gfx_doc.clone(),
         row,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Gfx(GfxMsg::DocResourceAction {
         doc: gfx_doc,
         action: crate::msg::GfxResourceAction::Remove,
     }));
-    let _ = h.render();
+    h.paint();
     // The Remove dialog warns that references will point to a missing graphic.
     {
         let Some(crate::dialogs::GfxDialog::Remove(dialog)) = h.app().gfx_dialog.as_ref() else {
@@ -2185,7 +2185,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
         );
     }
     h.send(Msg::Gfx(GfxMsg::DialogResult(bevel::ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().gfx_dialog.is_none());
 
     // Validation reports the broken reference in Problems with a plain message.
@@ -2208,7 +2208,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
         );
         h.run_timers_after(Duration::from_millis(100));
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     let project_now = h.app().open.as_ref().unwrap().project.clone();
     let problem = h
@@ -2256,7 +2256,7 @@ fn w7_missing_graphic_problem_names_record_and_opens_it() {
         })
         .expect("grouped Problems row");
     h.send(Msg::Problems(ProblemsMsg::Activate(row)));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().documents.iter().any(|document| {
             document.key
@@ -2281,7 +2281,7 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
         };
         let library = DocKey::Gfx("gfx021".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(library.clone())));
-        let _ = h.render();
+        h.paint();
         w2_settle_thumbs(&mut h);
         let row = {
             let gfx = h
@@ -2300,9 +2300,9 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
             doc: library.clone(),
             row,
         }));
-        let _ = h.render();
+        h.paint();
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-library.png"));
 
         // Sheet Add dialog on the same sheet library.
@@ -2310,17 +2310,17 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
             doc: library,
             action: crate::msg::GfxResourceAction::Add,
         }));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-sheet-add.png"));
         h.send(Msg::Gfx(GfxMsg::DialogResult(bevel::ModalResult::Cancel)));
-        let _ = h.render();
+        h.paint();
 
         // Remove a referenced item graphic and show the resulting problem.
         let (item_key, graphic) =
             w7_unique_item_graphic(&project).expect("an item with a unique graphic");
         let gfx_doc = DocKey::Gfx("gfx023".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(gfx_doc.clone())));
-        let _ = h.render();
+        h.paint();
         let gfx_row = {
             let gfx = h
                 .app()
@@ -2338,14 +2338,14 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
             doc: gfx_doc.clone(),
             row: gfx_row,
         }));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Gfx(GfxMsg::DocResourceAction {
             doc: gfx_doc,
             action: crate::msg::GfxResourceAction::Remove,
         }));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Gfx(GfxMsg::DialogResult(bevel::ModalResult::Ok)));
-        let _ = h.render();
+        h.paint();
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if h.app().problem_state.all().iter().any(|problem| {
@@ -2365,7 +2365,7 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
             );
             h.run_timers_after(Duration::from_millis(100));
             let _ = h.wait_for_message(Duration::from_millis(20));
-            let _ = h.render();
+            h.paint();
         }
         let problems_panel = h.app().problems_panel;
         h.ui().activate_panel(problems_panel);
@@ -2378,8 +2378,8 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
             .expect("a missing-graphic Problems row");
         let list = h.app().problem_state.list;
         h.ui()[list].select(Some(row));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-problems.png"));
     }
 }
@@ -2402,7 +2402,7 @@ fn r6_missing_graphics_library_is_one_warning_and_import_opens() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
-    let _ = h.render();
+    h.paint();
 
     let problems = h.app().problem_state.all().to_vec();
     assert!(
@@ -2462,7 +2462,7 @@ fn r6_missing_graphics_library_is_one_warning_and_import_opens() {
 
     // Activating the warning offers the normal Import dialog.
     h.send(Msg::Problems(ProblemsMsg::Activate(row)));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().import_dialog.is_some(),
         "activating the warning opens Import to add the client graphics"
@@ -2491,7 +2491,7 @@ fn r6_missing_graphics_library_screenshots_both_sizes() {
         let form = h.app().form;
         h.ui().set_form_size(form, width, height);
         maximize_main_form(&mut h);
-        let _ = h.render();
+        h.paint();
         let problems_panel = h.app().problems_panel;
         h.ui().activate_panel(problems_panel);
         let row = h
@@ -2503,18 +2503,18 @@ fn r6_missing_graphics_library_screenshots_both_sizes() {
             .expect("a Map Tiles graphics library Problems row");
         let list = h.app().problem_state.list;
         h.ui()[list].select(Some(row));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r6-missing-graphics-{label}.png"));
         // Also capture the way to import the graphics: the row's context menu.
         h.send(Msg::Problems(ProblemsMsg::ContextMenu {
             row,
             point: Point::new(40, 8),
         }));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r6-missing-graphics-menu-{label}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -2538,7 +2538,7 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
-    let _ = h.render();
+    h.paint();
     let library_counts = |h: &Harness<App>| -> BTreeMap<String, usize> {
         let mut counts = BTreeMap::new();
         for problem in h.app().problem_state.all() {
@@ -2572,7 +2572,7 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
+    h.paint();
     let old_graphic = match project.tables["items"][&item_key].get("graphic_id") {
         Some(Value::Int(value)) => *value,
         _ => 1,
@@ -2583,9 +2583,9 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
             path: FieldPath::new("graphic_id"),
             value: old_graphic + step + 1,
         }));
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(300));
-        let _ = h.render();
+        h.paint();
     }
     let after_items = library_counts(&h);
     assert_eq!(
@@ -2596,16 +2596,16 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
     let map_key = project.map_documents.keys().next().cloned().expect("a map");
     let map_doc = DocKey::Map(map_key);
     h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Map(MapMsg::HeaderEdit {
         doc: map_doc,
         path: FieldPath::new("fill_tile"),
         value: Value::Int(2),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(300));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         library_counts(&h),
         initial,
@@ -2614,8 +2614,8 @@ fn r6_missing_library_warnings_stay_single_through_incremental_edits() {
 
     h.send(Msg::Menu(MenuMsg::Validate));
     h.run_timers_after(Duration::from_millis(500));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         library_counts(&h),
         initial,
@@ -2636,8 +2636,8 @@ fn r5_used_by_shows_several_rows_at_1024() {
         .expect("a map graphics library");
     let doc = DocKey::Gfx(file.to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let row = {
         let gfx = h
             .app()
@@ -2664,8 +2664,8 @@ fn r5_used_by_shows_several_rows_at_1024() {
         doc: doc.clone(),
         row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let gfx = h
         .app()
         .documents
@@ -2724,8 +2724,8 @@ fn r5_used_by_shows_several_rows_at_1024() {
         doc: doc.clone(),
         row: single_row,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let gfx = h
         .app()
         .documents
@@ -2757,7 +2757,7 @@ fn r7_interface_thumbnails_are_keyed_per_resource() {
         return;
     };
     let source = h.app().bitmaps.clone().expect("bitmap source");
-    let _ = h.render();
+    h.paint();
     for (file, resource, keyed) in [
         ("gfx002", 124u32, true),
         ("gfx002", 125, false),
@@ -2827,7 +2827,7 @@ fn large_icon_captions_are_readable_in_classic_xp_and_vista() {
             assert!(Instant::now() < deadline, "project load timed out");
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
-        let _ = h.render();
+        h.paint();
         let row_h = h.ui().text_size("Ag", false).height.max(1);
         let label_top = crate::gfx_doc::GFX_THUMB_SIZE as i32 + 2;
         assert!(
@@ -2839,7 +2839,7 @@ fn large_icon_captions_are_readable_in_classic_xp_and_vista() {
         // names end with an ellipsis instead of losing their tail.
         let doc = DocKey::Gfx("gfx021".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         let list = h.app().documents[doc_index(&h, &doc)]
             .gfx
             .as_ref()
@@ -2886,7 +2886,7 @@ fn large_icon_captions_are_readable_in_classic_xp_and_vista() {
             "{theme}: the ellipsized caption still fits the cell: {long:?}"
         );
         assert!(!h.ui()[list].item(0).caption().is_empty());
-        h.render();
+        h.paint();
 
         // Graphics picker: the same 64 px thumbnails and captions.
         let (item_key, _) = project_item_with_graphic(&h);
@@ -2895,7 +2895,7 @@ fn large_icon_captions_are_readable_in_classic_xp_and_vista() {
             key: item_key,
         };
         h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-        let _ = h.render();
+        h.paint();
         let (picker_button, item_scroll) = {
             let editor = h.app().documents[doc_index(&h, &item_doc)]
                 .editor
@@ -2910,9 +2910,9 @@ fn large_icon_captions_are_readable_in_classic_xp_and_vista() {
             )
         };
         crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
-        let _ = h.render();
+        h.paint();
         h.click_widget(picker_button);
-        let _ = h.render();
+        h.paint();
         let picker_list = h.app().gfx_picker.as_ref().expect("picker open").list;
         assert_eq!(
             h.ui()[picker_list].fixed_large_cell(),
@@ -2928,7 +2928,7 @@ fn large_icon_captions_are_readable_in_classic_xp_and_vista() {
             );
         }
         h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
-        let _ = h.render();
+        h.paint();
     }
 }
 

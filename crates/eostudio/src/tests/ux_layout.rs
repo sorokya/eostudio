@@ -7,10 +7,10 @@ use super::harness::*;
 use crate::msg::{DocumentMsg, GfxMsg, MenuMsg, QuestMsg, SchemaMsg};
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
+    h.paint();
     let _ = h.wait_for_message(Duration::from_millis(10));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 fn shot(h: &mut Harness<App>, name: &str) {
@@ -54,7 +54,7 @@ fn find_quest(project: &Project, needle: &str) -> Option<Key> {
 fn wait_graph(h: &mut Harness<App>, doc: &DocKey) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let _ = h.render();
+        h.paint();
         let ready = h
             .app()
             .documents
@@ -67,7 +67,7 @@ fn wait_graph(h: &mut Harness<App>, doc: &DocKey) {
         }
         let _ = h.wait_for_message(Duration::from_millis(20));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn open_quest_graph(h: &mut Harness<App>, key: &Key) -> DocKey {
@@ -390,11 +390,11 @@ fn ux_layout_quest_graph_reflows_legibly_and_tooltips_full_state() {
     );
     let point = Point::new(canvas_rect.x + local.x, canvas_rect.y + local.y);
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     let hint = status_message_text(&mut h);
     assert!(
         hint.contains("Begin") && hint.contains(&begin_desc),
@@ -1037,11 +1037,11 @@ fn ux_layout_map_problems_message_column_and_tooltip() {
     }
     let point = Point::new(rect.x + rect.width / 2, rect.y + 30);
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.pointer_move(point);
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     let tooltip = h.ui().tooltip_text().unwrap_or("").to_owned();
     let first = &h.app().problem_state.view[0];
     if !tooltip.is_empty() {
@@ -1135,7 +1135,7 @@ fn ux_layout_graphics_selection_is_visibly_painted() {
         .map(|gfx| gfx.preview)
     {
         h.ui().focus(preview);
-        let _ = h.render();
+        h.paint();
         let image_after = h.render();
         let selected_after = pixel(&image_after, x, y);
         assert_ne!(

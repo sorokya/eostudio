@@ -3,8 +3,8 @@
 use super::harness::*;
 
 fn settle(h: &mut Harness<App>) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn open_link_undo_fixture(
     }
     let form = h.app().form;
     h.ui().set_form_size(form, size.0 as i32, size.1 as i32);
-    let _ = h.render();
+    h.paint();
     if r7_link_prompt_form(&mut h).is_some() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
         settle(&mut h);
@@ -583,7 +583,7 @@ fn r3_links_problems_line_screenshots_both_sizes() {
             .expect("linkable numbers hint row");
         let list = h.app().problem_state.list;
         h.ui()[list].select(Some(row));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(
             &mut h,
             &format!("r3-links-problems-line-{width}x{height}.png"),
@@ -646,7 +646,7 @@ fn r3_links_npc_free_quest_number_screenshots_both_sizes() {
             "3 (no quest with this number)"
         );
         assert!(!h.ui()[field.broken].is_visible());
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(
             &mut h,
             &format!("r3-links-npc-free-number-{width}x{height}.png"),
@@ -669,7 +669,7 @@ fn r3_links_import_summary_screenshots_both_sizes() {
         let _hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         h.send(Msg::Menu(MenuMsg::ImportProject));
-        let _ = h.render();
+        h.paint();
         let (target_edit, name_edit, ok) = {
             let dialog = h.app().import_dialog.as_ref().expect("import dialog");
             (dialog.target_edit, dialog.name_edit, dialog.ok)
@@ -686,7 +686,7 @@ fn r3_links_import_summary_screenshots_both_sizes() {
         h.send(Msg::Work(
             crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![server.clone()]),
         ));
-        let _ = h.render();
+        h.paint();
         h.click_widget(ok);
         let deadline = Instant::now() + Duration::from_secs(120);
         while !(h
@@ -730,8 +730,8 @@ fn r3_links_import_summary_screenshots_both_sizes() {
         );
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(
             &mut h,
             &format!("r3-links-import-summary-{width}x{height}.png"),
@@ -753,7 +753,7 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         let _hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         h.send(Msg::Menu(MenuMsg::ImportProject));
-        let _ = h.render();
+        h.paint();
         let (target_edit, name_edit, ok) = {
             let dialog = h.app().import_dialog.as_ref().expect("import dialog");
             (dialog.target_edit, dialog.name_edit, dialog.ok)
@@ -770,7 +770,7 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         h.send(Msg::Work(
             crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![server.clone()]),
         ));
-        let _ = h.render();
+        h.paint();
         h.click_widget(ok);
         let deadline = Instant::now() + Duration::from_secs(120);
         while !(h
@@ -799,8 +799,8 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         let (
             summary,
@@ -908,8 +908,8 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         save_app_screenshot(&mut h, &format!("r6-import-report-{label}.png"));
 
         h.click_widget(skipped_link);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let skipped_expanded = h
             .app()
             .documents
@@ -942,8 +942,8 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
         save_app_screenshot(&mut h, &format!("r6-import-report-skipped-{label}.png"));
 
         h.click_widget(details_link);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let details_expanded = h
             .app()
             .documents
@@ -992,8 +992,8 @@ fn r7_wait_for_open(h: &mut Harness<App>) {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 }
 
 #[test]
@@ -1100,10 +1100,10 @@ fn r7_link_question_waits_behind_recovery_question() {
         value: "Recovered Sword".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
     h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
-    let _ = h.render();
+    h.paint();
     drop(h);
     drop(hooks);
 
@@ -1121,7 +1121,7 @@ fn r7_link_question_waits_behind_recovery_question() {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         while h.wait_for_message(Duration::ZERO) {}
-        let _ = h.render();
+        h.paint();
         if !h.app().recovery_has_offer() && r7_link_prompt_form(&mut h).is_some() {
             break;
         }
@@ -1303,7 +1303,7 @@ fn r7_link_question_after_reload_from_disk_asks_once_for_new_numbers() {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         while h.wait_for_message(Duration::ZERO) {}
-        let _ = h.render();
+        h.paint();
         if r7_link_prompt_form(&mut h).is_some() {
             break;
         }
@@ -1346,11 +1346,11 @@ fn r7_link_question_not_asked_after_import_into_open_project() {
 
     use crate::dialogs::messages::WorkMsg;
     h.send(Msg::Menu(MenuMsg::ImportProject));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![
         server.join("pub/dat001.eif"),
     ])));
-    let _ = h.render();
+    h.paint();
     let row = h
         .app()
         .import_dialog
@@ -1364,7 +1364,7 @@ fn r7_link_question_not_asked_after_import_into_open_project() {
     h.ui()[list].select(Some(row));
     h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
     h.send(Msg::Work(WorkMsg::ImportExisting(true)));
-    let _ = h.render();
+    h.paint();
     let ok = h.app().import_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -1421,7 +1421,7 @@ fn r7_link_question_not_asked_after_new_project_with_import() {
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     use crate::dialogs::messages::WorkMsg;
     h.send(Msg::Menu(MenuMsg::ImportProject));
-    let _ = h.render();
+    h.paint();
     let (target_edit, name_edit, ok) = {
         let dialog = h.app().import_dialog.as_ref().expect("import dialog");
         (dialog.target_edit, dialog.name_edit, dialog.ok)
@@ -1434,7 +1434,7 @@ fn r7_link_question_not_asked_after_new_project_with_import() {
         "Imported World".to_owned(),
     )));
     h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![server])));
-    let _ = h.render();
+    h.paint();
     h.click_widget(ok);
     let deadline = Instant::now() + Duration::from_secs(180);
     while !(h
@@ -1755,10 +1755,10 @@ fn r7_link_prompt_pending_is_cleared_on_every_way_out() {
                 value: "Recovered Sword".to_owned(),
                 coalesce: false,
             }));
-            let _ = h.render();
+            h.paint();
             crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
             h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
-            let _ = h.render();
+            h.paint();
             drop(h);
             drop(hooks);
         }
@@ -1818,10 +1818,10 @@ fn r7_link_prompt_manual_link_while_waiting_clears_pending() {
             value: "Recovered Sword".to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         crate::recovery::snapshot_now_for_test(h.app()).expect("snapshot");
         h.send(Msg::Recovery(crate::msg::RecoveryMsg::CrashForTest));
-        let _ = h.render();
+        h.paint();
         drop(h);
         drop(hooks);
     }

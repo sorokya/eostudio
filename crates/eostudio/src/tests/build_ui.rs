@@ -81,13 +81,13 @@ fn new_empty_project_preset(temp: &TempDir, label: &str, preset: &str) -> PathBu
 
 fn open_import_dialog(h: &mut Harness<App>) {
     h.send(Msg::Menu(MenuMsg::ImportProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().import_dialog.is_some(), "Import dialog opens");
 }
 
 fn add_import_paths(h: &mut Harness<App>, paths: &[PathBuf]) {
     h.send(Msg::Work(WorkMsg::ImportAddPaths(paths.to_vec())));
-    let _ = h.render();
+    h.paint();
 }
 
 fn import_row_index(h: &Harness<App>, label: &str) -> usize {
@@ -105,7 +105,7 @@ fn select_import_row(h: &mut Harness<App>, row: usize) {
     let list = h.app().import_dialog.as_ref().expect("Import open").list;
     h.ui()[list].select(Some(row));
     h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
-    let _ = h.render();
+    h.paint();
 }
 
 fn set_import_target(h: &mut Harness<App>, target: &Path, name: Option<&str>) {
@@ -121,7 +121,7 @@ fn set_import_target(h: &mut Harness<App>, target: &Path, name: Option<&str>) {
         set_edit_text(h, name_edit, name);
         h.send(Msg::Work(WorkMsg::ImportProjectName(name.to_owned())));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn wait_for_import(h: &mut Harness<App>, target: Option<&Path>) {
@@ -135,7 +135,7 @@ fn wait_for_import(h: &mut Harness<App>, target: Option<&Path>) {
             app.open.as_ref().is_some_and(|open| open.path == target)
         });
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn open_loss_doc(h: &Harness<App>) -> &crate::loss_doc::LossDoc {
@@ -154,7 +154,7 @@ fn export_via_dialog(
     screenshot: Option<&str>,
 ) {
     h.send(Msg::Menu(MenuMsg::ExportProject(format_index)));
-    let _ = h.render();
+    h.paint();
     let (output_edit, ok) = {
         let dialog = h.app().export_dialog.as_ref().expect("Export dialog opens");
         assert_eq!(dialog.format_index, format_index);
@@ -165,7 +165,7 @@ fn export_via_dialog(
         out_dir.to_string_lossy().into_owned(),
     )));
     h.ui()[output_edit].select(0, 0);
-    let _ = h.render();
+    h.paint();
     if let Some(name) = screenshot {
         save_app_screenshot(h, name);
     }
@@ -176,7 +176,7 @@ fn export_via_dialog(
     loop {
         if let Some(yes) = dialog_button(h, "Build Anyway") {
             h.click_widget(yes);
-            let _ = h.render();
+            h.paint();
             break;
         }
         if h.app().export_dialog.is_none() {
@@ -193,21 +193,21 @@ fn export_via_dialog(
                 .iter()
                 .any(|document| document.key == DocKey::LossReport)
     });
-    let _ = h.render();
+    h.paint();
 }
 
 fn import_via_dialog(h: &mut Harness<App>, source: &Path, target: &Path, screenshot: Option<&str>) {
     open_import_dialog(h);
     set_import_target(h, target, Some("Imported Project"));
     add_import_paths(h, &[source.to_path_buf()]);
-    let _ = h.render();
+    h.paint();
     if let Some(name) = screenshot {
         save_app_screenshot(h, name);
     }
     let ok = h.app().import_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
     wait_for_import(h, Some(target));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn m11_b_new_project_dialog_end_to_end() {
     let _hooks = TestHooks::set(Some(config), None);
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     assert!(h.app().welcome_panel.is_some());
     let new_button =
         dialog_button(&mut h, "New Project\u{2026}").expect("welcome New Project button");
@@ -232,7 +232,7 @@ fn m11_b_new_project_dialog_end_to_end() {
     save_app_screenshot(&mut h, "m11-b-welcome.png");
 
     h.send(Msg::Menu(MenuMsg::NewProject));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().new_project_dialog.is_some(),
         "New Project dialog opens"
@@ -257,7 +257,7 @@ fn m11_b_new_project_dialog_end_to_end() {
     set_combo(&mut h, preset_combo, 1);
     h.send(Msg::Work(WorkMsg::NewProjectPreset(1)));
     h.send(Msg::Work(WorkMsg::NewProjectGitInit(true)));
-    let _ = h.render();
+    h.paint();
     let create_enabled = {
         let ok = h.app().new_project_dialog.as_ref().unwrap().ok;
         h.ui()[ok].is_enabled()
@@ -268,7 +268,7 @@ fn m11_b_new_project_dialog_end_to_end() {
     let ok = h.app().new_project_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().new_project_dialog.is_none());
 
     let open = h.app().open.as_ref().expect("new project opened");
@@ -333,7 +333,7 @@ fn import_flow_server_folder_into_new_project() {
     let _hooks = TestHooks::set(Some(config), None);
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     open_import_dialog(&mut h);
     let (empty_drop, list) = {
         let dialog = h.app().import_dialog.as_ref().unwrap();
@@ -400,7 +400,7 @@ fn import_flow_server_folder_into_new_project() {
             .iter()
             .any(|note| note.contains("counts:") && note.contains("items=490"))
     );
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -423,7 +423,7 @@ fn m11_b_import_client_dialog_end_to_end() {
     let _hooks = TestHooks::set(Some(config), None);
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     import_via_dialog(&mut h, &source_copy, &target, None);
     let open = h.app().open.as_ref().unwrap();
     assert!(
@@ -467,7 +467,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     export_via_dialog(&mut h, 2, &out_dir, Some("m11-b-export.png"));
     assert!(
         out_dir.exists()
@@ -604,7 +604,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
     }
     {
         h.send(Msg::Work(WorkMsg::LossSelect(0)));
-        let _ = h.render();
+        h.paint();
         let detail = open_loss_doc(&h).detail_label;
         let caption = h.ui()[detail].caption().to_owned();
         let entry = open_loss_doc(&h)
@@ -645,7 +645,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
 
     // Sorting and link activation on the loss tab.
     h.send(Msg::Work(WorkMsg::LossSort(2)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(open_loss_doc(&h).sort_column, 2);
     let (row, link) = {
         let app = h.app();
@@ -665,7 +665,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         found.expect("at least one loss entry links to a project item")
     };
     h.send(Msg::Work(WorkMsg::LossActivate(row)));
-    let _ = h.render();
+    h.paint();
     let expected_doc = match link {
         LossLink::Record { table, key } => Some(DocKey::Record {
             table,
@@ -685,7 +685,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
 
     // Export JSON uses bevel's Save dialog.
     h.send(Msg::Work(WorkMsg::LossExportJson));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().loss_file_dialog.is_some());
     let json_path = temp.path.join("loss-report.json");
     h.send(Msg::Work(WorkMsg::LossFileDialogResult(
@@ -694,7 +694,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
             filter: 0,
         },
     )));
-    let _ = h.render();
+    h.paint();
     let json = fs::read_to_string(&json_path).expect("loss JSON written");
     assert!(json.contains("\"issues\""));
     assert_eq!(
@@ -705,7 +705,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
     // Import the exported EOSERV folder into a fresh project (close the open
     // project first so the dialog offers the New project folder field).
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let imported = temp.path.join("imported_eoserv");
     import_via_dialog(&mut h, &out_dir, &imported, None);
     {
@@ -732,14 +732,14 @@ fn m11_b_export_and_import_deep_dialog_end_to_end() {
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     export_via_dialog(&mut h, 3, &out_dir, None);
     assert!(
         out_dir.join("pub/serv_shops.epf").is_file(),
         "Deep export writes serv_shops.epf"
     );
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let imported = temp.path.join("imported_deep");
     import_via_dialog(&mut h, &out_dir, &imported, None);
     let open = h.app().open.as_ref().unwrap();
@@ -756,7 +756,7 @@ fn edit_target_via_dialog(
     server_schema_index: usize,
 ) {
     h.send(Msg::Menu(MenuMsg::ManageTargets));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().targets_dialog.is_some(),
         "Manage targets dialog opens"
@@ -777,14 +777,14 @@ fn edit_target_via_dialog(
         )
     };
     h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
-    let _ = h.render();
+    h.paint();
     set_edit_text(h, output_edit, output);
     h.send(Msg::Work(WorkMsg::TargetsOutput(output.to_owned())));
     set_combo(h, id_policy_combo, id_policy_index);
     h.send(Msg::Work(WorkMsg::TargetsIdPolicy(id_policy_index)));
     set_combo(h, server_schema_combo, server_schema_index);
     h.send(Msg::Work(WorkMsg::TargetsServerSchema(server_schema_index)));
-    let _ = h.render();
+    h.paint();
     let (ok_enabled, validation_caption) = {
         let dialog = h.app().targets_dialog.as_ref().unwrap();
         let ok = dialog.ok;
@@ -799,7 +799,7 @@ fn edit_target_via_dialog(
         "target validation enables OK: {validation_caption}"
     );
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().targets_dialog.is_none(), "targets dialog commits");
 }
 
@@ -818,7 +818,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
 
     // Every new project starts with the four fixed targets; edit the Deep
     // target to compact ids with eo-verity SQLite/MySQL migrations.
@@ -829,7 +829,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         vec!["client", "vanilla", "eoserv", "deep"]
     );
     h.send(Msg::Menu(MenuMsg::ManageTargets));
-    let _ = h.render();
+    h.paint();
     {
         let dialog = h.app().targets_dialog.as_ref().unwrap();
         assert_eq!(dialog.names, vec!["client", "vanilla", "eoserv", "deep"]);
@@ -848,27 +848,27 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         .position(|name| name == "deep")
         .unwrap();
     h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
-    let _ = h.render();
+    h.paint();
     let remove = h.app().targets_dialog.as_ref().unwrap().remove_button;
     h.click_widget(remove);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().targets_dialog.as_ref().unwrap().names.len(), 3);
     let restore = h.app().targets_dialog.as_ref().unwrap().restore_button;
     assert!(h.ui()[restore].is_enabled(), "restore is offered");
     h.click_widget(restore);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().targets_dialog.as_ref().unwrap().names,
         vec!["client", "vanilla", "eoserv", "deep"]
     );
     let cancel = dialog_button(&mut h, "Cancel").expect("Cancel targets dialog");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().targets_dialog.is_none());
     edit_target_via_dialog(&mut h, "deep", "build/deep", 1, 1);
     // Screenshot the targets dialog with the valid target loaded.
     h.send(Msg::Menu(MenuMsg::ManageTargets));
-    let _ = h.render();
+    h.paint();
     let (select_row, list) = {
         let dialog = h.app().targets_dialog.as_ref().unwrap();
         let row = dialog.names.iter().position(|name| name == "deep").unwrap();
@@ -876,11 +876,11 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     };
     h.ui()[list].select(Some(select_row));
     h.send(Msg::Work(WorkMsg::TargetsSelect(select_row)));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m11-b-targets.png");
     let ok = h.app().targets_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     {
         let manifest = &h.app().open.as_ref().unwrap().project.manifest;
         assert_eq!(
@@ -894,7 +894,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     }
     // The Build menu lists the plain target name.
     h.press_key(InputKey::Char('b'), Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     let menu_items = h.menu_items();
     assert!(
         menu_items
@@ -910,7 +910,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     );
     m47_v1_close_menus(&mut h);
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let manifest_text = fs::read_to_string(project_dir.join("eostudio.toml")).expect("manifest");
     assert!(manifest_text.contains("[targets.deep]"));
     assert!(!manifest_text.contains("target_game_version"));
@@ -918,7 +918,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     // Build dialog end to end: select Deep Server, validation blocks, the
     // prompt offers Build anyway.
     h.send(Msg::Menu(MenuMsg::BuildProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().build_dialog.is_some(), "Build dialog opens");
     {
         let dialog = h.app().build_dialog.as_ref().unwrap();
@@ -934,7 +934,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         .position(|name| name == "deep")
         .unwrap();
     h.send(Msg::Work(WorkMsg::BuildSelect(deep_row)));
-    let _ = h.render();
+    h.paint();
     let build_ok = h.app().build_dialog.as_ref().unwrap().ok;
     assert!(h.ui()[build_ok].is_enabled());
     save_app_screenshot(&mut h, "m11-b-build.png");
@@ -959,7 +959,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
                 .iter()
                 .any(|document| document.key == DocKey::LossReport)
     });
-    let _ = h.render();
+    h.paint();
     let output = project_dir.join("build/deep");
     assert!(output.is_dir(), "build output folder written");
     assert!(output.join("pub/serv_shops.epf").is_file());
@@ -986,7 +986,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         );
         let migration_link = loss.migration_links[0];
         h.click_widget(migration_link);
-        let _ = h.render();
+        h.paint();
         let opened = h
             .app()
             .build_state
@@ -1011,7 +1011,7 @@ fn m11_b_build_without_validation_errors() {
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
@@ -1026,7 +1026,7 @@ fn m11_b_build_without_validation_errors() {
                 .iter()
                 .any(|line| line.contains("Built Vanilla Server:"))
     });
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app()
             .output_lines
@@ -1076,7 +1076,7 @@ fn m11_b_build_without_validation_errors() {
     h.send(Msg::Status(crate::msg::StatusMsg::PanelClick(
         crate::shell::status::REPORT_LINK,
     )));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -1100,7 +1100,7 @@ fn m11_b_build_without_validation_errors() {
                 .iter()
                 .any(|line| line.contains("Built 4 targets"))
     });
-    let _ = h.render();
+    h.paint();
     for label in ["Client", "Vanilla Server", "EOSERV Server", "Deep Server"] {
         assert!(
             h.app()
@@ -1145,7 +1145,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
     let _hooks = TestHooks::set(Some(config), None);
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     import_via_dialog(&mut h, &server, &target, None);
     {
         let open = h.app().open.as_ref().expect("imported project open");
@@ -1167,7 +1167,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
     let ok = h.app().import_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
     wait_for_import(&mut h, Some(&target));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         eostudio_core::project::ordered_target_names(
             &h.app().open.as_ref().unwrap().project.manifest.targets
@@ -1176,14 +1176,14 @@ fn project_setup_real_import_builds_all_four_default_targets() {
     );
 
     h.send(Msg::Menu(MenuMsg::BuildProject));
-    let _ = h.render();
+    h.paint();
     let (all, names) = {
         let dialog = h.app().build_dialog.as_ref().expect("Build dialog opens");
         (dialog.all, dialog.names.clone())
     };
     assert_eq!(names, vec!["client", "vanilla", "eoserv", "deep"]);
     h.click_widget(all);
-    let _ = h.render();
+    h.paint();
     if let Some(yes) = dialog_button(&mut h, "Build Anyway") {
         h.click_widget(yes);
     } else {
@@ -1214,7 +1214,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
                 .iter()
                 .any(|document| document.key == DocKey::LossReport)
     });
-    let _ = h.render();
+    h.paint();
     assert!(target.join("build/client/pub/dat001.eif").is_file());
     assert!(target.join("build/client/data/dat001.edf").is_file());
     assert!(target.join("build/vanilla/pub/dat001.eif").is_file());
@@ -1247,12 +1247,12 @@ fn project_setup_dialog_screenshots() {
         let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
         let form = h.app().form;
         h.ui().set_form_size(form, width, height);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         h.send(Msg::Menu(MenuMsg::NewProject));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         if let Some(dialog) = h.app().new_project_dialog.as_ref() {
             let (folder_edit, name_edit, ok) = (dialog.folder_edit, dialog.name_edit, dialog.ok);
             let folder_text = project_dir.to_string_lossy().into_owned();
@@ -1262,31 +1262,31 @@ fn project_setup_dialog_screenshots() {
             h.send(Msg::Work(WorkMsg::NewProjectName(
                 "Harbor World".to_owned(),
             )));
-            let _ = h.render();
+            h.paint();
             save_app_screenshot(&mut h, &format!("project-setup-{label}-new-project.png"));
             h.click_widget(ok);
             wait_for_open(&mut h);
-            let _ = h.render();
+            h.paint();
         } else {
             panic!("New Project dialog did not open");
         }
 
         h.send(Msg::Menu(MenuMsg::ManageTargets));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert!(h.app().targets_dialog.is_some(), "Targets dialog opens");
         save_app_screenshot(&mut h, &format!("project-setup-{label}-targets.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert!(h.app().targets_dialog.is_none(), "Esc closes Targets");
 
         h.send(Msg::Menu(MenuMsg::BuildProject));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert!(h.app().build_dialog.is_some(), "Build dialog opens");
         save_app_screenshot(&mut h, &format!("project-setup-{label}-build.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert!(h.app().build_dialog.is_none(), "Esc closes Build");
     }
 }
@@ -1309,15 +1309,15 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
     }
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
 
     // Make a custom layout so reset layout has something to clear.
     h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().settings.dock_layout.is_some());
 
     h.send(Msg::Menu(MenuMsg::Options));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().settings_dialog.is_some(), "Options dialog opens");
     let (projects_edit, import_edit, export_edit) = {
         let dialog = h.app().settings_dialog.as_ref().unwrap();
@@ -1340,12 +1340,12 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
     )));
     h.send(Msg::Work(WorkMsg::SettingsResetLayout));
     h.send(Msg::Work(WorkMsg::SettingsClearRecent));
-    let _ = h.render();
+    h.paint();
     save_app_screenshot(&mut h, "m11-b-settings.png");
 
     let ok = dialog_button(&mut h, "OK").expect("Options OK button");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().settings_dialog.is_none());
     let loaded = Settings::load();
     assert_eq!(
@@ -1361,12 +1361,12 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
     assert_eq!(h.ui()[dock].is_panel_closed(output_id), Some(false));
     // Folder browse targets resolve through the shared picker.
     h.send(Msg::Menu(MenuMsg::Options));
-    let _ = h.render();
+    h.paint();
     let browse =
         dialog_button(&mut h, "Browse\u{2026}").or_else(|| dialog_button(&mut h, "Browse…"));
     if let Some(browse) = browse {
         h.click_widget(browse);
-        let _ = h.render();
+        h.paint();
         assert!(
             h.app().folder_pick.is_some(),
             "folder picker opens from Options"
@@ -1374,11 +1374,11 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
         h.send(Msg::Work(WorkMsg::FolderDialogResult(
             bevel::FolderDialogResult::Cancelled,
         )));
-        let _ = h.render();
+        h.paint();
         assert!(h.app().folder_pick.is_none());
     }
     h.send(Msg::Work(WorkMsg::SettingsResult(ModalResult::Cancel)));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().settings_dialog.is_none());
 }
 
@@ -1397,7 +1397,7 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
     fs::create_dir_all(&config).expect("create config dir");
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     open_import_dialog(&mut h);
     add_import_paths(&mut h, &[server.clone(), client.clone()]);
     {
@@ -1490,7 +1490,7 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
     assert!(candidates >= 2);
     let other = (chosen_before + 1) % candidates;
     h.send(Msg::Work(WorkMsg::ImportSourceChoice(other)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().import_dialog.as_ref().unwrap().rows[items_row].chosen,
         other,
@@ -1515,14 +1515,14 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
     }
     // Include check box toggles the row off and back on.
     h.send(Msg::Work(WorkMsg::ImportToggleInclude(items_row, false)));
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().import_dialog.as_ref().unwrap().rows[items_row].include);
     h.send(Msg::Work(WorkMsg::ImportToggleInclude(items_row, true)));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().import_dialog.as_ref().unwrap().rows[items_row].include);
     save_app_screenshot(&mut h, "import-flow-conflicts.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().import_dialog.is_none());
 }
 
@@ -1546,8 +1546,8 @@ fn import_flow_screenshots_empty_mixed_and_conflicts_both_sizes() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         open_import_dialog(&mut h);
         save_app_screenshot(&mut h, &format!("import-flow-{label}-empty.png"));
@@ -1570,7 +1570,7 @@ fn import_flow_screenshots_empty_mixed_and_conflicts_both_sizes() {
         select_import_row(&mut h, 0);
         save_app_screenshot(&mut h, &format!("import-flow-{label}-mixed.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert!(h.app().import_dialog.is_none());
 
         open_import_dialog(&mut h);
@@ -1584,7 +1584,7 @@ fn import_flow_screenshots_empty_mixed_and_conflicts_both_sizes() {
         select_import_row(&mut h, items_row);
         save_app_screenshot(&mut h, &format!("import-flow-{label}-conflicts.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         assert!(h.app().import_dialog.is_none());
         drop(h);
         drop(_hooks);
@@ -1605,7 +1605,7 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     open_import_dialog(&mut h);
     assert!(h.app().import_dialog.as_ref().unwrap().project_open);
     add_import_paths(&mut h, &[server.join("pub/dat001.eif")]);
@@ -1644,7 +1644,7 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
     assert!(h.ui()[keep].is_visible());
     assert!(h.ui()[replace].is_visible());
     h.send(Msg::Work(WorkMsg::ImportExisting(true)));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().import_dialog.as_ref().unwrap().rows[row_index].replace_existing);
     assert!(h.ui()[ok].is_enabled());
     save_app_screenshot(&mut h, "import-flow-open-project.png");
@@ -1659,7 +1659,7 @@ fn import_flow_open_project_keep_or_replace_existing_data() {
         output.contains("replaced"),
         "conflict counts in Output: {output}"
     );
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -1680,7 +1680,7 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
     let target = temp.path.join("new_project");
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     open_import_dialog(&mut h);
     set_import_target(&mut h, &target, Some("Unknown Test"));
     add_import_paths(&mut h, &[junk.clone(), bad_dir.clone()]);
@@ -1741,7 +1741,7 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
         "skipped files are reported: {:?}",
         loss.content.notes
     );
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -1762,8 +1762,8 @@ fn ux_dialogs_screenshot_tour() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         let shot = |h: &mut Harness<App>, name: &str| {
             save_app_screenshot(h, &format!("ux-dialogs-{label}-{name}.png"));
@@ -1771,7 +1771,7 @@ fn ux_dialogs_screenshot_tour() {
 
         // New Project, Import and Open Project before any project is open.
         h.send(Msg::Menu(MenuMsg::NewProject));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "new-project");
         // Validation state with an existing non-empty folder and empty name.
         if let Some(dialog) = h.app().new_project_dialog.as_ref() {
@@ -1782,13 +1782,13 @@ fn ux_dialogs_screenshot_tour() {
             )));
             set_edit_text(&mut h, name_edit, "");
             h.send(Msg::Work(WorkMsg::NewProjectName(String::new())));
-            let _ = h.render();
+            h.paint();
             shot(&mut h, "new-project-validation");
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
         }
         h.send(Msg::Menu(MenuMsg::ImportProject));
-        let _ = h.render();
+        h.paint();
         if let Some(dialog) = h.app().import_dialog.as_ref() {
             let target_edit = dialog.target_edit;
             let target = temp.path.join("import_target");
@@ -1797,24 +1797,24 @@ fn ux_dialogs_screenshot_tour() {
                 target.to_string_lossy().into_owned(),
             )));
             h.ui()[target_edit].select(0, 0);
-            let _ = h.render();
+            h.paint();
         }
         shot(&mut h, "import");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::OpenProject));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "open-project");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Open the imported project (not a git repository).
         h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
         wait_for_open(&mut h);
         let git_panel = h.app().git_panel;
         h.ui().activate_panel(git_panel);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         shot(&mut h, "git-no-repo");
 
         let item_key = h
@@ -1847,18 +1847,18 @@ fn ux_dialogs_screenshot_tour() {
             action: TreeAction::Delete,
             node_key: format!("record:items:{item_key}"),
         }));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "delete-dialog");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Tree(TreeMsg::ContextAction {
             action: TreeAction::RenameKey,
             node_key: format!("record:items:{item_key}"),
         }));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "rename-dialog");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // New Map / Quest / Help dialogs.
         for (node, name) in [
@@ -1870,41 +1870,41 @@ fn ux_dialogs_screenshot_tour() {
                 action: TreeAction::New,
                 node_key: node.to_owned(),
             }));
-            let _ = h.render();
+            h.paint();
             shot(&mut h, name);
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
         }
 
         // Schema update from preset.
         h.send(Msg::Menu(MenuMsg::UpdateSchemas));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Work(WorkMsg::SchemaUpdatePreset(0)));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "schema-update");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Manage Targets, Build dialog and validation prompt (four defaults).
         h.send(Msg::Menu(MenuMsg::ManageTargets));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "targets");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::BuildProject));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "build");
         if let Some(build) = h.app().build_dialog.as_ref().map(|dialog| dialog.ok) {
             h.click_widget(build);
-            let _ = h.render();
+            h.paint();
             let deadline = Instant::now() + Duration::from_secs(60);
             while dialog_button(&mut h, "Build Anyway").is_none() && Instant::now() < deadline {
                 let _ = h.wait_for_message(Duration::from_millis(50));
             }
-            let _ = h.render();
+            h.paint();
             shot(&mut h, "build-blocked");
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
         }
 
         // Export dialog and the loss report tab.
@@ -1931,16 +1931,16 @@ fn ux_dialogs_screenshot_tour() {
             h.ui()[list].select(Some(0));
             h.send(Msg::Work(WorkMsg::LossSelect(0)));
         }
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         shot(&mut h, "loss-report");
 
         // Options dialog.
         h.send(Msg::Menu(MenuMsg::Options));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "settings");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Unsaved document, Close Project and Exit prompts.
         let doc = DocKey::Record {
@@ -1948,29 +1948,29 @@ fn ux_dialogs_screenshot_tour() {
             key: item_key.clone(),
         };
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
             path: FieldPath::new("name"),
             value: "Unsaved Item".to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         h.press_key(InputKey::F(4), Modifiers::CTRL);
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "unsaved-document");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::CloseProject));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "unsaved-close-project");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::Exit));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "unsaved-exit");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -1988,14 +1988,14 @@ fn ux_dialogs_unsaved_prompts_and_default_buttons() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
 
     // New record through the tree creates and opens an item document.
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::New,
         node_key: "table:items".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     let key = h
         .app()
         .open
@@ -2013,19 +2013,19 @@ fn ux_dialogs_unsaved_prompts_and_default_buttons() {
         value: "Unsaved Sword".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
 
     // Delete dialog: Enter is the safe default (Cancel), not Delete.
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Delete,
         node_key: format!("record:items:{key}"),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().delete_dialog.is_some(), "delete dialog opens");
     assert!(h.find::<Button<Msg>>("Delete").is_some());
     assert!(h.find::<Button<Msg>>("Cancel").is_some());
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().delete_dialog.is_none(),
         "Enter cancels the delete dialog"
@@ -2040,7 +2040,7 @@ fn ux_dialogs_unsaved_prompts_and_default_buttons() {
 
     // Close Project prompt lists the unsaved document and offers Save / Don't Save / Cancel.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.find::<Button<Msg>>("Save").is_some());
     assert!(h.find::<Button<Msg>>("Don't Save").is_some());
     assert!(h.find::<Button<Msg>>("Cancel").is_some());
@@ -2060,7 +2060,7 @@ fn ux_dialogs_unsaved_prompts_and_default_buttons() {
         "prompt lists the unsaved document: {labels:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_some(), "Escape keeps the project open");
     assert!(
         h.app()
@@ -2072,7 +2072,7 @@ fn ux_dialogs_unsaved_prompts_and_default_buttons() {
 
     // Exit prompt has the same choices and Escape cancels.
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(h.find::<Button<Msg>>("Save").is_some());
     let visible: Vec<_> = h
         .widgets::<Label>()
@@ -2090,14 +2090,14 @@ fn ux_dialogs_unsaved_prompts_and_default_buttons() {
         "exit prompt wording: {labels:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_some(), "Escape keeps the app open");
 
     // Don't Save closes the project without saving the dirty document.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Char('n'), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_none(), "Don't Save closes the project");
     let saved =
         fs::read_to_string(project_dir.join(format!("items/{key}.toml"))).unwrap_or_default();
@@ -2125,9 +2125,9 @@ fn ux_new_project_uses_settings_folder_and_short_validation() {
     fs::write(non_empty.join("existing.txt"), "x").expect("write file");
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::NewProject));
-    let _ = h.render();
+    h.paint();
     let dialog = h
         .app()
         .new_project_dialog
@@ -2161,7 +2161,7 @@ fn ux_new_project_uses_settings_folder_and_short_validation() {
     h.send(Msg::Work(WorkMsg::NewProjectFolder(
         non_empty.to_string_lossy().into_owned(),
     )));
-    let _ = h.render();
+    h.paint();
     assert!(!h.ui()[ok].is_enabled());
     assert!(
         h.ui()[validation].caption().contains("not empty")
@@ -2173,14 +2173,14 @@ fn ux_new_project_uses_settings_folder_and_short_validation() {
     );
     set_edit_text(&mut h, name_edit, "");
     h.send(Msg::Work(WorkMsg::NewProjectName(String::new())));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[validation].caption().contains("project name"),
         "{}",
         h.ui()[validation].caption()
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().new_project_dialog.is_none(),
         "Esc closes New Project"
@@ -2194,9 +2194,9 @@ fn ux_import_build_targets_settings_copy_and_states() {
     fs::create_dir_all(&config).expect("create config dir");
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::ImportProject));
-    let _ = h.render();
+    h.paint();
     let (ok, status) = {
         let dialog = h.app().import_dialog.as_ref().expect("Import opens");
         (dialog.ok, dialog.status_label)
@@ -2280,7 +2280,7 @@ fn ux_import_build_targets_settings_copy_and_states() {
         );
     }
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Build dialog is compact and explains IDs in plain words.
     drop(h);
@@ -2288,9 +2288,9 @@ fn ux_import_build_targets_settings_copy_and_states() {
     let _hooks = TestHooks::set(Some(temp.path.join("config2")), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::BuildProject));
-    let _ = h.render();
+    h.paint();
     let (form, list, summary, ok) = {
         let dialog = h.app().build_dialog.as_ref().expect("Build dialog opens");
         (dialog.form, dialog.list, dialog.summary, dialog.ok)
@@ -2319,9 +2319,9 @@ fn ux_import_build_targets_settings_copy_and_states() {
 
     // Settings has visible default hints and pending reset wording.
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Options));
-    let _ = h.render();
+    h.paint();
     let visible: Vec<_> = h
         .widgets::<Label>()
         .into_iter()
@@ -2344,7 +2344,7 @@ fn ux_import_build_targets_settings_copy_and_states() {
         "{label_texts:?}"
     );
     h.send(Msg::Work(WorkMsg::SettingsResetLayout));
-    let _ = h.render();
+    h.paint();
     let layout_label = h.app().settings_dialog.as_ref().unwrap().layout_label;
     let caption = h.ui()[layout_label].caption().to_owned();
     assert!(
@@ -2352,7 +2352,7 @@ fn ux_import_build_targets_settings_copy_and_states() {
         "reset wording: {caption}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -2365,13 +2365,13 @@ fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     maximize_main_form(&mut h);
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
 
     let check_list = |h: &mut Harness<App>,
                       label: &str,
                       list: Handle<bevel::ListView<Msg>>,
                       expected: usize| {
-        let _ = h.render();
+        h.paint();
         let rect = h.widget_rect(list).expect("dialog list visible");
         let row_h = h.ui()[list].fixed_row_height().unwrap_or(18);
         let header = h.ui().theme_metrics().header_height;
@@ -2392,16 +2392,16 @@ fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
     };
 
     h.send(Msg::Menu(MenuMsg::BuildProject));
-    let _ = h.render();
+    h.paint();
     let build = h.app().build_dialog.as_ref().expect("Build dialog opens");
     let (build_list, build_count) = (build.list, build.targets.len());
     assert_eq!(build_count, 4, "a new project has four build targets");
     check_list(&mut h, "Build", build_list, build_count);
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Menu(MenuMsg::ManageTargets));
-    let _ = h.render();
+    h.paint();
     let targets = h
         .app()
         .targets_dialog
@@ -2422,10 +2422,10 @@ fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Menu(MenuMsg::ManageTargets));
-    let _ = h.render();
+    h.paint();
     let (form, list, names, id_policy_combo, server_schema_combo, sqlite, mysql, validation) = {
         let dialog = h
             .app()
@@ -2468,7 +2468,7 @@ fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
         .position(|name| name == "client")
         .expect("client target");
     h.send(Msg::Work(WorkMsg::TargetsSelect(client_row)));
-    let _ = h.render();
+    h.paint();
     assert!(!h.ui()[server_schema_combo].is_enabled());
     assert!(!h.ui()[sqlite].is_enabled());
     assert!(!h.ui()[mysql].is_enabled());
@@ -2486,7 +2486,7 @@ fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
         .position(|name| name == "deep")
         .expect("deep target");
     h.send(Msg::Work(WorkMsg::TargetsSelect(deep_row)));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui()[server_schema_combo].is_enabled());
     assert!(h.ui()[sqlite].is_enabled());
     assert!(h.ui()[mysql].is_enabled());
@@ -2498,7 +2498,7 @@ fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
     ] {
         set_combo(&mut h, id_policy_combo, row);
         h.send(Msg::Work(WorkMsg::TargetsIdPolicy(row)));
-        let _ = h.render();
+        h.paint();
         assert_eq!(h.ui()[id_policy_combo].text(), expected);
         let item = h.ui()[list].item(deep_row);
         assert_eq!(
@@ -2508,7 +2508,7 @@ fn w3_targets_client_hides_sql_migrations_and_matches_id_wording() {
         );
     }
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -2518,9 +2518,9 @@ fn w3_new_project_uses_game_version_and_plain_git_caption() {
     fs::create_dir_all(&config).expect("create config dir");
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::NewProject));
-    let _ = h.render();
+    h.paint();
     let dialog = h
         .app()
         .new_project_dialog
@@ -2567,7 +2567,7 @@ fn w3_new_project_uses_game_version_and_plain_git_caption() {
         h.ui()[validation].caption()
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -2588,22 +2588,22 @@ fn w3_dialogs_screenshot_tour() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
         h.ui().set_form_size(main_form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let shot = |h: &mut Harness<App>, name: &str| {
             save_app_screenshot(h, &format!("w3-dialogs-{label}-{name}.png"));
         };
 
         // New Project.
         h.send(Msg::Menu(MenuMsg::NewProject));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "new-project");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Import dialog with relative source paths.
         h.send(Msg::Menu(MenuMsg::ImportProject));
-        let _ = h.render();
+        h.paint();
         {
             let target = temp.path.join(format!("import-{label}"));
             set_import_target(&mut h, &target, Some("Imported World"));
@@ -2617,17 +2617,17 @@ fn w3_dialogs_screenshot_tour() {
             })) {
                 select_import_row(&mut h, row);
             }
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             shot(&mut h, "import");
         }
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Open the project and capture the report and confirmation dialogs.
         h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
         wait_for_open(&mut h);
-        let _ = h.render();
+        h.paint();
         let item_key = h
             .app()
             .open
@@ -2646,40 +2646,40 @@ fn w3_dialogs_screenshot_tour() {
             action: TreeAction::Delete,
             node_key: format!("record:items:{item_key}"),
         }));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "delete");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         h.send(Msg::Tree(TreeMsg::ContextAction {
             action: TreeAction::RenameKey,
             node_key: format!("record:items:{item_key}"),
         }));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "rename-key");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         h.send(Msg::Tree(TreeMsg::ContextAction {
             action: TreeAction::New,
             node_key: "table:maps".to_owned(),
         }));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "new-map");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         h.send(Msg::Tree(TreeMsg::ContextAction {
             action: TreeAction::New,
             node_key: "table:help".to_owned(),
         }));
-        let _ = h.render();
+        h.paint();
         shot(&mut h, "new-help");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         h.send(Msg::Menu(MenuMsg::ManageTargets));
-        let _ = h.render();
+        h.paint();
         if let Some(row) = h
             .app()
             .targets_dialog
@@ -2687,20 +2687,20 @@ fn w3_dialogs_screenshot_tour() {
             .and_then(|dialog| dialog.names.iter().position(|name| name == "client"))
         {
             h.send(Msg::Work(WorkMsg::TargetsSelect(row)));
-            let _ = h.render();
+            h.paint();
         }
         shot(&mut h, "targets");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         h.send(Msg::Menu(MenuMsg::UpdateSchemas));
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Work(WorkMsg::SchemaUpdatePreset(0)));
-        let _ = h.render();
-        h.render();
+        h.paint();
+        h.paint();
         shot(&mut h, "schema-update");
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         let out_dir = temp.path.join(format!("out-{label}"));
         export_via_dialog(&mut h, format_export_index(), &out_dir, None);
@@ -2720,8 +2720,8 @@ fn w3_dialogs_screenshot_tour() {
             h.ui()[list].select(Some(0));
             h.send(Msg::Work(WorkMsg::LossSelect(0)));
         }
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         shot(&mut h, "loss-report");
     }
 }
@@ -2758,7 +2758,7 @@ fn record_doc(table: &str, key: &Key) -> DocKey {
 
 fn open_record_for_edit(h: &mut Harness<App>, doc: &DocKey) {
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -2775,7 +2775,7 @@ fn edit_record_name(h: &mut Harness<App>, doc: &DocKey, name: &str) {
         value: name.to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -2796,7 +2796,7 @@ fn r2_files_edit_during_build_is_kept_and_build_does_not_save_unsaved_edits() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
 
     let project = h.app().open.as_ref().unwrap().project.clone();
     let (table, key, original) = first_named_record(&project);
@@ -2814,10 +2814,10 @@ fn r2_files_edit_during_build_is_kept_and_build_does_not_save_unsaved_edits() {
         "edit is unsaved before build"
     );
     h.send(Msg::Menu(MenuMsg::BuildAll));
-    let _ = h.render();
+    h.paint();
     let yes = wait_for_visible_button(&mut h, "Build Anyway");
     h.click_widget(yes);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().build_state.active_token.is_some(),
         "build starts in the background"
@@ -2834,7 +2834,7 @@ fn r2_files_edit_during_build_is_kept_and_build_does_not_save_unsaved_edits() {
                 .iter()
                 .any(|line| line.contains("Built 4 targets"))
     });
-    let _ = h.render();
+    h.paint();
     let item_name = |h: &Harness<App>| {
         let open = h.app().open.as_ref().expect("open project");
         let record = &open.project.tables[&table][&key];
@@ -2882,7 +2882,7 @@ fn r2_files_save_during_build_is_not_overwritten_by_build() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
 
     let project = h.app().open.as_ref().unwrap().project.clone();
     let (table, key, _original) = first_named_record(&project);
@@ -2891,13 +2891,13 @@ fn r2_files_save_during_build_is_not_overwritten_by_build() {
     let path = project_dir.join(format!("{table}/{key}.toml"));
 
     h.send(Msg::Menu(MenuMsg::BuildAll));
-    let _ = h.render();
+    h.paint();
     let yes = wait_for_visible_button(&mut h, "Build Anyway");
     h.click_widget(yes);
-    let _ = h.render();
+    h.paint();
     edit_record_name(&mut h, &doc, "Saved During Build");
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         fs::read_to_string(&path)
             .expect("record file")
@@ -2911,7 +2911,7 @@ fn r2_files_save_during_build_is_not_overwritten_by_build() {
                 .iter()
                 .any(|line| line.contains("Built 4 targets"))
     });
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("project still open");
     let record = &open.project.tables[&table][&key];
     assert_eq!(
@@ -2966,10 +2966,10 @@ fn r2_files_switch_project_during_build_drops_the_result() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     let _open = h.app().open.as_ref().unwrap().project.clone();
     h.send(Msg::Menu(MenuMsg::BuildAll));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().build_state.active_token.is_some());
     h.send(Msg::Menu(MenuMsg::OpenRecent(other_dir.clone())));
     wait_until(&mut h, "other project to open", |app| {
@@ -2979,7 +2979,7 @@ fn r2_files_switch_project_during_build_drops_the_result() {
     for _ in 0..20 {
         let _ = h.wait_for_message(Duration::from_millis(20));
     }
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("other project open");
     assert_eq!(open.path, other_dir);
     assert_eq!(open.project.manifest.name, "Other Project");
@@ -3025,10 +3025,10 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
 
     h.send(Msg::Menu(MenuMsg::ExportProject(1)));
-    let _ = h.render();
+    h.paint();
     let (output_edit, ok) = {
         let dialog = h.app().export_dialog.as_ref().expect("export dialog");
         (dialog.output_edit, dialog.ok)
@@ -3037,13 +3037,13 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
     h.send(Msg::Work(WorkMsg::ExportOutput(
         out_dir.to_string_lossy().into_owned(),
     )));
-    let _ = h.render();
+    h.paint();
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     // If validation asks to build anyway, accept and cancel the running client export.
     if let Some(yes) = dialog_button(&mut h, "Build Anyway") {
         h.click_widget(yes);
-        let _ = h.render();
+        h.paint();
     }
     let cancel = h
         .app()
@@ -3056,11 +3056,11 @@ fn r2_files_cancel_export_leaves_no_partial_output() {
         "Cancel is enabled while running"
     );
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     wait_until(&mut h, "canceled export to stop", |app| {
         app.build_state.active_token.is_none() && app.export_dialog.is_none()
     });
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .output_lines
@@ -3103,8 +3103,8 @@ fn r2_find_build_validation_dialog_uses_display_helpers_and_show_problems() {
         return;
     };
     h.send(Msg::Menu(MenuMsg::BuildProject));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().build_dialog.is_some(), "Build dialog opens");
     let deep_row = h
         .app()
@@ -3113,11 +3113,11 @@ fn r2_find_build_validation_dialog_uses_display_helpers_and_show_problems() {
         .and_then(|dialog| dialog.names.iter().position(|name| name == "deep"))
         .expect("deep target");
     h.send(Msg::Work(WorkMsg::BuildSelect(deep_row)));
-    let _ = h.render();
+    h.paint();
     let ok = h.app().build_dialog.as_ref().expect("build dialog").ok;
     h.click_widget(ok);
     let _ = wait_for_visible_button(&mut h, "Build Anyway");
-    let _ = h.render();
+    h.paint();
     let visible: Vec<_> = h
         .widgets::<Label>()
         .into_iter()
@@ -3134,7 +3134,7 @@ fn r2_find_build_validation_dialog_uses_display_helpers_and_show_problems() {
     );
     let show = dialog_button(&mut h, "Show Problems").expect("Show Problems button");
     h.click_widget(show);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().build_blocked_form.is_none(),
         "Show Problems closes the Validation Errors dialog"
@@ -3161,7 +3161,7 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
         maximize_main_form(&mut h);
-        let _ = h.render();
+        h.paint();
 
         h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
         wait_until(&mut h, "clean vanilla build", |app| {
@@ -3171,7 +3171,7 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
                     .iter()
                     .any(|line| line.contains("Built Vanilla Server:"))
         });
-        let _ = h.render();
+        h.paint();
         let status = h.app().status;
         let message = h.ui()[status]
             .text(crate::shell::status::MESSAGE)
@@ -3206,15 +3206,15 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
 
         let output_panel = h.app().output_panel;
         h.ui().activate_panel(output_panel);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r6-build-result-{label}.png"));
 
         // The folder link points at the target's output folder.
         h.send(Msg::Status(crate::msg::StatusMsg::PanelClick(
             crate::shell::status::FOLDER_LINK,
         )));
-        let _ = h.render();
+        h.paint();
         let opened = h
             .app()
             .build_state
@@ -3230,7 +3230,7 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
         h.send(Msg::Status(crate::msg::StatusMsg::PanelClick(
             crate::shell::status::REPORT_LINK,
         )));
-        let _ = h.render();
+        h.paint();
         let loss = open_loss_doc(&h);
         assert!(
             loss.content.heading.contains("Build Vanilla Server"),
@@ -3254,7 +3254,7 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
                 && lines.len() >= 2
                 && lines.last().is_some_and(|line| line.ends_with("0 changed"))
         });
-        let _ = h.render();
+        h.paint();
         let message = h.ui()[status]
             .text(crate::shell::status::MESSAGE)
             .unwrap_or("")
@@ -3266,7 +3266,7 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
 
         // Closing the project clears the build links from the status bar.
         h.send(Msg::Menu(MenuMsg::CloseProject));
-        let _ = h.render();
+        h.paint();
         assert!(!h.ui()[status].panel_visible(crate::shell::status::REPORT_LINK));
         assert!(!h.ui()[status].panel_visible(crate::shell::status::FOLDER_LINK));
     }
@@ -3286,7 +3286,7 @@ fn r5_import_rechecks_edits_made_while_saving() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     wait_for_open(&mut h);
-    let _ = h.render();
+    h.paint();
     let item_key = h
         .app()
         .open
@@ -3302,30 +3302,30 @@ fn r5_import_rechecks_edits_made_while_saving() {
         key: item_key,
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let _ = h.render();
+    h.paint();
     open_import_dialog(&mut h);
     add_import_paths(&mut h, &[server.join("pub/dat001.eif")]);
     let row_index = import_row_index(&h, "Items");
     select_import_row(&mut h, row_index);
     h.send(Msg::Work(WorkMsg::ImportExisting(true)));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     let ok = h.app().import_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: item_doc.clone(),
         path: FieldPath::new("name"),
         value: "Edited During Import Save".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     let dont = wait_for_visible_button(&mut h, "Don't Save");
     h.click_widget(dont);

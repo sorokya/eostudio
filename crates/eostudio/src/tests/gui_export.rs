@@ -77,8 +77,8 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     let xml_text = xml_dir.to_string_lossy().into_owned();
 
     h.send(Msg::Menu(MenuMsg::ExportGui));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().gui_export_dialog.is_some());
     let (
         dialog_form,
@@ -143,7 +143,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     h.send(Msg::GuiExport(GuiExportMsg::Pictures(1)));
     h.send(Msg::GuiExport(GuiExportMsg::Previews(true)));
     h.send(Msg::GuiExport(GuiExportMsg::IncludePictures(true)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[pictures_combo].selection(), Some(1));
     assert!(h.ui()[previews_check].is_checked());
     assert!(h.ui()[include_pictures_check].is_checked());
@@ -154,7 +154,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
         .expect("dialog")
         .export_button;
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     let error = h
         .app()
         .gui_export_dialog
@@ -217,7 +217,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
 
     // Reopen: choices remembered; export XML with the example page left out.
     h.send(Msg::Menu(MenuMsg::ExportGui));
-    let _ = h.render();
+    h.paint();
     let (
         format_combo,
         pictures_combo,
@@ -245,7 +245,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     h.send(Msg::GuiExport(GuiExportMsg::Format(1)));
     h.send(Msg::GuiExport(GuiExportMsg::Example(false)));
     h.send(Msg::GuiExport(GuiExportMsg::Output(xml_text.clone())));
-    let _ = h.render();
+    h.paint();
     let button = h
         .app()
         .gui_export_dialog
@@ -253,7 +253,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
         .expect("dialog")
         .export_button;
     h.click_widget(button);
-    let _ = h.render();
+    h.paint();
     assert!(xml_dir.join("gui/shared.xml").is_file());
     assert!(xml_dir.join("gui/shop.xml").is_file());
     assert!(!xml_dir.join("gui.json").exists());
@@ -274,8 +274,8 @@ fn gui_export_dialog_fits_a_large_window() {
         return;
     };
     h.send(Msg::Menu(MenuMsg::ExportGui));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let form = h
         .app()
         .gui_export_dialog
@@ -324,11 +324,11 @@ fn gui_export_dialog_theme_review_screenshots() {
                 let _ = h.wait_for_message(Duration::from_millis(100));
             }
             maximize_main_form(&mut h);
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             h.send(Msg::Menu(MenuMsg::ExportGui));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             let output_edit = h
                 .app()
                 .gui_export_dialog
@@ -336,7 +336,7 @@ fn gui_export_dialog_theme_review_screenshots() {
                 .expect("dialog")
                 .output_edit;
             h.ui()[output_edit].set_text(r"C:\Exports\Interface");
-            let _ = h.render();
+            h.paint();
             save_app_screenshot(
                 &mut h,
                 &format!("r11-export-dialog-{label}-{width}x{height}.png"),

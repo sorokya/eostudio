@@ -330,7 +330,7 @@ where
 {
     let deadline = Instant::now() + timeout;
     loop {
-        let _ = h.render();
+        h.paint();
         if ready(h) && !h.app().validation_busy_for_test() {
             return true;
         }
@@ -362,7 +362,7 @@ pub(super) fn wait_for_save_message(h: &mut Harness<App>, message: &str) {
         assert!(Instant::now() < deadline, "background save timed out");
         let _ = h.wait_for_message(Duration::from_millis(20));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 pub(super) fn read_tree(root: &Path) -> Vec<VanillaFile> {
@@ -667,7 +667,7 @@ pub(super) fn scroll_field_into_view(
     let current = h.ui()[scroll].position().y;
     let new_y = current + (target_rect.y - scroll_rect.y) - 8;
     h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
-    let _ = h.render();
+    h.paint();
 }
 
 pub(super) fn select_doc_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) {
@@ -689,7 +689,7 @@ pub(super) fn select_doc_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) 
         doc: doc.clone(),
         index,
     }));
-    let _ = h.render();
+    h.paint();
 }
 
 /// Moves the user keyboard focus with Tab until `widget` has it (no timers involved).
@@ -2163,8 +2163,8 @@ pub(super) fn u1_assert_skill_master_layout(
     doc: &DocKey,
     label: &str,
 ) -> (i32, i32) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = h
         .app()
         .documents
@@ -2180,7 +2180,7 @@ pub(super) fn u1_assert_skill_master_layout(
     );
     let scroll = editor.scroll;
     h.ui()[scroll].scroll_to(Point::new(0, 1000));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[scroll].position().y,
         0,
@@ -2290,7 +2290,7 @@ pub(super) fn m47_v1_close_menus(h: &mut Harness<App>) {
     let mut guard = 0;
     while !h.menu_items().is_empty() && guard < 6 {
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         guard += 1;
     }
 }
@@ -2371,8 +2371,8 @@ pub(super) fn m47_v1_open_record(h: &mut Harness<App>, table: &str, key: &Key) -
         key: key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     doc
 }
 
@@ -2395,18 +2395,18 @@ pub(super) fn m47_v1_select_tab(h: &mut Harness<App>, doc: &DocKey, caption: &st
         doc: doc.clone(),
         index,
     }));
-    let _ = h.render();
+    h.paint();
     true
 }
 
 pub(super) fn m47_v1_tree_clear_filter(h: &mut Harness<App>) {
     h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
-    let _ = h.render();
+    h.paint();
 }
 
 pub(super) fn m47_v1_tree_set_filter(h: &mut Harness<App>, query: &str) {
     h.send(Msg::Tree(TreeMsg::FilterChanged(query.to_owned())));
-    let _ = h.render();
+    h.paint();
 }
 
 pub(super) fn m47_v1_tree_point(h: &mut Harness<App>, target: bevel::NodeId) -> Option<Point> {
@@ -2427,8 +2427,8 @@ pub(super) fn m47_v1_tree_point(h: &mut Harness<App>, target: bevel::NodeId) -> 
 pub(super) fn m47_v1_open_map(h: &mut Harness<App>, key: &Key) -> DocKey {
     let doc = DocKey::Map(key.clone());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     doc
 }
 
@@ -2457,9 +2457,9 @@ pub(super) fn m47_v1_map_tile_point(
 pub(super) fn m47_v1_open_gfx(h: &mut Harness<App>, file: &str) -> DocKey {
     let doc = DocKey::Gfx(file.to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     w2_settle_thumbs(h);
-    let _ = h.render();
+    h.paint();
     if let Some(gfx) = h
         .app()
         .documents
@@ -2473,14 +2473,14 @@ pub(super) fn m47_v1_open_gfx(h: &mut Harness<App>, file: &str) -> DocKey {
             doc: doc.clone(),
             row: 0,
         }));
-        let _ = h.render();
+        h.paint();
     }
     doc
 }
 
 pub(super) fn m47_v1_close_all_docs(h: &mut Harness<App>) {
     h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
+    h.paint();
 }
 
 // ---------------------------------------------------------------------------
@@ -2527,7 +2527,7 @@ pub(super) fn w2_settle_thumbs(h: &mut Harness<App>) {
 
 pub(super) fn w2_close_all(h: &mut Harness<App>) {
     h.send(Msg::Document(DocumentMsg::CloseAll));
-    let _ = h.render();
+    h.paint();
 }
 
 pub(super) fn w2_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
@@ -2540,7 +2540,7 @@ pub(super) fn w2_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
         .map(|editor| editor.scroll)
     {
         h.ui()[scroll].scroll_to(Point::new(0, 0));
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -2578,7 +2578,7 @@ pub(super) fn maximize_main_form(h: &mut Harness<App>) {
     h.press_key(InputKey::End, Modifiers::NONE);
     h.press_key(InputKey::Up, Modifiers::NONE);
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.form_state(form),
         Some("maximized"),
@@ -2637,8 +2637,8 @@ pub(super) fn open_review_project(
     let form = h.app().form;
     h.ui().set_form_size(form, width, height);
     maximize_main_form(&mut h);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     Some((h, temp, hooks, project))
 }
 
@@ -2646,8 +2646,8 @@ pub(super) fn open_review_project(
 /// bottom-anchored help strip, a tab body filling the space above it, and
 /// fills the document area.
 pub(super) fn assert_editor_layout_fits(h: &mut Harness<App>, doc: &DocKey, label: &str) {
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let editor = w2_editor(h, doc);
     let violations = editor.layout_violations(h.ui(), 4);
     assert!(
@@ -2765,6 +2765,34 @@ pub(super) fn is_start_page_link(app: &App, id: bevel::WidgetId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "timing probe (run with --ignored --nocapture)"]
+    fn timing_harness_paint_and_render() {
+        let temp = TempDir::new("timing-paint-render");
+        let config = temp.path.join("config");
+        fs::create_dir_all(&config).expect("config dir");
+        let _hooks = TestHooks::set(Some(config), None);
+        let new_start = Instant::now();
+        let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+        let new_ms = new_start.elapsed().as_secs_f64() * 1000.0;
+        const PAINT_FRAMES: usize = 10;
+        let paint_start = Instant::now();
+        for _ in 0..PAINT_FRAMES {
+            h.paint();
+        }
+        let paint_ms = paint_start.elapsed().as_secs_f64() * 1000.0 / PAINT_FRAMES as f64;
+        const RENDER_FRAMES: usize = 5;
+        let render_start = Instant::now();
+        for _ in 0..RENDER_FRAMES {
+            let image = h.render();
+            assert_eq!((image.width, image.height), (1024, 768));
+        }
+        let render_ms = render_start.elapsed().as_secs_f64() * 1000.0 / RENDER_FRAMES as f64;
+        eprintln!(
+            "timing harness: new {new_ms:.1} ms, paint {paint_ms:.1} ms/frame, render {render_ms:.1} ms/frame"
+        );
+    }
 
     #[test]
     fn fresh_temp_dirs_survive_sweep_with_or_without_unlocked_lock() {

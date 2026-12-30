@@ -840,9 +840,9 @@ fn problems_incremental_edits_focus_and_goto_picker() {
                 && entry.problem.location == dangling_problem.location
         })
         .expect("dangling-ref row in the view");
-    h.render();
+    h.paint();
     h.ui()[list].select(Some(row));
-    h.render();
+    h.paint();
     let rect = h.widget_rect(list).expect("Problems list is visible");
     let font = h.ui().font().cloned();
     let metrics = h.ui().theme_metrics();
@@ -1017,7 +1017,7 @@ fn f5_problem_focus_switches_editor_tab_and_shows_help() {
         table: "items".to_owned(),
         key: item_key,
     };
-    let _ = h.render();
+    h.paint();
     let (active, field, title, body) = {
         let document = h
             .app()
@@ -1193,7 +1193,7 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
     settings.save().expect("seed recent projects");
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
-    let _ = h.render();
+    h.paint();
 
     assert!(h.app().open.is_none());
     assert!(
@@ -1230,8 +1230,8 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
 
     // Open Project dialog: Browse… uses bevel's FileDialog; recent list is populated.
     h.send(Msg::Menu(MenuMsg::OpenProject));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().open_dialog, "Open Project dialog is open");
     let lists: Vec<Handle<bevel::ListView<Msg>>> = h.widgets::<bevel::ListView<Msg>>();
     assert!(
@@ -1246,13 +1246,13 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
         .find(|button| h.ui()[*button].caption().contains("Browse"))
         .expect("Browse button in the Open Project dialog");
     h.click_widget(browse);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open_file_dialog.is_some(),
         "Browse… opens bevel's Open FileDialog"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open_dialog,
         "canceling Browse keeps Open Project open"
@@ -1268,7 +1268,7 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
             read_only: false,
         },
     )));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().open_dialog_path.trim(),
         project_dir.to_string_lossy(),
@@ -1278,7 +1278,7 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
     assert_eq!(h.ui()[edit].text(), project_dir.to_string_lossy());
 
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().open_dialog, "Esc closes the Open Project dialog");
 
     // Clicking a recent-project link opens that project and removes the welcome page.
@@ -1294,7 +1294,7 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
             "clicking a recent project opens it"
         );
     }
-    let _ = h.render();
+    h.paint();
     assert!(h.app().welcome_panel.is_none());
 }
 
@@ -1328,8 +1328,8 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 1600, 900);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
 
     // Problems dock gets a responsive default share and the editor gets the rest.
     let dock = h.app().dock;
@@ -1394,7 +1394,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     let row_point = row_point.expect("first Problems row visible");
     h.pointer_move(row_point);
     h.run_timers_after(Duration::from_millis(700));
-    let _ = h.render();
+    h.paint();
     let row_tip = h.ui().tooltip_text().unwrap_or("").to_owned();
     assert!(
         row_tip.contains("Location:"),
@@ -1405,7 +1405,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
         "row tooltip has message: {row_tip}"
     );
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
 
     // Item editor at 1600x900 shows the larger editor area under the 120 px dock.
     let item_key = m47_v1_find_by_enum(&project, "items", "type", "Weapon")
@@ -1413,7 +1413,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
         .expect("a weapon item");
     let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
     let _ = m47_v1_select_tab(&mut h, &item_doc, "General");
-    let _ = h.render();
+    h.paint();
     let editor_height = {
         let editor = h
             .app()
@@ -1452,18 +1452,18 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     assert!(map_text.contains("Items:"), "{map_text}");
     h.pointer_move(map_point);
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui().has_tooltip(), "map tooltip is shown");
     save_app_screenshot(&mut h, "m47-w1-map-tree-tooltip.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
     m47_v1_tree_clear_filter(&mut h);
 
     // Table node context menu: Expand all / Collapse all.
     let table_node = h.ui()[tree].find("table:items").expect("Items table node");
     let table_point = m47_v1_tree_point(&mut h, table_node).expect("table node visible");
     h.right_click(table_point);
-    let _ = h.render();
+    h.paint();
     let menu_items = h.menu_items();
     assert!(
         menu_items
@@ -1483,7 +1483,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
         action: TreeAction::ExpandAll,
         node_key: "table:items".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[tree]
             .find("table:items")
@@ -1494,7 +1494,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
         action: TreeAction::CollapseAll,
         node_key: "table:items".to_owned(),
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui()[tree]
             .find("table:items")
@@ -1535,11 +1535,11 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     );
     h.pointer_move(item_point);
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui().has_tooltip(), "item tooltip is shown");
     save_app_screenshot(&mut h, "m47-w1-item-tooltip.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
     m47_v1_tree_clear_filter(&mut h);
 
     // NPC tooltip: quest names not raw keys, graphic library names, no zero Used by.
@@ -1593,11 +1593,11 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     }
     h.pointer_move(npc_point);
     h.run_timers_after(Duration::from_millis(800));
-    let _ = h.render();
+    h.paint();
     assert!(h.ui().has_tooltip(), "NPC tooltip is shown");
     save_app_screenshot(&mut h, "m47-w1-npc-tooltip.png");
     h.pointer_leave();
-    let _ = h.render();
+    h.paint();
     m47_v1_tree_clear_filter(&mut h);
 
     // Collapsing Problems frees the editor height; expanding restores it.
@@ -1614,7 +1614,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     let before = h.widget_rect(item_editor_root).expect("editor root").height;
     let collapse = h.app().problem_state.collapse_button;
     h.click_widget(collapse);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().problem_state.collapsed,
         "Collapse collapses Problems to its title bar"
@@ -1631,7 +1631,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     );
     save_app_screenshot(&mut h, "m47-w1-problems-collapsed.png");
     h.send(Msg::Problems(ProblemsMsg::ToggleCollapsed));
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().problem_state.collapsed);
     assert_eq!(
         h.ui()[dock].panel_state(crate::shell::dock::PROBLEMS_ID),
@@ -1644,7 +1644,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
         h.ui().apply_dock_layout(dock, &layout);
     }
     h.send(Msg::Dock(crate::msg::DockMsg::LayoutChanged));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().settings.problems_dock_height, Some(152));
     assert_eq!(
         Settings::load().problems_dock_height,
@@ -1665,8 +1665,8 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     }
     let main_form = h.app().form;
     h.ui().set_form_size(main_form, 900, 700);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let list = h.app().problems_list;
     let rect = h
         .widget_rect(list)
@@ -1853,42 +1853,42 @@ fn r5_start_held_save_exit_and_dirty_tab(label: &str) -> Option<R5ExitSaveFixtur
         key: npc_b,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc_a.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc_a,
         path: FieldPath::new("name"),
         value: "Saved First".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_visible_button(&mut h, "Save").is_none(),
         "Exit waits behind the active save"
     );
     h.send(Msg::Document(DocumentMsg::Open(doc_b.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc_b.clone(),
         path: FieldPath::new("name"),
         value: "Dirty Tab".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Dock(crate::msg::DockMsg::CloseRequested(
         doc_b.panel_id(),
     )));
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_wait_visible_button(&mut h, "Don't Save"),
         "the dirty tab's close prompt is open"
@@ -1909,9 +1909,9 @@ fn r5_exit_waiting_runs_after_tab_close_prompt_answer() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "the held save finished while the tab close prompt is open"
@@ -1926,11 +1926,11 @@ fn r5_exit_waiting_runs_after_tab_close_prompt_answer() {
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("tab prompt Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     let deadline = Instant::now() + Duration::from_secs(5);
     while h.form_state(main_form).is_some() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         h.form_state(main_form),
@@ -1956,9 +1956,9 @@ fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_canceled() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "the held save finished while the tab close prompt is open"
@@ -1973,7 +1973,7 @@ fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_canceled() {
     );
     let cancel = r5_visible_button(&mut h, "Cancel").expect("tab prompt Cancel");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.form_state(main_form).is_some(),
         "Cancel keeps the app open"
@@ -1986,9 +1986,9 @@ fn r5_exit_waiting_is_dropped_when_tab_close_prompt_is_canceled() {
         hold: None,
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.form_state(main_form).is_some(),
         "a later save does not fire the canceled Exit"
@@ -2006,7 +2006,7 @@ fn r5_wait_visible_button(h: &mut Harness<App>, caption: &str) -> bool {
             return false;
         }
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
 }
 
@@ -2028,7 +2028,7 @@ fn r5_start_exit_save(label: &str) -> Option<R5ExitSaveFixture> {
         key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let edit = |h: &mut Harness<App>, value: &str| {
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -2036,7 +2036,7 @@ fn r5_start_exit_save(label: &str) -> Option<R5ExitSaveFixture> {
             value: value.to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "Saved First");
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2045,12 +2045,12 @@ fn r5_start_exit_save(label: &str) -> Option<R5ExitSaveFixture> {
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     let save = r5_visible_button(&mut h, "Save").expect("unsaved prompt Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     edit(&mut h, "Edited During Save");
     Some((h, temp, hooks, doc, hold))
 }
@@ -2068,7 +2068,7 @@ fn r5_start_save_then_edit_during(label: &str, full: bool) -> Option<R5ExitSaveF
         key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let edit = |h: &mut Harness<App>, value: &str| {
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -2076,7 +2076,7 @@ fn r5_start_save_then_edit_during(label: &str, full: bool) -> Option<R5ExitSaveF
             value: value.to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "Saved First");
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2085,9 +2085,9 @@ fn r5_start_save_then_edit_during(label: &str, full: bool) -> Option<R5ExitSaveF
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     edit(&mut h, "Edited During Save");
     Some((h, temp, hooks, doc, hold))
 }
@@ -2104,14 +2104,14 @@ fn r5_exit_dont_save_while_save_held_does_not_ask_again() {
     };
     let main_form = h.app().form;
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_wait_visible_button(&mut h, "Don't Save"),
         "Exit asks about the edit made during the save"
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().save_in_progress_for_test(),
         "the original save is still held"
@@ -2120,9 +2120,9 @@ fn r5_exit_dont_save_while_save_held_does_not_ask_again() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "the held save finished"
@@ -2146,21 +2146,21 @@ fn r5_close_project_dont_save_while_save_held_does_not_ask_again() {
         return;
     };
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_wait_visible_button(&mut h, "Don't Save"),
         "Close Project asks about the edit made during the save"
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "the held save finished"
@@ -2187,7 +2187,7 @@ fn r5_exit_queued_without_discard_still_asks_for_later_edits() {
         key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let edit = |h: &mut Harness<App>, value: &str| {
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -2195,7 +2195,7 @@ fn r5_exit_queued_without_discard_still_asks_for_later_edits() {
             value: value.to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "Saved First");
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2204,13 +2204,13 @@ fn r5_exit_queued_without_discard_still_asks_for_later_edits() {
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     // Exit without an unsaved-changes decision while the save still matches
     // the model; then make a new edit before the save finishes.
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_visible_button(&mut h, "Save").is_none(),
         "Exit waits for the active save without asking yet"
@@ -2223,7 +2223,7 @@ fn r5_exit_queued_without_discard_still_asks_for_later_edits() {
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.form_state(h.app().form), None);
     r5_assert_no_waiting_actions(&h);
 }
@@ -2263,14 +2263,14 @@ fn r5_failed_save_with_discard_waiting_keeps_app_open(label: &str, close_project
     } else {
         h.send(Msg::Menu(MenuMsg::Exit));
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_wait_visible_button(&mut h, "Don't Save"),
         "{label}: asks before discarding"
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().save_in_progress_for_test(),
         "{label}: the save is still held while the failure is set up"
@@ -2291,9 +2291,9 @@ fn r5_failed_save_with_discard_waiting_keeps_app_open(label: &str, close_project
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "{label}: the failing save finished"
@@ -2354,7 +2354,7 @@ fn r5_failed_save_with_discard_waiting_keeps_app_open(label: &str, close_project
     );
     let ok = h.find::<Button<Msg>>("OK").expect("message box OK");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("OK").is_none(),
         "{label}: the error message box closes"
@@ -2365,14 +2365,14 @@ fn r5_failed_save_with_discard_waiting_keeps_app_open(label: &str, close_project
     } else {
         h.send(Msg::Menu(MenuMsg::Exit));
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_wait_visible_button(&mut h, "Don't Save"),
         "{label}: the user can choose Don't Save again"
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "{label}: no save is running after the failed attempt"
@@ -2422,7 +2422,7 @@ fn r5_save_then_exit_rechecks_edits_made_during_save() {
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.form_state(main_form),
         None,
@@ -2444,7 +2444,7 @@ fn r5_save_then_close_project_rechecks_edits_made_during_save() {
         key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let edit = |h: &mut Harness<App>, value: &str| {
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -2452,7 +2452,7 @@ fn r5_save_then_close_project_rechecks_edits_made_during_save() {
             value: value.to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "Saved First");
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2461,12 +2461,12 @@ fn r5_save_then_close_project_rechecks_edits_made_during_save() {
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let save = r5_visible_button(&mut h, "Save").expect("unsaved prompt Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     edit(&mut h, "Edited During Save");
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     assert!(
@@ -2479,7 +2479,7 @@ fn r5_save_then_close_project_rechecks_edits_made_during_save() {
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.is_none(),
         "Don't Save continues closing the project without asking again"
@@ -2501,7 +2501,7 @@ fn r5_save_then_switch_rechecks_edits_made_during_save() {
     };
     let other = project_root(&h);
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let edit = |h: &mut Harness<App>, value: &str| {
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -2509,7 +2509,7 @@ fn r5_save_then_switch_rechecks_edits_made_during_save() {
             value: value.to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "Saved First");
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2518,12 +2518,12 @@ fn r5_save_then_switch_rechecks_edits_made_during_save() {
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::OpenRecent(other)));
-    let _ = h.render();
+    h.paint();
     let save = r5_visible_button(&mut h, "Save").expect("unsaved prompt Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     edit(&mut h, "Edited During Save");
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     assert!(
@@ -2532,7 +2532,7 @@ fn r5_save_then_switch_rechecks_edits_made_during_save() {
     );
     let dont = r5_visible_button(&mut h, "Don't Save").expect("Don't Save");
     h.click_widget(dont);
-    let _ = h.render();
+    h.paint();
     let pending_load = h.app().pending_load;
     let open_some = h.app().open.is_some();
     let status_handle = h.app().status;
@@ -2567,7 +2567,7 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
         key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let edit = |h: &mut Harness<App>, value: &str| {
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -2575,7 +2575,7 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
             value: value.to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "Saved First");
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2584,9 +2584,9 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     edit(&mut h, "Edited During Save");
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     wait_for_save_message(&mut h, "Project saved");
@@ -2620,9 +2620,9 @@ fn r5_edits_during_save_keep_document_and_title_markers_in_step() {
         hold: None,
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().open.as_ref().unwrap().project.is_dirty(),
         "project is clean after saving again"
@@ -2658,7 +2658,7 @@ fn r5_ctrl_z_while_save_is_held_stays_dirty_and_save_reloads_old_state() {
         key: key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let target = RecordRef::new("npcs", key.clone());
     let before = edit::value_at(&project, &target, &FieldPath::new("name")).unwrap();
     let Value::Str(old_name) = before.clone() else {
@@ -2671,25 +2671,25 @@ fn r5_ctrl_z_while_save_is_held_stays_dirty_and_save_reloads_old_state() {
         value: saved_name.clone(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let name_edit = match w2_editor(&h, &doc).fields.get(&FieldPath::new("name")) {
         Some(FieldBinding::Str { widget }) => *widget,
         other => panic!("name binding: {other:?}"),
     };
     h.focus_widget(name_edit);
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     // Undo while the save of the edited state is still held.
     h.press_key(InputKey::Char('z'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     {
         let open = h.app().open.as_ref().expect("project open");
         assert_eq!(
@@ -2710,9 +2710,9 @@ fn r5_ctrl_z_while_save_is_held_stays_dirty_and_save_reloads_old_state() {
         }
         assert!(Instant::now() < deadline, "background save timed out");
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     let panel = h
         .app()
         .documents
@@ -2764,9 +2764,9 @@ fn r5_ctrl_z_while_save_is_held_stays_dirty_and_save_reloads_old_state() {
         hold: None,
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("project open");
     assert!(
         !open.project.is_dirty(),
@@ -2827,21 +2827,21 @@ fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
         assert!(Instant::now() < deadline, "project A load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     let item_a = Key::new("item_a").unwrap();
     let doc = DocKey::Record {
         table: "items".to_owned(),
         key: item_a.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc.clone(),
         path: FieldPath::new("name"),
         value: "A edited before save".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let hold_after = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
@@ -2849,9 +2849,9 @@ fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
         hold: Some(hold.clone()),
         hold_after: Some(hold_after.clone()),
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     // Wait until A's file was written while the save completion is still held.
     let a_path = project_a.join("items/item_a.toml");
@@ -2865,7 +2865,7 @@ fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
     }
     // Switch to Project B, discarding the still-unsaved edit in the old window.
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
-    let _ = h.render();
+    h.paint();
     let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
     h.click_widget(dont);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -2877,13 +2877,13 @@ fn r5_project_replaced_during_save_is_not_touched_by_finish_save() {
     {
         assert!(Instant::now() < deadline, "Project B did not open");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
     hold_after.store(false, std::sync::atomic::Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     assert!(
         !h.app().save_in_progress_for_test(),
@@ -2923,30 +2923,30 @@ fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_repl
         key: item_a.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc.clone(),
         path: FieldPath::new("name"),
         value: "A edited before save".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     // Start the held save from the Exit prompt so Exit waits in active.after.
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     let save = r5_visible_button(&mut h, "Save").expect("exit prompt Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().save_in_progress_for_test());
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
-    let _ = h.render();
+    h.paint();
     let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
     h.click_widget(dont);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -2958,7 +2958,7 @@ fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_repl
     {
         assert!(Instant::now() < deadline, "Project B did not open");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
     let main_form = h.app().form;
     let old_item = project_a.join("items/item_a.toml");
@@ -2968,9 +2968,9 @@ fn r5_old_save_failure_is_reported_and_waiting_exit_continues_after_project_repl
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "the old save finished"
@@ -3019,26 +3019,26 @@ fn r5_old_save_failure_after_switch_shows_message_box() {
         key: item_a,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc,
         path: FieldPath::new("name"),
         value: "A edited before save".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().save_in_progress_for_test());
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
-    let _ = h.render();
+    h.paint();
     let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
     h.click_widget(dont);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -3050,7 +3050,7 @@ fn r5_old_save_failure_after_switch_shows_message_box() {
     {
         assert!(Instant::now() < deadline, "Project B did not open");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
     let old_item = project_a.join("items/item_a.toml");
     let old_items = project_a.join("items");
@@ -3059,9 +3059,9 @@ fn r5_old_save_failure_after_switch_shows_message_box() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "the old save finished"
@@ -3086,7 +3086,7 @@ fn r5_old_save_failure_after_switch_shows_message_box() {
     );
     let ok = h.find::<Button<Msg>>("OK").expect("message box OK");
     h.click_widget(ok);
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("Project B stays open");
     assert_eq!(open.path, project_b);
     r5_assert_no_waiting_actions(&h);
@@ -3115,28 +3115,28 @@ fn r5_other_waiting_actions_are_dropped_after_project_replacement() {
         key: item_a,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc,
         path: FieldPath::new("name"),
         value: "Saved Before Close".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let save = r5_visible_button(&mut h, "Save").expect("close prompt Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
-    let _ = h.render();
+    h.paint();
     let dont = r5_visible_button(&mut h, "Don't Save").expect("switch prompt Don't Save");
     h.click_widget(dont);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -3148,15 +3148,15 @@ fn r5_other_waiting_actions_are_dropped_after_project_replacement() {
     {
         assert!(Instant::now() < deadline, "Project B did not open");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().save_in_progress_for_test(),
         "the old save finished"
@@ -3203,7 +3203,7 @@ fn r5_start_switch_save_exit_then_edit(label: &str) -> Option<R5SwitchExitFixtur
         key: item_a,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let edit = |h: &mut Harness<App>, value: &str| {
         h.send(Msg::Editor(EditorMsg::Str {
             doc: doc.clone(),
@@ -3211,7 +3211,7 @@ fn r5_start_switch_save_exit_then_edit(label: &str) -> Option<R5SwitchExitFixtur
             value: value.to_owned(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
     };
     edit(&mut h, "Saved First");
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -3220,17 +3220,17 @@ fn r5_start_switch_save_exit_then_edit(label: &str) -> Option<R5SwitchExitFixtur
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     // Switch Project asks Save; save starts held with the Switch action waiting.
     h.send(Msg::Menu(MenuMsg::OpenRecent(project_b.clone())));
-    let _ = h.render();
+    h.paint();
     let save = r5_visible_button(&mut h, "Save").expect("switch prompt Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().save_in_progress_for_test());
     // Exit while the save still matches the model: queued behind Switch.
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_visible_button(&mut h, "Save").is_none(),
         "Exit waits for the active save without asking"
@@ -3275,7 +3275,7 @@ fn r5_waiting_switch_and_exit_show_one_question_and_cancel_drops_the_rest() {
             break;
         }
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     let headings = r5_visible_dialog_headings(&mut h);
     assert_eq!(
@@ -3285,7 +3285,7 @@ fn r5_waiting_switch_and_exit_show_one_question_and_cancel_drops_the_rest() {
     );
     let cancel = r5_visible_button(&mut h, "Cancel").expect("switch prompt Cancel");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_visible_dialog_headings(&mut h).is_empty(),
         "Cancel drops the waiting Exit instead of showing a second question"
@@ -3303,7 +3303,7 @@ fn r5_waiting_switch_and_exit_show_one_question_and_cancel_drops_the_rest() {
     );
     // The dropped Exit did not fire; asking to Exit now shows one normal prompt.
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(
         r5_visible_dialog_headings(&mut h)
             .iter()
@@ -3312,7 +3312,7 @@ fn r5_waiting_switch_and_exit_show_one_question_and_cancel_drops_the_rest() {
     );
     let cancel = r5_visible_button(&mut h, "Cancel").expect("Exit prompt Cancel");
     h.click_widget(cancel);
-    let _ = h.render();
+    h.paint();
     let _ = project_b;
     assert!(h.form_state(main_form).is_some());
     r5_assert_no_waiting_actions(&h);
@@ -3337,7 +3337,7 @@ fn r5_waiting_switch_and_exit_run_in_order_after_answers() {
             break;
         }
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     let headings = r5_visible_dialog_headings(&mut h);
     assert_eq!(
@@ -3350,7 +3350,7 @@ fn r5_waiting_switch_and_exit_run_in_order_after_answers() {
     let deadline = Instant::now() + Duration::from_secs(15);
     while h.form_state(main_form).is_some() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         h.form_state(main_form),
@@ -3380,37 +3380,37 @@ fn r5_two_waiting_close_actions_are_kept_in_order() {
         key,
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc.clone(),
         path: FieldPath::new("name"),
         value: "Saved Before Close".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     let main_form = h.app().form;
     // Close Project then Exit while the save is still running: both wait, in order.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     let save = r5_visible_button(&mut h, "Save").expect("close prompt Save");
     h.click_widget(save);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     hold.store(false, std::sync::atomic::Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.app().save_in_progress_for_test() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.form_state(main_form),
         None,
@@ -3447,7 +3447,7 @@ fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
         key: key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
+    h.paint();
     let name_edit = match w2_editor(&h, &doc).fields.get(&FieldPath::new("name")) {
         Some(FieldBinding::Str { widget }) => *widget,
         other => panic!("name binding: {other:?}"),
@@ -3459,14 +3459,14 @@ fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
         value: "Background Saved".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let hold = std::sync::Arc::new(AtomicBool::new(true));
     h.send(Msg::Work(WorkMsg::SetAsyncSaveForTest {
         enabled: true,
         hold: Some(hold.clone()),
         hold_after: None,
     }));
-    let _ = h.render();
+    h.paint();
     let status = h.app().status;
     let message = |h: &mut Harness<App>| {
         h.ui()[status]
@@ -3479,7 +3479,7 @@ fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
     assert!(!before.contains("Background Saved"));
 
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         message(&mut h),
         "Saving...",
@@ -3493,7 +3493,7 @@ fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
     );
     let main_form = h.app().form;
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.form_state(main_form).is_some(),
         "exit waits while the save is still flushing"
@@ -3503,7 +3503,7 @@ fn r5_saving_shows_saving_and_exit_waits_for_background_flush() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.form_state(main_form).is_some() && Instant::now() < deadline {
         let _ = h.wait_for_message(Duration::from_millis(20));
-        let _ = h.render();
+        h.paint();
     }
     assert_eq!(
         h.form_state(main_form),
@@ -3538,7 +3538,7 @@ fn perf_idle_requests_no_redraw_or_timers() {
     }
     // Let the open-time validation debounce and first frame settle.
     h.run_timers_after(Duration::from_millis(500));
-    h.render();
+    h.paint();
     assert!(
         h.app().documents.is_empty(),
         "no map or other document visible"
@@ -3547,7 +3547,7 @@ fn perf_idle_requests_no_redraw_or_timers() {
     let before = h.app().handled_messages;
     for _ in 0..2 {
         h.run_timers_after(Duration::from_secs(5));
-        h.render();
+        h.paint();
     }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     let after = h.app().handled_messages;
@@ -3580,7 +3580,7 @@ fn m11_final_problems_selection_highlight_when_unfocused_and_focused() {
     let list = h.app().problems_list;
     let panel = h.app().problems_panel;
     h.ui().activate_panel(panel);
-    let _ = h.render();
+    h.paint();
     assert!(!h.ui()[list].is_empty(), "Problems has rows to select");
     let rect = h.widget_rect(list).expect("Problems list visible");
     let scheme = h.ui().scheme().clone();
@@ -3660,7 +3660,7 @@ fn ux_shell_review_layouts_and_screenshots() {
         let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
         let form = h.app().form;
         h.ui().set_form_size(form, width, height);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-shell-welcome-{width}.png"));
         assert!(h.app().welcome_panel.is_some());
         drop(h);
@@ -3681,27 +3681,27 @@ fn ux_shell_review_layouts_and_screenshots() {
         }
         let form = h.app().form;
         h.ui().set_form_size(form, width, height);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-shell-empty-{width}.png"));
         assert!(h.app().empty_panel.is_some(), "empty workspace placeholder");
         if width == 1024 {
             h.send(Msg::Help(HelpMsg::About));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             save_app_screenshot(&mut h, "ux-shell-about-1024.png");
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             assert!(
                 h.find::<Button<Msg>>("OK").is_none(),
                 "About closes with Esc"
             );
             h.send(Msg::Help(HelpMsg::Help));
-            let _ = h.render();
-            let _ = h.render();
+            h.paint();
+            h.paint();
             save_app_screenshot(&mut h, "ux-shell-help-1024.png");
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             assert!(
                 h.find::<Button<Msg>>("Close").is_none(),
                 "Help closes with Esc"
@@ -3720,8 +3720,8 @@ fn ux_shell_review_layouts_and_screenshots() {
         // Open a record editor: the document area gets the bulk of the height.
         let doc = m47_v1_open_record(&mut h, "items", &item_key);
         w2_settle_thumbs(&mut h);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-shell-editor-{width}.png"));
         let editor_root = h
             .app()
@@ -3741,11 +3741,11 @@ fn ux_shell_review_layouts_and_screenshots() {
         // Problems panel with grouped duplicates and plain messages.
         let problems_panel = h.app().problems_panel;
         h.ui().activate_panel(problems_panel);
-        let _ = h.render();
+        h.paint();
         let list = h.app().problems_list;
         let count = h.ui()[list].len();
         h.ui()[list].select(Some(0));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("ux-shell-problems-{width}.png"));
         let view = h.app().problem_state.view.clone();
         let raw = h.app().problem_state.all().len();
@@ -3762,7 +3762,7 @@ fn ux_shell_review_layouts_and_screenshots() {
             // Problems height when the bottom dock returns to Problems.
             let bottom_before = h.ui().dock_layout(dock).expect("layout").sizes.bottom;
             h.press_key(InputKey::Char('f'), command_modifiers());
-            let _ = h.render();
+            h.paint();
             h.run_timers();
             h.type_text("wraith");
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -3773,7 +3773,7 @@ fn ux_shell_review_layouts_and_screenshots() {
                 assert!(Instant::now() < deadline, "find search timed out");
                 h.run_timers();
             }
-            let _ = h.render();
+            h.paint();
             let find_list = h.app().find.widgets.list;
             let rows = h.ui()[find_list].len();
             assert!(rows > 0, "wraith results appear");
@@ -3791,7 +3791,7 @@ fn ux_shell_review_layouts_and_screenshots() {
             )));
             let problems_panel = h.app().problems_panel;
             h.ui().activate_panel(problems_panel);
-            let _ = h.render();
+            h.paint();
             assert_eq!(
                 h.ui().dock_layout(dock).expect("layout").sizes.bottom,
                 bottom_before,
@@ -3885,7 +3885,7 @@ fn r5_problems_one_row_per_map_leading_messages_and_status_full_text() {
     let raw_row = view[raw_index].clone();
     h.ui()[list].select(Some(raw_index));
     h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
-    let _ = h.render();
+    h.paint();
     let status = status_message_text(&mut h);
     let expected = format!("{} \u{2014} {}", raw_row.location, raw_row.message);
     assert_eq!(
@@ -3913,7 +3913,7 @@ fn ux_shell_problems_grouping_plain_messages_and_navigation() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     let view = h.app().problem_state.view.clone();
     let raw = h.app().problem_state.all().to_vec();
     assert_eq!(
@@ -4015,7 +4015,7 @@ fn ux_shell_problems_grouping_plain_messages_and_navigation() {
         panic!("grouped warp problem has a map location");
     };
     h.send(Msg::Problems(ProblemsMsg::Activate(grouped_index)));
-    let _ = h.render();
+    h.paint();
     let document = h
         .app()
         .documents
@@ -4059,7 +4059,7 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().welcome_panel.is_some());
 
     // The three start actions exist, are enabled and carry icons.
@@ -4116,7 +4116,7 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
         .find(|link| h.ui()[*link].caption() == "Remove")
         .expect("missing recent has a Remove link");
     h.click_widget(remove_link);
-    let _ = h.render();
+    h.paint();
     let loaded = Settings::load();
     assert!(
         !loaded
@@ -4149,7 +4149,7 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
         assert!(Instant::now() < deadline, "project did not open");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     assert!(h.app().welcome_panel.is_none());
     assert!(
         h.app().empty_panel.is_some(),
@@ -4293,12 +4293,12 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
 
     // About has the app icon, version, description, licence and credits.
     h.send(Msg::Help(HelpMsg::About));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let labels: Vec<String> = h
         .widgets::<Label>()
         .iter()
@@ -4322,12 +4322,12 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     assert!(labels.iter().any(|text| text.contains("Endless Online")));
     assert!(h.find::<Button<Msg>>("OK").is_some());
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.find::<Button<Msg>>("OK").is_none(), "Esc closes About");
 
     // F1 opens the Help summary; Esc closes it.
     h.press_key(InputKey::F(1), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let labels: Vec<String> = h
         .widgets::<Label>()
         .iter()
@@ -4337,7 +4337,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     assert!(labels.iter().any(|text| text.contains("Ctrl+Tab")));
     assert!(h.find::<Button<Msg>>("Close").is_some());
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.find::<Button<Msg>>("Close").is_none(), "Esc closes Help");
 
     // Ctrl+Shift+S saves the project (File > Save All).
@@ -4348,14 +4348,14 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
         .and_then(|items| items.keys().next().cloned())
         .expect("an item");
     let doc = m47_v1_open_record(&mut h, "items", &item_key);
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc.clone(),
         path: FieldPath::new("name"),
         value: "Gold UX".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let form = h.app().form;
     let caption = h.ui().form_caption(form).expect("caption").to_owned();
     assert!(
@@ -4364,8 +4364,8 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     );
     // Closing the project with unsaved edits asks first; Cancel keeps everything.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("&Save")
             .or_else(|| h.find::<Button<Msg>>("Save"))
@@ -4373,11 +4373,11 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
         "closing a dirty project asks whether to save"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_some(), "Cancel keeps the project open");
     assert!(h.app().documents.iter().any(|open| open.key == doc));
     h.press_key(InputKey::Char('s'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let caption = h.ui().form_caption(form).expect("caption").to_owned();
     assert!(
         !caption.ends_with(" *"),
@@ -4390,7 +4390,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
         value: "Gold UX 2".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui().form_caption(form).expect("caption").ends_with(" *"),
         "second edit dirties the title again"
@@ -4402,7 +4402,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
             ..Modifiers::CTRL
         },
     );
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.ui().form_caption(form).expect("caption").ends_with(" *"),
         "Ctrl+Shift+S saves all"
@@ -4418,7 +4418,7 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
 
     // Ctrl+W closes the active document and brings the placeholder back.
     h.press_key(InputKey::Char('w'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().documents.is_empty(),
         "Ctrl+W closes the active document"
@@ -4447,29 +4447,29 @@ fn ux_shell_about_help_shortcuts_and_dirty_caption() {
     );
     m47_v1_close_menus(&mut h);
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Char('w'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(h.app().documents.is_empty());
 
     // With no project open, Ctrl+O and Ctrl+N open their dialogs.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_none());
     h.press_key(InputKey::Char('o'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open_dialog, "Ctrl+O opens Open Project");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().open_dialog);
     h.press_key(InputKey::Char('n'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().new_project_dialog.is_some(),
         "Ctrl+N opens New Project when no project is open"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -4494,12 +4494,12 @@ fn ux_shell_header_strips_use_plain_language() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
 
     // Client strings: plain details, no "encoding plain · trailing newline".
     let strings_key = DocKey::Text("strings/dat001.toml".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(strings_key.clone())));
-    let _ = h.render();
+    h.paint();
     let info = h
         .app()
         .documents
@@ -4530,7 +4530,7 @@ fn ux_shell_header_strips_use_plain_language() {
         .expect("a help page");
     let help_key = DocKey::Text(help_file);
     h.send(Msg::Document(DocumentMsg::Open(help_key.clone())));
-    let _ = h.render();
+    h.paint();
     let (help_title, help_info) = h
         .app()
         .documents
@@ -4555,7 +4555,7 @@ fn ux_shell_header_strips_use_plain_language() {
     if let Some(key) = project.quests.keys().next().cloned() {
         let doc_key = DocKey::Quest(key);
         h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
-        let _ = h.render();
+        h.paint();
         let (quest_title, quest_edit, quest_dialect) = h
             .app()
             .documents
@@ -4606,9 +4606,9 @@ fn fb5_wait_project(h: &mut Harness<App>, path: &Path) {
     {
         assert!(Instant::now() < deadline, "project did not finish loading");
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
     }
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -4631,7 +4631,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
     let tree = h.app().project_tree;
     let items_root = h.ui()[tree].find("table:items").expect("Items section");
     h.send(Msg::Tree(TreeMsg::Expand(items_root)));
-    let _ = h.render();
+    h.paint();
     let tree = h.app().project_tree;
     let items_root = h.ui()[tree].find("table:items").expect("Items section");
     let children = h.ui()[tree]
@@ -4661,7 +4661,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
     // A single click opens a preview tab (italic title and preview flag).
     let point1 = fb5_tree_record_point(&mut h, &node_keys[0]);
     h.click(point1);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().documents.len(), 1);
     assert_eq!(h.app().documents[0].key, doc1);
     assert!(h.app().documents[0].preview, "single click opens a preview");
@@ -4675,7 +4675,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
     // A single click on another record replaces the preview: at most one preview tab.
     let point2 = fb5_tree_record_point(&mut h, &node_keys[1]);
     h.click(point2);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().documents.len(), 1);
     assert_eq!(h.app().documents[0].key, doc2);
     assert!(h.app().documents[0].preview);
@@ -4687,7 +4687,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
 
     // Double-clicking a Project tree row opens/promotes it as a persistent tab.
     h.double_click(point1);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().documents.len(), 1);
     assert_eq!(h.app().documents[0].key, doc1);
     assert!(!h.app().documents[0].preview, "double click persists");
@@ -4697,7 +4697,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
 
     // A preview opens beside the persistent tab...
     h.click(point2);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().documents.len(), 2);
     let preview_doc = h
         .app()
@@ -4716,7 +4716,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
         host_rect.y + tab.y + tab.height / 2,
     );
     h.double_click(tab_title);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().documents.iter().all(|document| !document.preview),
         "double-clicking the preview tab title promotes it"
@@ -4726,7 +4726,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
     // A new preview opens beside persistent tabs, but is not saved in the workspace.
     let point3 = fb5_tree_record_point(&mut h, &node_keys[2]);
     h.click(point3);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().documents.len(), 3);
     let doc3_state = h
         .app()
@@ -4738,7 +4738,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
     let id3 = doc3.panel_id();
 
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     assert!(h.app().open.is_none());
     let saved = Settings::load();
     let workspace = saved.workspace_for(&Settings::project_key(&project_dir));
@@ -4770,11 +4770,11 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
     let tree = h.app().project_tree;
     if let Some(items) = h.ui()[tree].find("table:items") {
         h.send(Msg::Tree(TreeMsg::Expand(items)));
-        let _ = h.render();
+        h.paint();
     }
     let point3 = fb5_tree_record_point(&mut h, &node_keys[2]);
     h.click(point3);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().documents.len(), 3);
     assert!(
         h.app()
@@ -4789,7 +4789,7 @@ fn preview_tabs_replace_promote_on_double_click_and_edit_persist() {
         value: "Edited Preview Item".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     let edited = h
         .app()
         .documents
@@ -4828,7 +4828,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
     // Ctrl+P opens the unified picker in palette mode: commands first plus
     // records, maps, files, schemas and settings.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(h.app().search_state.open, "Ctrl+P opens the picker");
     let picker = h.app().search_state.pick;
     assert!(h.ui()[picker].is_open(), "the pick list popup is open");
@@ -4903,23 +4903,23 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
         "first command row is selected: {first}"
     );
     h.press_key(InputKey::Down, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let second = h.ui()[picker].selected().expect("second command row");
     assert_ne!(second, first);
     h.press_key(InputKey::Up, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[picker].selected(), Some(first));
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().search_state.open);
     assert!(!h.ui()[picker].is_open());
     assert!(h.app().documents.is_empty());
 
     // Filtering "add shop" ranks Add Shop first; Enter runs it and creates a shop.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.type_text("add shop");
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.app().search_state.filter, "add shop");
     assert_eq!(h.ui()[picker].filter(), "add shop");
     let shown = h.app().search_state.shown.clone();
@@ -4936,7 +4936,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
     );
     save_app_screenshot(&mut h, "fb5-shell-command-palette.png");
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().search_state.open);
     assert!(!h.ui()[picker].is_open());
 
@@ -4970,7 +4970,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
 
     // Reopening with an empty query puts the recently used command first.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let first = h.ui()[picker].selected().expect("a recent row is selected");
     let recent_entry = h
         .app()
@@ -4998,7 +4998,7 @@ fn w4_wait_project(h: &mut Harness<App>) {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -5011,13 +5011,13 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     };
     let filter = h.app().tree.filter_edit();
     h.ui().focus(filter);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(filter));
 
     // Ctrl+P opens palette mode: commands first plus every other searchable kind.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert!(h.app().search_state.open, "Ctrl+P opens the unified picker");
     assert_eq!(
         h.app().search_state.mode,
@@ -5104,7 +5104,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
         ));
     }
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().search_state.open);
     assert!(
         h.has_focus(filter),
@@ -5113,9 +5113,9 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
 
     // A leading > keeps only commands.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.type_text(">add");
-    let _ = h.render();
+    h.paint();
     assert!(!h.app().search_state.shown.is_empty());
     assert!(
         h.app().search_state.shown.iter().all(|&index| matches!(
@@ -5132,11 +5132,11 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
             .any(|&index| { h.app().search_state.entries[index].text == "Add Shop" })
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Ctrl+, opens record/map-first navigate mode; both share the same picker.
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app().search_state.mode,
         crate::shell::search::SearchMode::Navigate
@@ -5163,7 +5163,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
         "records and maps come before commands in Go to"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.has_focus(filter));
 
     // Pick a uniquely named item, then its recent entry is first on an empty query.
@@ -5188,9 +5188,9 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     };
     let (item_name, item_doc) = item;
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     h.type_text(&item_name);
-    let _ = h.render();
+    h.paint();
     let selected_row = h.ui()[pick].selected().expect("a selected result");
     let selected_index = h
         .app()
@@ -5203,7 +5203,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
         "typing a unique name selects that item"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app()
             .documents
@@ -5214,9 +5214,9 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
     // With a record editor active and its first text field focused (selected),
     // Cut is available rather than a map-only stub.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     h.type_text("cut");
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().search_state.shown.iter().any(|&index| {
             matches!(
@@ -5227,9 +5227,9 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
         "Cut is available in a record text field"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     let first_row = h.ui()[pick].selected().expect("a selected recent entry");
     let first_entry = h
         .app()
@@ -5246,7 +5246,7 @@ fn w4_unified_search_covers_all_kinds_modes_and_restores_focus() {
         Some(crate::shell::search::SearchRow::Heading(title)) if title == "Recent"
     ));
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Reference picker popup also has an accessible name and Esc restores focus.
     let ref_pick = h.app().ref_ui.picker.pick_list();
@@ -5302,8 +5302,8 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         value: new_item_name.clone(),
         coalesce: false,
     }));
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     assert_eq!(
         h.ui()[npc_grid].cell(0, 0),
         new_item_name,
@@ -5331,7 +5331,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
             .is_none()
     {
         h.send(Msg::Tree(TreeMsg::Expand(node)));
-        let _ = h.render();
+        h.paint();
     }
     let item_node = h.ui()[tree]
         .find(&format!("record:items:{}", item_key.as_str()))
@@ -5343,9 +5343,9 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
 
     // Go to sees the new name and not the old one.
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     h.type_text(&new_item_name);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().search_state.shown.iter().any(|&index| {
             let entry = &h.app().search_state.entries[index];
@@ -5354,11 +5354,11 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         "Go to refresh shows the renamed item"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Char(','), Modifiers::CTRL);
-    let _ = h.render();
+    h.paint();
     h.type_text(&old_item_name);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().search_state.shown.iter().all(|&index| {
             let entry = &h.app().search_state.entries[index];
@@ -5367,7 +5367,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         "Go to no longer lists the stale name"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Problems follow a renamed record that owns a finding.
     let problem_record = {
@@ -5402,9 +5402,9 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
             value: new_label.clone(),
             coalesce: false,
         }));
-        let _ = h.render();
+        h.paint();
         h.run_timers_after(Duration::from_millis(300));
-        let _ = h.render();
+        h.paint();
         assert!(
             h.app()
                 .problem_state
@@ -5438,7 +5438,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
                 .flat_map(|shops| shops.keys().map(|key| key.as_str().to_owned()))
                 .collect();
             h.send(Msg::Menu(MenuMsg::AddRecord("shops".to_owned())));
-            let _ = h.render();
+            h.paint();
             let open = h.app().open.as_ref().expect("project open");
             let added = open
                 .project
@@ -5457,14 +5457,14 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
                 "the new record opens"
             );
             h.press_key(InputKey::Char('p'), command_modifiers());
-            let _ = h.render();
+            h.paint();
             let created_name = crate::display::record_name(
                 &h.app().open.as_ref().expect("project open").project,
                 "shops",
                 &added,
             );
             h.type_text(&created_name);
-            let _ = h.render();
+            h.paint();
             assert!(
                 h.app().search_state.shown.iter().any(|&index| {
                     h.app().search_state.entries[index].doc.as_ref() == Some(&doc)
@@ -5472,7 +5472,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
                 "search lists the created record"
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
-            let _ = h.render();
+            h.paint();
             added
         };
     let delete_node = format!("record:shops:{}", shop_key.as_str());
@@ -5480,7 +5480,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         action: TreeAction::Delete,
         node_key: delete_node,
     }));
-    let _ = h.render();
+    h.paint();
     let dialog_form = h
         .app()
         .delete_dialog
@@ -5489,7 +5489,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         .form;
     h.ui().close(dialog_form);
     h.send(Msg::Tree(TreeMsg::DeleteResult(bevel::ModalResult::Ok)));
-    let _ = h.render();
+    h.paint();
     h.run_timers_after(Duration::from_millis(300));
     let deleted_doc = DocKey::Record {
         table: "shops".to_owned(),
@@ -5515,10 +5515,10 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         "the deleted record's tab closes"
     );
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     let deleted_name = crate::display::record_name(&project, "shops", &shop_key);
     h.type_text(&deleted_name);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().search_state.shown.iter().all(|&index| {
             h.app().search_state.entries[index].doc.as_ref() != Some(&deleted_doc)
@@ -5526,7 +5526,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         "search no longer lists the deleted record"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 #[test]
@@ -5539,7 +5539,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     };
     let problems_panel = h.app().problems_panel;
     h.ui().activate_panel(problems_panel);
-    let _ = h.render();
+    h.paint();
     let list = h.app().problems_list;
     let original_rows = h.ui()[list].len();
     assert!(original_rows > 0, "the test project has problems");
@@ -5549,14 +5549,14 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
 
     // Keyboard: arrows move selection, Enter opens the selected problem.
     h.ui().focus(list);
-    let _ = h.render();
+    h.paint();
     h.press_key(InputKey::Down, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let first = h.ui()[list]
         .selection()
         .expect("Down selects a problem row");
     h.press_key(InputKey::Down, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let second = h.ui()[list].selection().expect("second row selected");
     assert_ne!(first, second, "arrows move the Problems selection");
     assert!(
@@ -5564,7 +5564,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
         "selection alone does not open a document"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().documents.is_empty(),
         "Enter opens the selected problem's location"
@@ -5572,11 +5572,11 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
 
     // Rule/category filter.
     h.send(Msg::Problems(ProblemsMsg::ClearFilters));
-    let _ = h.render();
+    h.paint();
     let combo = h.app().problem_state.rule_combo;
     let first_rule = h.app().problem_state.rule_categories[0].clone();
     h.send(Msg::Problems(ProblemsMsg::SetRuleFilter(Some(1))));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[combo].selection(), Some(1));
     assert_eq!(h.ui()[combo].text(), first_rule);
     assert!(!h.app().problem_state.view.is_empty());
@@ -5589,7 +5589,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
         "rule filter keeps only {first_rule:?}"
     );
     h.send(Msg::Problems(ProblemsMsg::ClearFilters));
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[combo].selection(), Some(0));
     assert_eq!(h.ui()[list].len(), original_rows);
 
@@ -5597,7 +5597,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     for severity in [Severity::Error, Severity::Warning, Severity::Info] {
         h.send(Msg::Problems(ProblemsMsg::SetSeverity(severity, false)));
     }
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui()[list].len(), 0);
     let empty = h.app().problem_state.empty_label;
     let clear = h.app().problem_state.clear_link;
@@ -5605,7 +5605,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     assert_eq!(h.ui()[empty].caption(), "All severities hidden");
     assert!(h.ui()[clear].is_visible());
     h.send(Msg::Problems(ProblemsMsg::ClearFilters));
-    let _ = h.render();
+    h.paint();
     assert!(!h.ui()[empty].is_visible());
     assert!(!h.ui()[clear].is_visible());
     assert_eq!(h.ui()[list].len(), original_rows);
@@ -5625,7 +5625,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     let problems_panel = h.app().problems_panel;
     h.ui().set_panel_auto_hidden(problems_panel, false);
     h.ui().activate_panel(problems_panel);
-    let _ = h.render();
+    h.paint();
     let dock_host = h.app().dock;
     let active_probs = h.ui()[dock_host].is_panel_active(crate::shell::dock::PROBLEMS_ID);
     assert_eq!(active_probs, Some(true), "Problems is active again");
@@ -5633,29 +5633,29 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     // Enter above opened a map, which collapses the bottom dock; bring
     // Problems back the way a user would before using its buttons.
     h.ui().activate_panel(problems_panel);
-    let _ = h.render();
+    h.paint();
     h.ui().focus(places);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui()[places].is_enabled(),
         "Go to Place enables for a grouped row"
     );
     assert!(h.has_focus(places));
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.ui().has_popup(),
         "Go to Place opens the keyboard place menu"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // The row context menu numbers the same places from 1, matching the button menu.
     h.send(Msg::Problems(ProblemsMsg::ContextMenu {
         row: grouped,
         point: Point::new(8, 8),
     }));
-    let _ = h.render();
+    h.paint();
     let context_items: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -5667,10 +5667,10 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
         .unwrap_or_else(|| panic!("context menu has a place submenu: {context_items:?}"));
     for _ in 0..=place_submenu {
         h.press_key(InputKey::Down, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     }
     h.press_key(InputKey::Right, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let place_items: Vec<String> = h
         .menu_items()
         .into_iter()
@@ -5687,7 +5687,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
         "context menu places have no 0 index: {place_items:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // A project with no findings shows "No problems found".
     let empty_temp = TempDir::new("w4-problems-empty");
@@ -5704,7 +5704,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     if h.app().problem_state.all().is_empty() {
         let panel = h.app().problems_panel;
         h.ui().activate_panel(panel);
-        let _ = h.render();
+        h.paint();
         let empty = h.app().problem_state.empty_label;
         assert!(h.ui()[empty].is_visible());
         assert_eq!(h.ui()[empty].caption(), "No problems found");
@@ -5735,30 +5735,30 @@ fn w4_search_and_problems_screenshots_both_sizes() {
         w4_wait_project(&mut h);
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         h.press_key(InputKey::Char('p'), command_modifiers());
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w4-search-palette-empty-{width}.png"));
         h.type_text("wraith");
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w4-search-palette-mixed-{width}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         let problems_panel = h.app().problems_panel;
         h.ui().activate_panel(problems_panel);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w4-search-problems-filled-{width}.png"));
         for severity in [Severity::Error, Severity::Warning, Severity::Info] {
             h.send(Msg::Problems(ProblemsMsg::SetSeverity(severity, false)));
         }
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("w4-search-problems-empty-{width}.png"));
     }
 }
@@ -5770,11 +5770,11 @@ fn w4_palette_hides_unavailable_commands_without_a_project() {
     fs::create_dir_all(&config).expect("create config dir");
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let previous_focus = h.ui().focused();
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().search_state.open,
         "the palette opens without a project"
@@ -5821,27 +5821,27 @@ fn w4_palette_hides_unavailable_commands_without_a_project() {
         );
     }
     h.type_text("save");
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().search_state.shown.is_empty(),
         "searching for an unavailable command returns no row to run"
     );
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.is_none(),
         "Enter never runs a hidden command stub"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert_eq!(h.ui().focused(), previous_focus, "Esc restores focus");
 
     // Clicking away closes the popup and also restores the prior control.
     h.press_key(InputKey::Char('p'), command_modifiers());
-    let _ = h.render();
+    h.paint();
     assert!(h.app().search_state.open);
     h.click(Point::new(900, 700));
-    let _ = h.render();
+    h.paint();
     assert!(
         !h.app().search_state.open,
         "clicking away closes the palette"
@@ -5881,7 +5881,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
     };
     let name_edit = {
         h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-        let _ = h.render();
+        h.paint();
         let document = h
             .app()
             .documents
@@ -5909,7 +5909,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
         doc: item_doc.clone(),
         path: FieldPath::new("class_requirement"),
     }));
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     assert_eq!(
         h.ui()[dock].active_document_id(),
@@ -5926,7 +5926,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
 
     // Alt+Left returns to the item and restores the focused field; Alt+Right returns.
     h.press_key(InputKey::Left, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(item_doc.panel_id().as_str()),
@@ -5937,7 +5937,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
         "Back restores the record field that was focused"
     );
     h.press_key(InputKey::Right, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(class_doc.panel_id().as_str()),
@@ -5946,13 +5946,13 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
 
     // The main toolbar arrows use the same shared history.
     click_toolbar_button(&mut h, crate::shell::toolbar::BACK);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(item_doc.panel_id().as_str())
     );
     click_toolbar_button(&mut h, crate::shell::toolbar::FORWARD);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(class_doc.panel_id().as_str())
@@ -5973,7 +5973,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
     ));
     h.mouse_button(MouseButton::Back, true);
     h.mouse_button(MouseButton::Back, false);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(item_doc.panel_id().as_str()),
@@ -5981,7 +5981,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
     );
     h.mouse_button(MouseButton::Forward, true);
     h.mouse_button(MouseButton::Forward, false);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(class_doc.panel_id().as_str()),
@@ -5997,7 +5997,7 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
         .expect("a quest in the test project");
     let quest_doc = DocKey::Quest(quest_key);
     h.send(Msg::Document(DocumentMsg::Open(quest_doc.clone())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(quest_doc.panel_id().as_str())
@@ -6010,20 +6010,20 @@ fn w6_navigation_history_records_quests_maps_keys_mouse_and_toolbar() {
         .expect("a map in the test project");
     let map_doc = DocKey::Map(map_key);
     h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(map_doc.panel_id().as_str())
     );
     h.press_key(InputKey::Left, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(quest_doc.panel_id().as_str()),
         "Back from a map returns to the quest location"
     );
     h.press_key(InputKey::Right, Modifiers::ALT);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(map_doc.panel_id().as_str()),
@@ -6087,13 +6087,13 @@ fn r2_find_search_best_matches_words_exact_name_and_loose_commands_last() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
 
     let query = |h: &mut Harness<App>, text: &str| -> Vec<String> {
         h.press_key(InputKey::Char('p'), command_modifiers());
-        let _ = h.render();
+        h.paint();
         h.type_text(text);
-        let _ = h.render();
+        h.paint();
         let state = &h.app().search_state;
         let titles: Vec<String> = state
             .shown
@@ -6122,7 +6122,7 @@ fn r2_find_search_best_matches_words_exact_name_and_loose_commands_last() {
         "every word must match: {titles:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // An exact name always comes first, even in palette mode where commands are first.
     let titles = query(&mut h, "open");
@@ -6132,7 +6132,7 @@ fn r2_find_search_best_matches_words_exact_name_and_loose_commands_last() {
         "exact name comes first: {titles:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     // Loose command matches come after direct matches.
     let titles = query(&mut h, "openf");
@@ -6189,9 +6189,9 @@ fn r2_find_start_reopens_last_project_with_map_position() {
             assert!(Instant::now() < deadline, "startup load timed out");
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
-        let _ = h.render();
+        h.paint();
         let doc = m47_v1_open_map(&mut h, &map_key);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Map(MapMsg::SetZoom {
             doc: doc.clone(),
             zoom: 200,
@@ -6200,13 +6200,13 @@ fn r2_find_start_reopens_last_project_with_map_position() {
             doc: doc.clone(),
             tile: Some((7, 9)),
         }));
-        let _ = h.render();
+        h.paint();
         let index = doc_index(&h, &doc);
         let map_state = h.app().documents[index].map.as_ref().expect("map document");
         assert_eq!(map_state.zoom, 200);
         assert_eq!(map_state.center, (7, 9));
         h.send(Msg::Menu(MenuMsg::CloseProject));
-        let _ = h.render();
+        h.paint();
         assert!(h.app().open.is_none(), "project closed");
         let saved = Settings::load();
         let workspace = saved.workspace_for(&Settings::project_key(&project_dir));
@@ -6226,7 +6226,7 @@ fn r2_find_start_reopens_last_project_with_map_position() {
         assert!(Instant::now() < deadline, "auto-open load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     let reopened = h
         .app()
         .documents
@@ -6272,7 +6272,7 @@ fn r2_find_failed_auto_open_falls_back_to_welcome_without_retry() {
         .count();
     assert_eq!(attempts, 1, "the failed project is not opened again");
     h.run_timers();
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.app()
             .output_lines
@@ -6376,7 +6376,7 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
         );
     }
     click_toolbar_button(&mut h, crate::shell::toolbar::SEARCH);
-    let _ = h.render();
+    h.paint();
     let dock = h.app().dock;
     assert_eq!(
         h.ui()[dock].is_panel_active(crate::shell::dock::FIND_ID),
@@ -6390,21 +6390,21 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
     );
 
     h.press_key(InputKey::F(7), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.app().build_dialog.is_some(), "F7 opens Build");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 
     let output_panel = h.app().output_panel;
     let problems_panel = h.app().problems_panel;
     h.ui().activate_panel(output_panel);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].is_panel_active(crate::shell::dock::PROBLEMS_ID),
         Some(false)
     );
     h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].is_panel_active(crate::shell::dock::PROBLEMS_ID),
         Some(true),
@@ -6416,7 +6416,7 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
         "the first View toggle does not close it"
     );
     h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[dock].is_panel_closed(crate::shell::dock::PROBLEMS_ID),
         Some(true),
@@ -6432,14 +6432,14 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
     let tree = h.app().project_tree;
     h.ui().focus(tree);
     h.press_key(InputKey::F(8), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let first = h.ui()[list].selection().expect("F8 selects a problem");
     h.press_key(InputKey::F(8), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     let second = h.ui()[list].selection().expect("F8 advances");
     assert_ne!(first, second, "F8 moves to the next problem");
     h.press_key(InputKey::F(8), Modifiers::SHIFT);
-    let _ = h.render();
+    h.paint();
     assert_eq!(
         h.ui()[list].selection(),
         Some(first),
@@ -6484,7 +6484,7 @@ fn r2_find_validation_reruns_after_stale_edit() {
     }));
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let _ = h.render();
+        h.paint();
         let message = h.ui()[status].text(0).unwrap_or("").to_owned();
         if message.starts_with("Validated project:") {
             break;
@@ -6536,18 +6536,18 @@ fn r2_find_review_screenshots_both_sizes() {
         w4_wait_project(&mut h);
         let form = h.app().form;
         h.ui().set_form_size(form, width as i32, height as i32);
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         let doc1 = m47_v1_open_record(&mut h, "items", &item_keys[0]);
         let doc2 = m47_v1_open_record(&mut h, "items", &item_keys[1]);
-        let _ = h.render();
+        h.paint();
 
         // Expanded tree with duplicate detail and Ctrl multi-selection.
         let tree = h.app().project_tree;
         let items_node = h.ui()[tree].find("table:items").expect("Items node");
         h.send(Msg::Tree(TreeMsg::Expand(items_node)));
-        let _ = h.render();
+        h.paint();
         let tree = h.app().project_tree;
         let rows = h.ui()[tree]
             .children(items_node)
@@ -6560,14 +6560,14 @@ fn r2_find_review_screenshots_both_sizes() {
         h.hold(Modifiers::CTRL);
         h.click(row2);
         h.hold(Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-find-tree-multi-{width}.png"));
 
         // F2 edits the tree label in place; Esc leaves it unchanged.
         let tree = h.app().project_tree;
         h.focus_widget(tree);
         h.press_key(InputKey::F(2), Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
         let tree = h.app().project_tree;
         assert!(
             h.ui()[tree].editing().is_some(),
@@ -6575,21 +6575,21 @@ fn r2_find_review_screenshots_both_sizes() {
         );
         save_app_screenshot(&mut h, &format!("r2-find-inline-rename-{width}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Duplicate names in the Project tree and Search show plain schema words.
         h.send(Msg::Tree(TreeMsg::FilterChanged("leather".to_owned())));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-fix-tree-duplicate-{width}.png"));
         h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
-        let _ = h.render();
+        h.paint();
         h.press_key(InputKey::Char('p'), command_modifiers());
-        let _ = h.render();
+        h.paint();
         h.type_text("leather");
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-fix-search-duplicate-{width}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
 
         // Tab context menu with Show in Project Tree, Close Others and Reopen.
         let dock = h.app().dock;
@@ -6601,22 +6601,22 @@ fn r2_find_review_screenshots_both_sizes() {
             host_rect.y + tab.y + tab.height / 2,
         );
         h.right_click(point);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-find-tab-menu-{width}.png"));
         m47_v1_close_menus(&mut h);
-        let _ = h.render();
+        h.paint();
 
         // View menu with Find and Git entries.
         h.press_key(InputKey::Char('v'), Modifiers::ALT);
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-fix-view-menu-{width}.png"));
         save_app_screenshot(&mut h, &format!("r2-find-view-menu-{width}.png"));
         m47_v1_close_menus(&mut h);
-        let _ = h.render();
+        h.paint();
 
         // Options dialog with "Reopen last project on start".
         h.send(Msg::Menu(MenuMsg::Options));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-find-options-{width}.png"));
         let cancel = h
             .widgets::<bevel::Button<Msg>>()
@@ -6627,7 +6627,7 @@ fn r2_find_review_screenshots_both_sizes() {
             })
             .expect("Options Cancel button");
         h.click_widget(cancel);
-        let _ = h.render();
+        h.paint();
 
         // Close All prompt listing both unsaved records.
         for (index, doc) in [&doc1, &doc2].into_iter().enumerate() {
@@ -6638,18 +6638,18 @@ fn r2_find_review_screenshots_both_sizes() {
                 coalesce: false,
             }));
         }
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Menu(MenuMsg::CloseAllDocuments));
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r2-find-close-all-{width}.png"));
         h.send(Msg::Document(DocumentMsg::CloseBulkPromptResult(
             bevel::ModalResult::Cancel,
         )));
-        let _ = h.render();
+        h.paint();
 
         // Validation Errors build dialog with display helpers and Show Problems.
         h.send(Msg::Menu(MenuMsg::BuildProject));
-        let _ = h.render();
+        h.paint();
         let deep_row = h
             .app()
             .build_dialog
@@ -6659,12 +6659,12 @@ fn r2_find_review_screenshots_both_sizes() {
         h.send(Msg::Work(crate::dialogs::messages::WorkMsg::BuildSelect(
             deep_row,
         )));
-        let _ = h.render();
+        h.paint();
         let ok = h.app().build_dialog.as_ref().expect("build dialog").ok;
         h.click_widget(ok);
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let _ = h.render();
+            h.paint();
             let found = h.widgets::<bevel::Button<Msg>>().into_iter().any(|button| {
                 h.widget_rect(button).is_some()
                     && h.ui()[button].caption().replace('&', "") == "Build Anyway"
@@ -6705,7 +6705,7 @@ fn r2_fix_interrupted_auto_open_shows_welcome_and_clears_after_open() {
     .expect("seed settings");
     let _hooks = TestHooks::set(Some(config.clone()), None);
     let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
-    let _ = h.render();
+    h.paint();
     assert!(
         h.app().open.is_none(),
         "a leftover in-progress marker prevents auto-opening again"
@@ -6736,7 +6736,7 @@ fn r2_fix_interrupted_auto_open_shows_welcome_and_clears_after_open() {
         assert!(Instant::now() < deadline, "manual open timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     assert!(h.app().welcome_panel.is_none());
     assert!(
         !Settings::load().auto_open_in_progress,
@@ -6775,7 +6775,7 @@ fn r2_fix_cli_project_wins_over_reopen_and_clears_marker() {
         assert!(Instant::now() < deadline, "CLI project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
     let open = h.app().open.as_ref().expect("project open");
     assert_eq!(open.path, cli_dir, "command-line project opens");
     assert!(
@@ -6833,7 +6833,7 @@ fn r2_fix2_exit_while_auto_open_loading_clears_marker() {
         "the in-progress marker was saved before loading"
     );
     h.send(Msg::Menu(MenuMsg::Exit));
-    let _ = h.render();
+    h.paint();
     assert!(
         !Settings::load().auto_open_in_progress,
         "a normal exit while loading clears the in-progress marker"
@@ -6845,7 +6845,7 @@ fn r2_fix2_exit_while_auto_open_loading_clears_marker() {
     next.save().expect("save next settings");
     let _hooks2 = TestHooks::set(Some(config), None);
     let mut h2 = Harness::<App>::new(1100, 720).expect("GPU adapter");
-    let _ = h2.render();
+    h2.paint();
     assert!(h2.app().welcome_panel.is_some());
     let visible_labels: Vec<Handle<Label>> = h2
         .widgets::<Label>()
@@ -6869,7 +6869,7 @@ fn wait_for_open(h: &mut Harness<App>, timeout: Duration) {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
-    let _ = h.render();
+    h.paint();
 }
 
 fn save_badge_project(
@@ -6991,7 +6991,7 @@ fn bottom_tab_badges_follow_problems_find_output_git_and_reset_on_close() {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         h.run_timers();
-        let _ = h.render();
+        h.paint();
         if h.app().find.finished && !h.app().find.is_searching() {
             break;
         }
@@ -7016,7 +7016,7 @@ fn bottom_tab_badges_follow_problems_find_output_git_and_reset_on_close() {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         h.run_timers();
-        let _ = h.render();
+        h.paint();
         if h.app().find.finished && !h.app().find.is_searching() {
             break;
         }
@@ -7029,7 +7029,7 @@ fn bottom_tab_badges_follow_problems_find_output_git_and_reset_on_close() {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let _ = h.wait_for_message(Duration::from_millis(50));
-        let _ = h.render();
+        h.paint();
         if h.app().build_state.output_counts.is_some() {
             break;
         }
@@ -7077,7 +7077,7 @@ fn bottom_tab_badges_follow_problems_find_output_git_and_reset_on_close() {
 
     // Closing the project clears every badge.
     h.send(Msg::Menu(MenuMsg::CloseProject));
-    let _ = h.render();
+    h.paint();
     for panel in [
         crate::shell::dock::PROBLEMS_ID,
         crate::shell::dock::FIND_ID,
@@ -7126,14 +7126,14 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
     let before_errors = crate::shell::problems::counts(h.app().problem_state.all()).0;
     assert!(before_errors > 0);
     let doc = m47_v1_open_record(&mut h, "items", &Key::new("broken_blade").unwrap());
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Editor(EditorMsg::Str {
         doc: doc.clone(),
         path: FieldPath::new("name"),
         value: "Fixed Blade".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     wait_for_problems(&mut h, Duration::from_secs(10), |h| {
         crate::shell::problems::counts(h.app().problem_state.all()).0 < before_errors
     });
@@ -7147,7 +7147,7 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
         (after_edit > 0).then(|| after_edit.to_string())
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
+    h.paint();
     wait_for_problems(&mut h, Duration::from_secs(10), |h| {
         crate::shell::problems::counts(h.app().problem_state.all()).0 == before_errors
     });
@@ -7163,9 +7163,9 @@ fn problems_badge_turns_warning_when_there_are_no_errors_and_follows_edit_undo_s
         value: "Saved Blade".to_owned(),
         coalesce: false,
     }));
-    let _ = h.render();
+    h.paint();
     h.send(Msg::Menu(MenuMsg::Save));
-    let _ = h.render();
+    h.paint();
     wait_for_problems(&mut h, Duration::from_secs(10), |h| {
         crate::shell::problems::counts(h.app().problem_state.all()).0 < before_errors
     });
@@ -7189,8 +7189,8 @@ fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
-    let _ = h.render();
-    let _ = h.render();
+    h.paint();
+    h.paint();
     let help_button = h.app().help_button;
     assert_eq!(h.ui()[help_button].caption(), "?");
     let rect = h.widget_rect(help_button).expect("help button visible");
@@ -7199,7 +7199,7 @@ fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
         "help button sits at the right end: {rect:?}"
     );
     h.click_widget(help_button);
-    let _ = h.render();
+    h.paint();
     let labels: Vec<String> = {
         let handles: Vec<Handle<Label>> = h
             .widgets::<Label>()
@@ -7227,10 +7227,10 @@ fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
         );
     }
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(h.find::<Button<Msg>>("Close").is_none(), "Esc closes help");
     h.press_key(InputKey::F(1), Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
     assert!(
         h.find::<Button<Msg>>("Close").is_some(),
         "F1 opens the Keyboard and Mouse help"
@@ -7246,10 +7246,10 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     let form = h.app().form;
     h.ui().set_form_size(form, 1024, 768);
-    let _ = h.render();
+    h.paint();
     let help_button = h.app().help_button;
     h.click_widget(help_button);
-    let _ = h.render();
+    h.paint();
     let mut labels = Vec::new();
     for label in h.widgets::<Label>() {
         if h.widget_rect(label).is_some() {
@@ -7326,7 +7326,7 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
         "help content leaves room for the vertical scroll bar without a horizontal one: content right {content_right}, inner right {inner_right}, scroll {scroll_rect:?}"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
+    h.paint();
 }
 
 fn run_git(dir: &Path, gitconfig: &Path, args: &[&str]) {
@@ -7419,14 +7419,14 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         let host = h.app().dock;
         let git_panel = h.app().git_panel;
         h.ui().activate_panel(git_panel);
-        let _ = h.render();
+        h.paint();
 
         // More than 99 search matches so Find Results shows the capped badge.
         h.send(Msg::Find(crate::msg::FindMsg::QueryChanged("e".to_owned())));
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             h.run_timers();
-            let _ = h.render();
+            h.paint();
             if h.app().find.finished && !h.app().find.is_searching() {
                 break;
             }
@@ -7443,7 +7443,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         let deadline = Instant::now() + Duration::from_secs(60);
         while h.app().build_state.output_counts.is_none() {
             let _ = h.wait_for_message(Duration::from_millis(50));
-            let _ = h.render();
+            h.paint();
             assert!(
                 Instant::now() < deadline,
                 "full-project build did not finish"
@@ -7452,7 +7452,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         h.send(Msg::Work(
             crate::dialogs::messages::WorkMsg::BuildShowProblems,
         ));
-        let _ = h.render();
+        h.paint();
         let deadline = Instant::now() + Duration::from_secs(20);
         while h.app().git.rows.len() < 3 {
             assert!(
@@ -7460,10 +7460,10 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
                 "full-project git status timed out"
             );
             let _ = h.wait_for_message(Duration::from_millis(50));
-            let _ = h.render();
+            h.paint();
         }
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
 
         let (errors, warnings, _) = crate::shell::problems::counts(h.app().problem_state.all());
         assert_eq!(
@@ -7490,7 +7490,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
         // The same full project with Git collapsed to its auto-hide tab and flyout open.
         let git_panel = h.app().git_panel;
         assert!(h.ui().set_panel_auto_hidden(git_panel, true));
-        let _ = h.render();
+        h.paint();
         assert_eq!(
             h.ui()[host].panel_state(crate::shell::dock::GIT_ID),
             Some(bevel::DockPanelState::AutoHidden)
@@ -7503,8 +7503,8 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
             host_rect.x + tab.x + tab.width / 2,
             host_rect.y + tab.y + tab.height / 2,
         ));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         assert!(
             h.ui()[host].is_flyout_open(crate::shell::dock::GIT_ID),
             "the Git flyout is open in the auto-hidden screenshot"
@@ -7532,7 +7532,7 @@ fn r3_badges_real_full_project_warnings_and_autohide_screenshots() {
             .expect("warning badge");
         assert_eq!(badge.badge_kind(), bevel::BadgeKind::Warning);
         assert_eq!(badge.text(), warnings.to_string());
-        let _ = h.render();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r3-shell-badges-warnings-{width}.png"));
     }
 }
@@ -7548,14 +7548,14 @@ fn r3_badges_and_keyboard_mouse_help_screenshots() {
         let host = h.app().dock;
         let git_panel = h.app().git_panel;
         h.ui().activate_panel(git_panel);
-        let _ = h.render();
+        h.paint();
         h.send(Msg::Find(crate::msg::FindMsg::QueryChanged(
             "Wraith".to_owned(),
         )));
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             h.run_timers();
-            let _ = h.render();
+            h.paint();
             if h.app().find.finished && !h.app().find.is_searching() {
                 break;
             }
@@ -7566,14 +7566,14 @@ fn r3_badges_and_keyboard_mouse_help_screenshots() {
         let deadline = Instant::now() + Duration::from_secs(30);
         while h.app().build_state.output_counts.is_none() {
             let _ = h.wait_for_message(Duration::from_millis(50));
-            let _ = h.render();
+            h.paint();
             assert!(Instant::now() < deadline, "build did not finish");
         }
         h.send(Msg::Work(
             crate::dialogs::messages::WorkMsg::BuildShowProblems,
         ));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         let pair = (
             badge_text(&mut h, crate::shell::dock::PROBLEMS_ID),
             badge_text(&mut h, crate::shell::dock::FIND_ID),
@@ -7591,10 +7591,10 @@ fn r3_badges_and_keyboard_mouse_help_screenshots() {
         );
         save_app_screenshot(&mut h, &format!("r3-shell-badges-{width}.png"));
         h.send(Msg::Help(HelpMsg::Help));
-        let _ = h.render();
-        let _ = h.render();
+        h.paint();
+        h.paint();
         save_app_screenshot(&mut h, &format!("r3-shell-keyboard-mouse-{width}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
-        let _ = h.render();
+        h.paint();
     }
 }
