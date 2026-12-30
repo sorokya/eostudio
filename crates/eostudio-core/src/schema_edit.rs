@@ -28,9 +28,9 @@ use crate::project::Project;
 use crate::record::toml::type_default;
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{
-    ArrayCount, Condition, ConditionValue, DefaultValue, Encoding, EnumAttrValue, EnumDef, Field,
-    FieldCase, FieldRef, FieldType, GroupHints, HeaderItem, LayoutItem, LengthPrefix, Role,
-    ScalarEncoding, Schema, SchemaErrors, StringLength,
+    ArrayCount, BuildKind, Condition, ConditionValue, DefaultValue, Encoding, EnumAttrValue,
+    EnumDef, Field, FieldCase, FieldRef, FieldType, GroupHints, HeaderItem, LayoutItem,
+    LengthPrefix, Role, ScalarEncoding, Schema, SchemaErrors, StringLength,
 };
 use crate::text::encode_cp1252;
 
@@ -261,6 +261,22 @@ pub struct SchemaApplyResult {
     pub schema_source: String,
 }
 
+/// A patch of top-level table display metadata (`label`, `singular`, `icon`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableMetadataPatch {
+    pub label: Option<Option<String>>,
+    pub singular: Option<Option<String>>,
+    pub icon: Option<Option<String>>,
+}
+
+/// The layout file settings changed by [`SchemaCommand::set_layout_file_settings`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutFileSettings {
+    pub file: Option<String>,
+    pub split: Option<u32>,
+    pub builds: Option<Vec<BuildKind>>,
+}
+
 /// A patch of editor hints applied by [`SchemaCommand::set_hints`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HintPatch {
@@ -335,6 +351,13 @@ enum SchemaOperation {
     },
     SetDescription {
         description: Option<String>,
+    },
+    SetMetadata {
+        patch: TableMetadataPatch,
+    },
+    SetLayoutFileSettings {
+        format: String,
+        settings: LayoutFileSettings,
     },
     SetHints {
         path: SchemaFieldPath,
@@ -498,6 +521,32 @@ pub fn default_field_encoding(field: &Field) -> Option<Encoding> {
         }),
         FieldType::List { .. } | FieldType::Struct(_) => None,
     }
+}
+
+fn layout_settings_diff(schema: &Schema, format: &str, settings: &LayoutFileSettings) -> u8 {
+    let Some(layout) = schema.layout(format) else {
+        return 0;
+    };
+    let entry = crate::schema::file_entry_for_layout(schema, format, layout);
+    let current_file = layout
+        .file
+        .clone()
+        .or_else(|| entry.as_ref().map(|entry| entry.file.clone()));
+    let current_split = layout
+        .split
+        .or_else(|| entry.as_ref().and_then(|entry| entry.split));
+    let current_builds = crate::schema::resolved_builds(schema, format, layout);
+    let mut mask = 0u8;
+    if settings.file != current_file {
+        mask |= 1;
+    }
+    if settings.split != current_split {
+        mask |= 2;
+    }
+    if settings.builds.as_deref() != Some(current_builds.as_slice()) {
+        mask |= 4;
+    }
+    mask
 }
 
 impl SchemaCommand {
@@ -748,6 +797,75 @@ impl SchemaCommand {
             project,
             table,
             SchemaOperation::SetDescription { description },
+        )
+    }
+
+    pub fn set_metadata(
+        project: &Project,
+        table: &str,
+        patch: TableMetadataPatch,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(project, table, SchemaOperation::SetMetadata { patch })
+    }
+
+    pub fn set_label(
+        project: &Project,
+        table: &str,
+        label: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::set_metadata(
+            project,
+            table,
+            TableMetadataPatch {
+                label: Some(label),
+                ..TableMetadataPatch::default()
+            },
+        )
+    }
+
+    pub fn set_singular(
+        project: &Project,
+        table: &str,
+        singular: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::set_metadata(
+            project,
+            table,
+            TableMetadataPatch {
+                singular: Some(singular),
+                ..TableMetadataPatch::default()
+            },
+        )
+    }
+
+    pub fn set_icon(
+        project: &Project,
+        table: &str,
+        icon: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::set_metadata(
+            project,
+            table,
+            TableMetadataPatch {
+                icon: Some(icon),
+                ..TableMetadataPatch::default()
+            },
+        )
+    }
+
+    pub fn set_layout_file_settings(
+        project: &Project,
+        table: &str,
+        format: impl Into<String>,
+        settings: LayoutFileSettings,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::SetLayoutFileSettings {
+                format: format.into(),
+                settings,
+            },
         )
     }
 
@@ -1255,6 +1373,20 @@ impl SchemaCommand {
                 }
             }
             SchemaOperation::SetDescription { .. } => "Edit schema description".to_owned(),
+            SchemaOperation::SetMetadata { patch } => {
+                if patch.label.is_some() {
+                    "Edit table name".to_owned()
+                } else if patch.singular.is_some() {
+                    "Edit record name".to_owned()
+                } else if patch.icon.is_some() {
+                    "Edit table icon".to_owned()
+                } else {
+                    "Edit table metadata".to_owned()
+                }
+            }
+            SchemaOperation::SetLayoutFileSettings { format, .. } => {
+                format!("Edit {format} file settings")
+            }
             SchemaOperation::SetHints { path, .. } => format!("Edit hints of {}", field(path)),
             SchemaOperation::SetRoles { path, .. } => format!("Edit roles of {}", field(path)),
             SchemaOperation::SetRef { path, .. } => format!("Edit reference of {}", field(path)),
@@ -1450,9 +1582,31 @@ impl SchemaCommand {
                 true
             }
             (
+                SchemaOperation::SetMetadata { patch: last },
+                SchemaOperation::SetMetadata { patch: next },
+            ) => {
+                last.label.is_some() && next.label.is_some()
+                    || last.singular.is_some() && next.singular.is_some()
+            }
+            (
                 SchemaOperation::SetHints { path: last, .. },
                 SchemaOperation::SetHints { path: next, .. },
             ) => last == next,
+            (
+                SchemaOperation::SetLayoutFileSettings {
+                    format: last_format,
+                    settings: last,
+                },
+                SchemaOperation::SetLayoutFileSettings {
+                    format: next_format,
+                    settings: next,
+                },
+            ) if last_format == next_format => {
+                let previous_mask =
+                    layout_settings_diff(&previous.before_schema, last_format, last);
+                let next_mask = layout_settings_diff(&self.before_schema, next_format, next);
+                previous_mask != 0 && previous_mask == next_mask
+            }
             _ => false,
         };
         if !mergeable {
@@ -1657,6 +1811,28 @@ impl SchemaCommand {
             }
             SchemaOperation::SetDescription { description } => {
                 candidate.description = description.clone();
+            }
+            SchemaOperation::SetMetadata { patch } => {
+                if let Some(label) = &patch.label {
+                    candidate.label = label.clone();
+                }
+                if let Some(singular) = &patch.singular {
+                    candidate.singular = singular.clone();
+                }
+                if let Some(icon) = &patch.icon {
+                    candidate.icon = icon.clone();
+                }
+            }
+            SchemaOperation::SetLayoutFileSettings { format, settings } => {
+                let layout = candidate.layouts.get_mut(format).ok_or_else(|| {
+                    SchemaEditError::UnknownLayout {
+                        table: self.table.clone(),
+                        format: format.clone(),
+                    }
+                })?;
+                layout.file = settings.file.clone();
+                layout.split = settings.split;
+                layout.builds = settings.builds.clone();
             }
             SchemaOperation::SetHints { path, hints } => {
                 let field =
@@ -2476,13 +2652,65 @@ fn validate_schema_candidate(
         Some(owner) => Schema::parse_with_owner(&file, &source, &known, owner),
         None => Schema::parse(&file, &source, &known),
     };
-    match parsed {
-        Ok(schema) => Ok((schema, source)),
-        Err(errors) => Err(SchemaEditError::Schema {
-            table: table.to_owned(),
-            errors,
-        }),
+    let schema = match parsed {
+        Ok(schema) => schema,
+        Err(errors) => {
+            return Err(SchemaEditError::Schema {
+                table: table.to_owned(),
+                errors,
+            });
+        }
+    };
+    // Cross-table file clash check: existing schemas first, candidate last so
+    // the error points at the candidate's own file key.
+    let mut other_names: Vec<String> = Vec::new();
+    let mut other_sources: Vec<String> = Vec::new();
+    let mut other_schemas: Vec<Schema> = Vec::new();
+    for (name, existing) in &project.schemas {
+        if name == table {
+            continue;
+        }
+        let existing_source = project
+            .schema_files
+            .get(name)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .map(str::to_owned)
+            .unwrap_or_else(|| existing.to_toml());
+        other_names.push(format!("schema/{name}.toml"));
+        other_sources.push(existing_source);
+        other_schemas.push(existing.clone());
     }
+    other_names.push(file.clone());
+    other_sources.push(source.clone());
+    other_schemas.push(schema.clone());
+    let table_names: Vec<&str> = other_names
+        .iter()
+        .map(|name| {
+            name.strip_prefix("schema/")
+                .and_then(|rest| rest.strip_suffix(".toml"))
+                .unwrap_or(name)
+        })
+        .collect();
+    let entries: Vec<(&str, &Schema, &str, &str)> = table_names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            (
+                *name,
+                &other_schemas[index],
+                other_sources[index].as_str(),
+                other_names[index].as_str(),
+            )
+        })
+        .collect();
+    let errors = crate::schema::validate_schema_files(&entries);
+    if !errors.is_empty() {
+        return Err(SchemaEditError::Schema {
+            table: table.to_owned(),
+            errors: SchemaErrors(errors),
+        });
+    }
+    Ok((schema, source))
 }
 
 fn value_from_default(default: &DefaultValue) -> Value {

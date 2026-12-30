@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use eostudio_core::project::{Project, content_hash, hash_bytes};
-use eostudio_core::schema::{ClientStringSchema, Schema, presets};
+use eostudio_core::schema::{ClientStringSchema, FileMap, Schema, presets};
 use thiserror::Error;
 
 use crate::ConflictCounts;
@@ -473,27 +473,58 @@ fn default_string_schema() -> ClientStringSchema {
         .unwrap_or_default()
 }
 
-fn table_label(table: &str) -> &str {
+fn human_table_label(table: &str) -> String {
     match table {
-        "items" => "Items",
-        "npcs" => "NPCs",
-        "spells" => "Spells",
-        "classes" => "Classes",
-        "shops" => "Shops",
-        "skill_masters" => "Skill Masters",
-        "drops" => "Drops",
-        "inns" => "Inns",
-        "talk" => "Talk",
-        "formulas" => "Combat Formulas",
-        _ => table,
+        "items" => "Items".to_owned(),
+        "npcs" => "NPCs".to_owned(),
+        "spells" => "Spells".to_owned(),
+        "classes" => "Classes".to_owned(),
+        "shops" => "Shops".to_owned(),
+        "skill_masters" => "Skill Masters".to_owned(),
+        "drops" => "Drops".to_owned(),
+        "inns" => "Inns".to_owned(),
+        "talk" => "Talk".to_owned(),
+        "formulas" => "Combat Formulas".to_owned(),
+        other => {
+            let mut out = String::new();
+            for (index, word) in other
+                .split(['_', '-'])
+                .filter(|word| !word.is_empty())
+                .enumerate()
+            {
+                if index > 0 {
+                    out.push(' ');
+                }
+                let mut chars = word.chars();
+                if let Some(first) = chars.next() {
+                    out.extend(first.to_uppercase());
+                    out.push_str(chars.as_str());
+                }
+            }
+            if out.is_empty() {
+                "Records".to_owned()
+            } else {
+                out
+            }
+        }
     }
 }
 
-fn schema_label(table: &str) -> &str {
+fn table_label(table: &str, project: Option<&Project>) -> String {
+    if let Some(label) = project
+        .and_then(|project| project.schema(table))
+        .and_then(|schema| schema.label.as_deref())
+    {
+        return label.to_owned();
+    }
+    human_table_label(table)
+}
+
+fn schema_label(table: &str, project: Option<&Project>) -> String {
     if table == "maps" {
-        "Map"
+        "Map".to_owned()
     } else {
-        table_label(table)
+        table_label(table, project)
     }
 }
 
@@ -503,9 +534,13 @@ fn standard_layout_reason(label: &str) -> String {
     )
 }
 
-fn dataset_label(id: &DataSetId, strings: &ClientStringSchema) -> String {
+fn dataset_label(
+    id: &DataSetId,
+    strings: &ClientStringSchema,
+    project: Option<&Project>,
+) -> String {
     match id {
-        DataSetId::Table(table) => table_label(table).to_owned(),
+        DataSetId::Table(table) => table_label(table, project),
         DataSetId::Map(id) => format!("Map {id}"),
         DataSetId::Quest(id) => format!("Quest {id}"),
         DataSetId::Graphics(file) => {
@@ -655,6 +690,73 @@ pub fn detect_file_in_project(input: &InputFile, project: &Project) -> DetectedF
     detect_file_with(input, Some(project))
 }
 
+fn match_project_file(
+    project: &Project,
+    relative: &str,
+    lower_name: &str,
+) -> Option<eostudio_core::schema::FileMatch> {
+    let map = FileMap::for_project(project);
+    let rel = crate::paths::lower_path(relative);
+    if let Some(matched) = map.classify(&rel) {
+        return Some(matched);
+    }
+    if let Some(matched) = map.classify(&format!("pub/{lower_name}")) {
+        return Some(matched);
+    }
+    for entry in map.entries() {
+        let dir = entry
+            .file
+            .rsplit_once('/')
+            .map(|(dir, _)| dir)
+            .unwrap_or("");
+        let candidate = if dir.is_empty() {
+            lower_name.to_owned()
+        } else {
+            format!("{dir}/{lower_name}")
+        };
+        if let Some(part) = entry.matches_path(&candidate) {
+            return Some(eostudio_core::schema::FileMatch {
+                table: entry.table.clone(),
+                layout: entry.layout.clone(),
+                part,
+                path: entry.part_path(part),
+                entry: entry.clone(),
+            });
+        }
+    }
+    None
+}
+
+fn match_built_in_file(
+    map: &FileMap,
+    lower_name: &str,
+) -> Option<eostudio_core::schema::FileMatch> {
+    if let Some(matched) = map.classify(&format!("pub/{lower_name}")) {
+        return Some(matched);
+    }
+    map.entries().iter().find_map(|entry| {
+        let dir = entry
+            .file
+            .rsplit_once('/')
+            .map(|(dir, _)| dir)
+            .unwrap_or("");
+        let candidate = if dir.is_empty() {
+            lower_name.to_owned()
+        } else {
+            format!("{dir}/{lower_name}")
+        };
+        entry
+            .matches_path(&candidate)
+            .map(|part| eostudio_core::schema::FileMatch {
+                table: entry.table.clone(),
+                layout: entry.layout.clone(),
+                part,
+                path: entry.part_path(part),
+                entry: entry.clone(),
+            })
+    })
+}
+
 fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFile {
     let relative = normalized_relative(&input.relative);
     let name = basename(&relative).to_owned();
@@ -671,38 +773,53 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
         );
     }
 
-    // Vanilla / EOSERV / Deep single-file client pubs and Vanilla server pubs.
-    // The importer keys these by canonical `pub/<name>` paths.
-    let pub_probe = format!("pub/{lower}");
-    if let Some(table) = vanilla::table_for_path(&pub_probe) {
-        if let Some(project) = project {
-            let decoded = match project.schema(table) {
-                Some(schema) => codec::decode(schema, vanilla::VANILLA_LAYOUT, &input.bytes)
+    // Project files: any table layout file in the open project (built-in or
+    // custom) is recognized. Without a project, the built-in preset files are
+    // recognized from `pub/` or the root.
+    if let Some(project) = project {
+        if let Some(matched) = match_project_file(project, &relative, &lower) {
+            let table = matched.table.clone();
+            let label = table_label(&table, Some(project));
+            let decoded = match project.schema(&table) {
+                Some(schema) => codec::decode(schema, &matched.layout, &input.bytes)
                     .map(|_| ())
                     .map_err(|error| error.to_string()),
-                None => Err(format!("the project has no {table} schema")),
+                None => Err(format!("the project has no {label} schema")),
             };
             if let Err(error) = decoded {
-                let (matched, _) =
-                    preset_candidates_for(table, vanilla::VANILLA_LAYOUT, &input.bytes);
-                if !matched.is_empty() {
-                    return not_recognised(input, standard_layout_reason(schema_label(table)));
+                let (preset_matched, _) =
+                    preset_candidates_for(&table, &matched.layout, &input.bytes);
+                if !preset_matched.is_empty() {
+                    return not_recognised(
+                        input,
+                        standard_layout_reason(&schema_label(&table, Some(project))),
+                    );
                 }
+                let kind = if matched.layout == deep::DEEP_LAYOUT {
+                    "Deep"
+                } else {
+                    "pub"
+                };
                 return not_recognised(
                     input,
                     format!(
-                        "Could not read {} as a {table} pub file: {error}",
+                        "Could not read {} as a {label} {kind} file: {error}",
                         input.path
                     ),
                 );
             }
+            let format = if matched.layout == deep::DEEP_LAYOUT {
+                DetectedFormat::DeepServer
+            } else {
+                DetectedFormat::VanillaPub
+            };
             return DetectedFile {
                 source_path: input.path.clone(),
                 relative,
                 origin: input.origin.clone(),
-                import_path: pub_probe,
-                dataset: DataSetId::Table(table.to_owned()),
-                format: DetectedFormat::VanillaPub,
+                import_path: matched.path,
+                dataset: DataSetId::Table(table),
+                format,
                 modified: input.modified,
                 content_hash,
                 preset_candidates: Vec::new(),
@@ -711,95 +828,48 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 other_folder: None,
             };
         }
-        let (matched, error) = preset_candidates_for(table, vanilla::VANILLA_LAYOUT, &input.bytes);
-        if matched.is_empty() {
-            return not_recognised(
-                input,
-                format!(
-                    "Could not read {} as a {table} pub file: {}",
-                    input.path,
-                    error.unwrap_or_else(|| "unknown format".to_owned())
-                ),
-            );
-        }
-        return DetectedFile {
-            source_path: input.path.clone(),
-            relative,
-            origin: input.origin.clone(),
-            import_path: pub_probe,
-            dataset: DataSetId::Table(table.to_owned()),
-            format: DetectedFormat::VanillaPub,
-            modified: input.modified,
-            content_hash,
-            preset_candidates: matched,
-            skipped_reason: None,
-            can_be_passthrough: false,
-            other_folder: None,
-        };
-    }
-
-    // Deep server files (`serv_shops.epf`, ...).
-    if let Some(table) = deep::table_for_path(&lower) {
-        if let Some(project) = project {
-            let decoded = match project.schema(table) {
-                Some(schema) => codec::decode(schema, deep::DEEP_LAYOUT, &input.bytes)
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
-                None => Err(format!("the project has no {table} schema")),
-            };
-            if let Err(error) = decoded {
-                let (matched, _) = preset_candidates_for(table, deep::DEEP_LAYOUT, &input.bytes);
-                if !matched.is_empty() {
-                    return not_recognised(input, standard_layout_reason(schema_label(table)));
-                }
+    } else {
+        let map = FileMap::for_preset(presets::DEFAULT_PRESET);
+        if let Some(matched) = match_built_in_file(&map, &lower) {
+            let table = matched.table.clone();
+            let label = table_label(&table, None);
+            let (preset_matched, error) =
+                preset_candidates_for(&table, &matched.layout, &input.bytes);
+            if preset_matched.is_empty() {
+                let kind = if matched.layout == deep::DEEP_LAYOUT {
+                    "Deep"
+                } else {
+                    "pub"
+                };
                 return not_recognised(
                     input,
                     format!(
-                        "Could not read {} as a Deep {table} file: {error}",
-                        input.path
+                        "Could not read {} as a {label} {kind} file: {}",
+                        input.path,
+                        error.unwrap_or_else(|| "unknown format".to_owned())
                     ),
                 );
             }
+            let format = if matched.layout == deep::DEEP_LAYOUT {
+                DetectedFormat::DeepServer
+            } else {
+                DetectedFormat::VanillaPub
+            };
             return DetectedFile {
                 source_path: input.path.clone(),
                 relative,
                 origin: input.origin.clone(),
-                import_path: format!("pub/{lower}"),
-                dataset: DataSetId::Table(table.to_owned()),
-                format: DetectedFormat::DeepServer,
+                import_path: matched.path,
+                dataset: DataSetId::Table(table),
+                format,
                 modified: input.modified,
                 content_hash,
-                preset_candidates: Vec::new(),
+                preset_candidates: preset_matched,
                 skipped_reason: None,
                 can_be_passthrough: false,
                 other_folder: None,
             };
         }
-        let (matched, error) = preset_candidates_for(table, deep::DEEP_LAYOUT, &input.bytes);
-        if matched.is_empty() {
-            return not_recognised(
-                input,
-                format!(
-                    "Could not read {} as a Deep {table} file: {}",
-                    input.path,
-                    error.unwrap_or_else(|| "unknown format".to_owned())
-                ),
-            );
-        }
-        return DetectedFile {
-            source_path: input.path.clone(),
-            relative,
-            origin: input.origin.clone(),
-            import_path: format!("pub/{lower}"),
-            dataset: DataSetId::Table(table.to_owned()),
-            format: DetectedFormat::DeepServer,
-            modified: input.modified,
-            content_hash,
-            preset_candidates: matched,
-            skipped_reason: None,
-            can_be_passthrough: false,
-            other_folder: None,
-        };
     }
 
     // Client EGF graphics libraries (`gfxNNN.egf`).
@@ -1426,7 +1496,7 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
                 file.dataset.clone(),
                 DiscoveryRow {
                     id: file.dataset.clone(),
-                    label: dataset_label(&file.dataset, &strings),
+                    label: dataset_label(&file.dataset, &strings, project),
                     candidates: Vec::new(),
                     default_candidate: 0,
                     identical: false,
@@ -1446,7 +1516,7 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
             .entry(file.dataset.clone())
             .or_insert_with(|| DiscoveryRow {
                 id: file.dataset.clone(),
-                label: dataset_label(&file.dataset, &strings),
+                label: dataset_label(&file.dataset, &strings, project),
                 candidates: Vec::new(),
                 default_candidate: 0,
                 identical: false,

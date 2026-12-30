@@ -432,6 +432,7 @@ pub struct SaveRunReport {
 #[derive(Debug, Clone, Default)]
 struct Dirty {
     schemas: BTreeSet<String>,
+    deleted_schemas: BTreeSet<String>,
     backups: BTreeSet<String>,
     records: BTreeSet<(String, Key)>,
     deleted_records: BTreeSet<(String, Key)>,
@@ -464,6 +465,7 @@ struct Dirty {
 impl Dirty {
     fn is_empty(&self) -> bool {
         self.schemas.is_empty()
+            && self.deleted_schemas.is_empty()
             && self.backups.is_empty()
             && self.records.is_empty()
             && self.deleted_records.is_empty()
@@ -515,6 +517,9 @@ impl Dirty {
             }};
         }
         move_set!(schemas, |table| format!("{SCHEMA_DIR}/{table}.toml"));
+        move_set!(deleted_schemas, |table| format!(
+            "{SCHEMA_DIR}/{table}.toml"
+        ));
         move_set!(backups, |relative| format!("{BACKUP_DIR}/{relative}"));
         move_set!(records, |item| format!("{}/{}.toml", item.0, item.1));
         move_set!(deleted_records, |item| format!(
@@ -593,6 +598,9 @@ impl Dirty {
             }};
         }
         drop_paths!(schemas, |table| format!("{SCHEMA_DIR}/{table}.toml"));
+        drop_paths!(deleted_schemas, |table| format!(
+            "{SCHEMA_DIR}/{table}.toml"
+        ));
         drop_paths!(backups, |relative| format!("{BACKUP_DIR}/{relative}"));
         drop_paths!(records, |item| format!("{}/{}.toml", item.0, item.1));
         drop_paths!(deleted_records, |item| format!(
@@ -650,6 +658,7 @@ impl Dirty {
 
     fn merge(&mut self, other: Dirty) {
         self.schemas.extend(other.schemas);
+        self.deleted_schemas.extend(other.deleted_schemas);
         self.backups.extend(other.backups);
         self.records.extend(other.records);
         self.deleted_records.extend(other.deleted_records);
@@ -844,6 +853,11 @@ pub struct Project {
     /// Stable identity shared by clones of one loaded or created project.
     instance_id: usize,
 }
+
+type RemovedTableData = (
+    Option<IndexMap<Key, Record>>,
+    Option<IndexMap<Key, Vec<Record>>>,
+);
 
 impl Project {
     /// Creates an in-memory project from a built-in schema preset.
@@ -1237,7 +1251,111 @@ impl Project {
     pub fn set_schema(&mut self, table: &str, schema: Schema, source: Vec<u8>) {
         self.schemas.insert(table.to_owned(), schema);
         self.schema_files.insert(table.to_owned(), source);
+        self.dirty.deleted_schemas.remove(table);
         self.mark_schema_dirty(table);
+    }
+
+    /// Removes a schema and its source bytes, scheduling `schema/<table>.toml`
+    /// for deletion. Returns the old schema and source for undo.
+    pub fn take_schema(&mut self, table: &str) -> Option<(Schema, Vec<u8>)> {
+        let schema = self.schemas.shift_remove(table)?;
+        let source = self.schema_files.shift_remove(table).unwrap_or_default();
+        self.dirty.schemas.remove(table);
+        self.dirty.deleted_schemas.insert(table.to_owned());
+        self.touch();
+        Some((schema, source))
+    }
+
+    /// Adds an empty record table map when a new schema is installed.
+    pub fn ensure_schema_table(&mut self, table: &str) {
+        let Some(schema) = self.schemas.get(table) else {
+            return;
+        };
+        if schema.attach_to.is_some() {
+            self.attached.entry(table.to_owned()).or_default();
+        } else if table != "maps" {
+            self.tables.entry(table.to_owned()).or_default();
+        }
+    }
+
+    /// Removes all records of a table and schedules their files for deletion.
+    /// Returns the removed record maps for undo.
+    pub fn remove_schema_table_data(&mut self, table: &str) -> RemovedTableData {
+        let records = self.tables.shift_remove(table);
+        if let Some(records) = &records {
+            for key in records.keys() {
+                self.dirty.records.remove(&(table.to_owned(), key.clone()));
+                self.dirty
+                    .deleted_records
+                    .insert((table.to_owned(), key.clone()));
+            }
+        }
+        let attached = self.attached.shift_remove(table);
+        if attached.is_some() {
+            // Attached records live inside their owner's files; touching the
+            // owners rewrites their files without the attached sections.
+            let owner_table = self
+                .schemas
+                .get(table)
+                .and_then(|schema| schema.attach_to.as_ref())
+                .map(|attachment| attachment.table.clone());
+            if let Some(owner_table) = owner_table {
+                let owners: Vec<Key> = self
+                    .tables
+                    .get(&owner_table)
+                    .map(|records| records.keys().cloned().collect())
+                    .unwrap_or_default();
+                for owner in owners {
+                    self.mark_record_dirty(&owner_table, &owner);
+                }
+            }
+        }
+        self.touch();
+        (records, attached)
+    }
+
+    /// Restores removed record maps and marks their files dirty.
+    pub fn restore_schema_table_data(
+        &mut self,
+        table: &str,
+        records: Option<IndexMap<Key, Record>>,
+        attached: Option<IndexMap<Key, Vec<Record>>>,
+    ) {
+        if let Some(records) = records {
+            for key in records.keys() {
+                self.dirty
+                    .deleted_records
+                    .remove(&(table.to_owned(), key.clone()));
+            }
+            self.tables.insert(table.to_owned(), records);
+            let keys: Vec<Key> = self
+                .tables
+                .get(table)
+                .map(|records| records.keys().cloned().collect())
+                .unwrap_or_default();
+            for key in keys {
+                self.mark_record_dirty(table, &key);
+            }
+        }
+        if let Some(attached) = attached {
+            self.attached.insert(table.to_owned(), attached);
+            if let Some(owner_table) = self
+                .schemas
+                .get(table)
+                .and_then(|schema| schema.attach_to.as_ref())
+                .map(|attachment| attachment.table.clone())
+            {
+                let owners: Vec<Key> = self
+                    .tables
+                    .get(&owner_table)
+                    .map(|records| records.keys().cloned().collect())
+                    .unwrap_or_default();
+                for owner in owners {
+                    self.mark_record_dirty(&owner_table, &owner);
+                }
+            }
+        }
+        self.touch();
     }
 
     /// Stages a schema-edit backup under `.eostudio/backup/` for the next save.
@@ -1621,6 +1739,9 @@ impl Project {
             if self.schema_files.contains_key(table) {
                 paths.insert(format!("{SCHEMA_DIR}/{table}.toml"));
             }
+        }
+        for table in &self.dirty.deleted_schemas {
+            paths.insert(format!("{SCHEMA_DIR}/{table}.toml"));
         }
         for relative in &self.dirty.backups {
             paths.insert(format!("{BACKUP_DIR}/{relative}"));
@@ -2117,6 +2238,30 @@ impl Project {
                 sources.get(table).cloned().unwrap_or_default().into_bytes(),
             );
             schemas.insert(table.clone(), schema);
+        }
+        {
+            let file_names: Vec<String> = schemas
+                .keys()
+                .map(|table| format!("{SCHEMA_DIR}/{table}.toml"))
+                .collect();
+            let entries: Vec<(&str, &Schema, &str, &str)> = schemas
+                .iter()
+                .zip(file_names.iter())
+                .map(|((table, schema), file)| {
+                    (
+                        table.as_str(),
+                        schema,
+                        sources.get(table).map(String::as_str).unwrap_or(""),
+                        file.as_str(),
+                    )
+                })
+                .collect();
+            let errors = crate::schema::validate_schema_files(&entries);
+            if !errors.is_empty() {
+                let path = errors[0].file.clone();
+                let message = crate::schema::SchemaErrors(errors).to_string();
+                return Err(ProjectError::Schema { path, message });
+            }
         }
         let mut string_schema = ClientStringSchema::default();
         if let Some(path) = strings_schema_path {
@@ -3041,7 +3186,11 @@ impl Project {
             && let Some(table) = rest.strip_suffix(".toml")
         {
             if self.schema_files.contains_key(table) {
+                self.dirty.deleted_schemas.remove(table);
                 self.dirty.schemas.insert(table.to_owned());
+            } else {
+                self.dirty.schemas.remove(table);
+                self.dirty.deleted_schemas.insert(table.to_owned());
             }
             return;
         }
@@ -3393,6 +3542,9 @@ impl Project {
                     },
                 );
             }
+        }
+        for table in &dirty.deleted_schemas {
+            push!(format!("{SCHEMA_DIR}/{table}.toml"), DirtyContent::Delete);
         }
         for relative in &dirty.backups {
             let path_relative = format!("{BACKUP_DIR}/{relative}");
@@ -3809,6 +3961,9 @@ impl Project {
                 self.schema_files.get(table).map(Vec::as_slice),
             )
         });
+        dirty
+            .deleted_schemas
+            .retain(|table| !matches(&format!("{SCHEMA_DIR}/{table}.toml"), None));
         dirty.backups.retain(|relative| {
             !matches(
                 &format!("{BACKUP_DIR}/{relative}"),

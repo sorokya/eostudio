@@ -13,6 +13,7 @@ pub mod link_records;
 pub mod messages;
 pub mod new_project;
 pub mod open_error;
+pub mod record_type;
 pub mod schema_update;
 pub mod settings;
 pub mod targets;
@@ -29,7 +30,7 @@ use bevel::{
     Handle, Image, ImageView, Label, LinkLabel, ListItem, ListView, ModalResult, MouseButton,
     MouseKind, RadioButton, ScrollBox, SpinEdit, Ui,
 };
-use eostudio::table_icons::table_icon;
+use eostudio::table_icons::{table_icon, table_icon_in};
 use eostudio::thumbs::{ThumbService, record_icon};
 use eostudio_core::edit::{
     validate_rename_key_text, validate_rename_map_key_text, validate_rename_quest_key_text,
@@ -464,7 +465,7 @@ fn site_icon(project: &Project, source: &Source, thumbs: Option<&ThumbService>) 
     };
     record_icon_key
         .and_then(|key| thumbs.and_then(|service| service.get(&key)))
-        .unwrap_or_else(|| table_icon(table))
+        .unwrap_or_else(|| table_icon_in(Some(project), table))
 }
 
 /// Shows the D17 delete confirmation dialog: a warning icon, references
@@ -521,7 +522,7 @@ pub fn show_delete_dialog(
         let sites: Vec<eostudio_core::index::RefSite> = refs.refs_to(target.table(), key).to_vec();
         count += sites.len();
         for site in &sites {
-            let kind = delete_site_kind(site);
+            let kind = delete_site_kind(project, site);
             let caption = delete_site_caption(project, site);
             let image = site_icon(project, &site.source, thumbs);
             let state = match &site.source {
@@ -601,7 +602,7 @@ pub fn show_delete_dialog(
             .image(warning_icon)
             .bounds(14, title_y, width - 28, 32),
     );
-    let noun = crate::display::table_singular_noun(first.table());
+    let noun = crate::display::table_singular_noun_in(Some(project), first.table());
     let detail = if multiple {
         let names: Vec<String> = targets
             .iter()
@@ -720,10 +721,10 @@ pub fn show_delete_dialog(
     }
 }
 
-fn delete_site_kind(site: &eostudio_core::index::RefSite) -> String {
+fn delete_site_kind(project: &Project, site: &eostudio_core::index::RefSite) -> String {
     match &site.source {
-        Source::Record { table, .. } => crate::display::table_title(table),
-        Source::Attached { table, .. } => crate::display::table_title(table),
+        Source::Record { table, .. } => crate::display::table_title_in(Some(project), table),
+        Source::Attached { table, .. } => crate::display::table_title_in(Some(project), table),
         Source::Map { .. } => "Maps".to_owned(),
         Source::Quest { .. } => "Quests".to_owned(),
     }
@@ -2056,7 +2057,7 @@ pub struct GfxReplaceDialog {
 
 fn gfx_usage_icon(project: &Project, usage: &GfxUsage, thumbs: Option<&ThumbService>) -> Image {
     if usage.table == "maps" {
-        return table_icon("maps");
+        return table_icon_in(Some(project), "maps");
     }
     let table = usage.table.as_str();
     let record = project
@@ -2067,8 +2068,8 @@ fn gfx_usage_icon(project: &Project, usage: &GfxUsage, thumbs: Option<&ThumbServ
     match key {
         Some(key) => thumbs
             .and_then(|service| service.get(&key))
-            .unwrap_or_else(|| table_icon(table)),
-        None => table_icon(table),
+            .unwrap_or_else(|| table_icon_in(Some(project), table)),
+        None => table_icon_in(Some(project), table),
     }
 }
 

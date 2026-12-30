@@ -175,7 +175,7 @@ pub(crate) fn assign_ids(project: &mut Project) {
         .into_iter()
         .filter(|key| !(key.as_str() == "quest_0000" && !has_locked_zero))
         .collect();
-    project.lock.assign("quests", &assignable);
+    project.lock.assign_in_place("quests", &assignable);
     project.mark_lock_dirty();
 }
 

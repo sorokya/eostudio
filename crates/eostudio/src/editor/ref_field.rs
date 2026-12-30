@@ -479,7 +479,7 @@ pub fn refresh_ref_field(
             name,
             icon_key,
         } => {
-            update_icon(ui, field, Some(&table), icon_key, service);
+            update_icon(ui, field, Some(&table), icon_key, service, project);
             let enabled = field.enabled.get();
             ui[field.focus].set_visible(true);
             ui[field.focus].set_enabled(enabled);
@@ -495,7 +495,7 @@ pub fn refresh_ref_field(
             clear_link_hint(ui, field);
         }
         Display::None { table } => {
-            update_icon(ui, field, table.as_deref(), None, service);
+            update_icon(ui, field, table.as_deref(), None, service, project);
             let enabled = table.is_some() && field.enabled.get();
             ui[field.frame].set_enabled(enabled);
             ui[field.focus].set_visible(true);
@@ -512,7 +512,7 @@ pub fn refresh_ref_field(
             ui[field.clear_fix].set_visible(false);
         }
         Display::Disabled { reason } => {
-            update_icon(ui, field, None, None, service);
+            update_icon(ui, field, None, None, service, project);
             ui[field.frame].set_enabled(false);
             ui[field.focus].set_visible(false);
             ui[field.focus].set_enabled(false);
@@ -528,7 +528,7 @@ pub fn refresh_ref_field(
             ui[field.clear_fix].set_visible(false);
         }
         Display::Broken { table, text } => {
-            update_icon(ui, field, Some(&table), None, service);
+            update_icon(ui, field, Some(&table), None, service, project);
             let enabled = field.enabled.get();
             ui[field.frame].set_enabled(enabled);
             ui[field.focus].set_visible(true);
@@ -546,7 +546,7 @@ pub fn refresh_ref_field(
             ui[field.clear_fix].set_enabled(enabled);
         }
         Display::Free { table, text } => {
-            update_icon(ui, field, Some(&table), None, service);
+            update_icon(ui, field, Some(&table), None, service, project);
             let enabled = field.enabled.get();
             ui[field.frame].set_enabled(enabled);
             ui[field.focus].set_visible(true);
@@ -771,13 +771,14 @@ fn update_icon(
     table: Option<&str>,
     icon_key: Option<ThumbKey>,
     service: Option<&ThumbService>,
+    project: &Project,
 ) {
     let table_changed = field.icon_table.borrow().as_deref() != table;
     let key_changed = field.icon_key.borrow().as_deref() != icon_key.as_ref();
     if table_changed || key_changed {
         *field.icon_table.borrow_mut() = table.map(str::to_owned);
         *field.icon_key.borrow_mut() = icon_key.clone().map(Box::new);
-        let fallback = table_icon(table.unwrap_or(""));
+        let fallback = eostudio::table_icons::table_icon_in(Some(project), table.unwrap_or(""));
         let image = match (&icon_key, service) {
             (Some(key), Some(service)) => service
                 .request(key.clone())
@@ -908,7 +909,12 @@ impl RecordPicker {
             attach: None,
         };
         rebuild_picker_session(project, &mut session);
-        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui[self.pick].set_rows(picker_rows(
+            &session.entries,
+            &session.table,
+            service,
+            project,
+        ));
         ui.open_pick_list(self.pick, anchor);
         ui[self.pick].set_filter(filter_text.clone());
         let selected = if filter_text.trim().is_empty() {
@@ -953,7 +959,12 @@ impl RecordPicker {
             attach: None,
         };
         rebuild_picker_session(project, &mut session);
-        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui[self.pick].set_rows(picker_rows(
+            &session.entries,
+            &session.table,
+            service,
+            project,
+        ));
         ui.open_pick_list(self.pick, anchor);
         ui[self.pick].set_filter(filter_text.clone());
         let selected = if session.filter.trim().is_empty() {
@@ -1012,7 +1023,12 @@ impl RecordPicker {
             }),
         };
         rebuild_picker_session(project, &mut session);
-        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui[self.pick].set_rows(picker_rows(
+            &session.entries,
+            &session.table,
+            service,
+            project,
+        ));
         ui.open_pick_list(self.pick, anchor);
         ui[self.pick].set_filter("");
         ui[self.pick].select(Some(0));
@@ -1035,7 +1051,12 @@ impl RecordPicker {
         }
         session.filter = text;
         rebuild_picker_session(project, session);
-        ui[self.pick].set_rows(picker_rows(&session.entries, &session.table, service));
+        ui[self.pick].set_rows(picker_rows(
+            &session.entries,
+            &session.table,
+            service,
+            project,
+        ));
         ui.update_pick_list(self.pick);
         let filtered = !session.filter.trim().is_empty();
         let selected = if filtered {
@@ -1108,7 +1129,7 @@ pub(crate) fn map_picker_rows(
     if entries.first().is_some_and(|entry| entry.key.is_none()) {
         entries.remove(0);
     }
-    let rows = picker_rows(&entries, "maps", service);
+    let rows = picker_rows(&entries, "maps", service, project);
     (entries, rows)
 }
 
@@ -1120,7 +1141,7 @@ pub(crate) fn build_picker_rows(
     service: Option<&ThumbService>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
     let entries = build_picker_base(project, table);
-    let rows = picker_rows(&entries, table, service);
+    let rows = picker_rows(&entries, table, service, project);
     (entries, rows)
 }
 
@@ -1294,8 +1315,9 @@ fn picker_rows(
     entries: &[PickerEntry],
     table: &str,
     service: Option<&ThumbService>,
+    project: &Project,
 ) -> Vec<PickRow> {
-    let fallback = table_icon(table);
+    let fallback = eostudio::table_icons::table_icon_in(Some(project), table);
     entries
         .iter()
         .map(|entry| {
@@ -2234,7 +2256,8 @@ impl App {
             let target_name = crate::display::record_name(&project, &target_table, target_key);
             let source_name =
                 crate::display::record_name(&project, &spec.source_table, &source_key);
-            let source_table_title = crate::display::table_singular_title(&spec.source_table);
+            let source_table_title =
+                crate::display::table_singular_title_in(Some(&project), &spec.source_table);
             let old_label = match &old_ref {
                 Value::Ref(RefValue::Key(key)) => {
                     let old_table = edit::reference_info(&project, &source, &ref_path)
@@ -2408,7 +2431,7 @@ fn attach_status_message(
     let target_name = crate::display::record_name(project, target_table, target_key);
     format!(
         "{source_name} is now the {} of {target_name}",
-        crate::display::table_singular_title(target_table)
+        crate::display::table_singular_title_in(Some(project), target_table)
     )
 }
 

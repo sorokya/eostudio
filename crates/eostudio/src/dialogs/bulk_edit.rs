@@ -226,7 +226,10 @@ pub(crate) fn show_bulk_edit_dialog(
     initial_filter: &str,
 ) -> Option<BulkEditDialog> {
     let schema = project.schema(table)?.clone();
-    let title = format!("Edit Multiple {}", display::table_title(table));
+    let title = format!(
+        "Edit Multiple {}",
+        display::table_title_in(Some(project), table)
+    );
     let mut records: Vec<(Key, String)> = project
         .tables
         .get(table)?
@@ -718,7 +721,7 @@ pub(crate) fn show_bulk_edit_dialog(
             scroll,
             Label::new(format!(
                 "No shared fields are available for bulk editing in {}.",
-                display::table_title(table)
+                display::table_title_in(Some(project), table)
             ))
             .show_accel_char(false)
             .word_wrap(true)
@@ -1643,7 +1646,11 @@ fn apply_changes(app: &mut App, ui: &mut Ui<Msg>) {
     match applied {
         Some(Ok(())) => {
             app.project_undo.push(command, false);
-            let noun = display::table_singular_noun(&table);
+            let noun = app
+                .open
+                .as_ref()
+                .map(|open| display::table_singular_noun_in(Some(&open.project), &table))
+                .unwrap_or_else(|| display::table_singular_noun(&table).to_owned());
             let plural = if changed_count == 1 {
                 noun.to_owned()
             } else {
@@ -1700,7 +1707,10 @@ impl App {
         status::set_message(
             ui,
             self.status,
-            format!("Edit Multiple {} opened", display::table_title(table)),
+            format!(
+                "Edit Multiple {} opened",
+                display::table_title_in(Some(project.as_ref()), table)
+            ),
         );
     }
 
