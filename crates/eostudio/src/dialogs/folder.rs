@@ -7,6 +7,7 @@ use bevel::{FileView, FolderDialog, FolderDialogOptions, FolderDialogResult, For
 use crate::app::App;
 use crate::dialogs::messages::{FolderTarget, WorkMsg};
 use crate::msg::Msg;
+use crate::shell::status;
 
 pub struct FolderPick {
     pub dialog: FolderDialog<Msg>,
@@ -48,6 +49,9 @@ impl App {
             |action| Msg::Work(WorkMsg::FolderDialogAction(action)),
             |result| Msg::Work(WorkMsg::FolderDialogResult(result)),
         );
+        if dialog.is_native() {
+            status::set_message(ui, self.status, crate::dialogs::WAITING_FOR_PICKER);
+        }
         self.folder_pick = Some(FolderPick { dialog, target });
     }
 
@@ -117,8 +121,15 @@ impl App {
                 let Some(pick) = self.folder_pick.take() else {
                     return;
                 };
-                if let FolderDialogResult::Folder { path } = result {
-                    self.apply_folder_choice(ui, pick.target, path);
+                match result {
+                    FolderDialogResult::Folder { path } => {
+                        status::set_message(ui, self.status, "Folder chosen");
+                        self.apply_folder_choice(ui, pick.target, path);
+                    }
+                    FolderDialogResult::Cancelled => {
+                        status::set_message(ui, self.status, "Folder picker canceled");
+                    }
+                    FolderDialogResult::Failed { .. } => {}
                 }
             }
             _ => {}
@@ -142,6 +153,7 @@ impl App {
                         ui[dialog.name_edit].set_text(leaf);
                     }
                     crate::dialogs::new_project::update_dialog(ui, dialog);
+                    crate::dialogs::new_project::focus_continue_if_enabled(ui, dialog);
                 }
             }
             FolderTarget::ImportFolder => {
@@ -163,6 +175,7 @@ impl App {
                     }
                     dialog.clear_errors();
                     crate::dialogs::import::update_dialog(ui, dialog);
+                    crate::dialogs::import::focus_continue_if_enabled(ui, dialog);
                 }
             }
             FolderTarget::ExportOutput => {

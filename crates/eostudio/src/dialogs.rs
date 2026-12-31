@@ -52,10 +52,14 @@ use crate::gfx_doc::GfxUsage;
 use crate::msg::{GfxAddSource, GfxMsg, Msg, ProjectMsg, TreeMsg};
 use crate::quest_doc::new_quest::QuestStartingPoint;
 
+/// Status-bar message while a system file/folder picker waits for the user.
+pub(crate) const WAITING_FOR_PICKER: &str = "Waiting for the file picker. Press Esc to cancel it.";
+
 /// Handles to the widgets of the Open Project dialog that the app updates.
 pub struct OpenProjectDialog {
     pub form: FormId,
     pub edit: Handle<Edit<Msg>>,
+    pub ok: Handle<Button<Msg>>,
 }
 
 /// Shows the modal Open Project dialog with the recent-projects list and a Browse… button.
@@ -143,7 +147,7 @@ pub fn show_open_project_dialog(
                 .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
         );
     }
-    form.add(
+    let ok = form.add(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
@@ -162,6 +166,7 @@ pub fn show_open_project_dialog(
     OpenProjectDialog {
         form: form.id(),
         edit,
+        ok,
     }
 }
 

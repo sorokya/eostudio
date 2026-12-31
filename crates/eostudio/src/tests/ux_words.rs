@@ -1155,6 +1155,12 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
         welcome.iter().any(|text| text == "Recent Projects"),
         "welcome recent heading is Title Case: {welcome:?}"
     );
+    assert!(
+        welcome
+            .iter()
+            .any(|text| text.contains("Vanilla") && text.contains("REOSERV")),
+        "welcome lists all export formats including REOSERV: {welcome:?}"
+    );
     assert_no_ascii_ellipsis("welcome", &welcome);
 
     // Options: Title Case group captions and buttons matching Help's Reset Layout.

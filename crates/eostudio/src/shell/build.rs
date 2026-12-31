@@ -436,7 +436,15 @@ fn run_import_job(
     token: u64,
 ) -> Result<ImportJobOk, String> {
     send_progress(&sender, token, "Preparing import\u{2026}", 5);
-    let target = absolute_path(&request.target);
+    let target = if request.target.is_absolute() {
+        request.target.clone()
+    } else if request.create_project {
+        crate::settings::default_project_parent()
+            .map(|parent| parent.join(&request.target))
+            .unwrap_or_else(|| absolute_path(&request.target))
+    } else {
+        absolute_path(&request.target)
+    };
     let mut notes = Vec::new();
     let mut created = false;
     if request.create_project {

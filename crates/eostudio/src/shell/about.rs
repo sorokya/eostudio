@@ -41,8 +41,8 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
     form.add(
         Label::new(
             "Edit items, NPCs, spells, maps, quests, graphics, client data and schemas in one \
-             deterministic project, then validate and export to Vanilla, EOSERV or Deep \
-             server files.",
+             deterministic project, then validate and export to Vanilla, EOSERV, Deep or \
+             REOSERV server files.",
         )
         .show_accel_char(false)
         .word_wrap(true)

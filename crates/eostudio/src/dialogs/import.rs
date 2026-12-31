@@ -748,6 +748,14 @@ fn validation_message(dialog: &ImportDialog) -> Result<(), String> {
     Err("Choose at least one data set to import.".to_owned())
 }
 
+/// Puts the keyboard focus on Import when the added files and choices enable it, so Enter
+/// confirms instead of opening the picker again.
+pub(crate) fn focus_continue_if_enabled(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
+    if ui[dialog.ok].is_enabled() {
+        ui.focus(dialog.ok);
+    }
+}
+
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
     let empty = dialog.rows.is_empty();
     ui[dialog.empty_drop].set_visible(empty);
@@ -1183,6 +1191,7 @@ impl App {
         dialog.scan_token = None;
         dialog.scan_folder.clear();
         dialog.scan_files = 0;
+        let scanned = result.is_ok();
         match result {
             Ok(done) => {
                 for path in done.paths {
@@ -1228,6 +1237,9 @@ impl App {
             }
         }
         update_dialog(ui, &mut dialog);
+        if scanned {
+            focus_continue_if_enabled(ui, &dialog);
+        }
         self.import_dialog = Some(dialog);
     }
 
@@ -1248,6 +1260,9 @@ impl App {
                 .map(|path| path.to_string_lossy().into_owned())
         };
         let file_dialog = show_import_files_dialog(ui, owner, initial_dir.as_deref());
+        if file_dialog.is_native() {
+            status::set_message(ui, self.status, crate::dialogs::WAITING_FOR_PICKER);
+        }
         self.import_file_dialog = Some(file_dialog);
     }
 
@@ -1397,8 +1412,16 @@ impl App {
             }
             WorkMsg::ImportFileDialogResult(result) => {
                 let _ = self.import_file_dialog.take();
-                if let bevel::FileDialogResult::Open { path, .. } = result {
-                    self.add_import_paths(ui, &[PathBuf::from(path)]);
+                match result {
+                    bevel::FileDialogResult::Open { path, .. } => {
+                        status::set_message(ui, self.status, "File chosen");
+                        self.add_import_paths(ui, &[PathBuf::from(path)]);
+                    }
+                    bevel::FileDialogResult::Cancelled => {
+                        status::set_message(ui, self.status, "File picker canceled");
+                    }
+                    bevel::FileDialogResult::Save { .. }
+                    | bevel::FileDialogResult::Failed { .. } => {}
                 }
             }
             WorkMsg::ImportScanProgress {

@@ -539,6 +539,7 @@ pub struct App {
     pub(crate) open_dialog_path: String,
     pub(crate) open_dialog_form: Option<FormId>,
     pub(crate) open_dialog_edit: Option<Handle<Edit<Msg>>>,
+    pub(crate) open_dialog_ok: Option<Handle<bevel::Button<Msg>>>,
     pub(crate) open_error_form: Option<FormId>,
     pub(crate) open_file_dialog: Option<bevel::FileDialog<Msg>>,
     /// The Welcome document shown while no project is open.
@@ -934,6 +935,7 @@ impl Application for App {
             open_dialog_path: String::new(),
             open_dialog_form: None,
             open_dialog_edit: None,
+            open_dialog_ok: None,
             open_error_form: None,
             open_file_dialog: None,
             welcome_panel: None,
@@ -2653,6 +2655,7 @@ impl App {
                 }
                 self.open_dialog = false;
                 self.open_dialog_edit = None;
+                self.open_dialog_ok = None;
                 self.open_file_dialog = None;
                 self.request_project_switch(ui, PendingSwitch::OpenProject(PathBuf::from(path)));
             }
@@ -2660,6 +2663,7 @@ impl App {
                 self.open_dialog = false;
                 self.open_dialog_form = None;
                 self.open_dialog_edit = None;
+                self.open_dialog_ok = None;
                 self.open_file_dialog = None;
                 if result == ModalResult::Ok {
                     let path = self.open_dialog_path.trim().to_owned();
@@ -2679,6 +2683,7 @@ impl App {
             ProjectMsg::OpenFileDialogResult(result) => {
                 self.open_file_dialog = None;
                 if let bevel::FileDialogResult::Open { path, .. } = result {
+                    status::set_message(ui, self.status, "File chosen");
                     let root = dialogs::project_root_from_path(PathBuf::from(path));
                     let text = root.to_string_lossy().into_owned();
                     self.open_dialog_path = text.clone();
@@ -2687,6 +2692,15 @@ impl App {
                     {
                         widget.set_text(text);
                     }
+                    // Choosing a manifest continues with OK, so Enter confirms instead of
+                    // opening the picker again.
+                    if let Some(ok) = self.open_dialog_ok
+                        && ui.get(ok).is_some_and(|button| button.is_enabled())
+                    {
+                        ui.focus(ok);
+                    }
+                } else if matches!(result, bevel::FileDialogResult::Cancelled) {
+                    status::set_message(ui, self.status, "File picker canceled");
                 }
             }
             ProjectMsg::Loaded {
@@ -3011,6 +3025,7 @@ impl App {
         );
         self.open_dialog_form = Some(dialog.form);
         self.open_dialog_edit = Some(dialog.edit);
+        self.open_dialog_ok = Some(dialog.ok);
     }
 
     fn show_browse_dialog(&mut self, ui: &mut Ui<Msg>) {
@@ -3019,7 +3034,11 @@ impl App {
         }
         let owner = self.open_dialog_form.unwrap_or(self.form);
         let initial = self.open_dialog_path.clone();
-        self.open_file_dialog = Some(dialogs::show_browse_project_dialog(ui, owner, &initial));
+        let dialog = dialogs::show_browse_project_dialog(ui, owner, &initial);
+        if dialog.is_native() {
+            status::set_message(ui, self.status, dialogs::WAITING_FOR_PICKER);
+        }
+        self.open_file_dialog = Some(dialog);
     }
 
     fn select_recent_dialog_path(&mut self, ui: &mut Ui<Msg>, index: usize) -> Option<String> {

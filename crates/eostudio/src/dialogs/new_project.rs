@@ -95,9 +95,7 @@ pub fn show_new_project_dialog(
     );
     let git_check = form.add(
         CheckBox::new("Track Changes with Git")
-            .hint(
-                "Creates a Git repository and configures the ID-lock merge driver so ids.lock.toml merges cleanly.",
-            )
+            .hint("Creates a Git repository, so you can see and undo changes.")
             .checked(true)
             .bounds(90, 144, 520, 17)
             .on_change(|checked| Msg::Work(WorkMsg::NewProjectGitInit(checked))),
@@ -230,6 +228,14 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
             ui[dialog.validation].set_caption(caption);
             ui[dialog.ok].set_enabled(false);
         }
+    }
+}
+
+/// Puts the keyboard focus on Create when the chosen folder makes the dialog ready to
+/// continue, so Enter confirms instead of opening the picker again.
+pub(crate) fn focus_continue_if_enabled(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
+    if ui[dialog.ok].is_enabled() {
+        ui.focus(dialog.ok);
     }
 }
 

@@ -159,8 +159,8 @@ pub fn show_welcome(
         panel_start,
         Label::new(
             "Edit the data files of an Endless Online server and client \u{2014} items, NPCs, \
-             maps, quests, graphics and texts \u{2014} and export them back to Vanilla, EOSERV \
-             or Deep formats.",
+             maps, quests, graphics and texts \u{2014} and export them back to Vanilla, EOSERV, \
+             Deep or REOSERV formats.",
         )
         .show_accel_char(false)
         .word_wrap(true)
@@ -194,7 +194,7 @@ pub fn show_welcome(
         Button::new("&Import\u{2026}")
             .image(icons::image(Icon::Import))
             .bounds(0, 0, 124, 28)
-            .hint("Create a project from Vanilla, EOSERV or Deep server files")
+            .hint("Create a project from Vanilla, EOSERV, Deep or REOSERV server files")
             .on_click(Msg::Menu(MenuMsg::ImportProject)),
     );
 
@@ -367,7 +367,7 @@ pub fn layout_welcome(ui: &mut Ui<Msg>, layout: &WelcomeLayout, width: i32, heig
     let blurb_w = col_w - PAD * 2;
     let blurb_lines = 2.max(ceil_div(
         ui.text_size(
-            "Edit the data files of an Endless Online server and client \u{2014} items, NPCs, maps, quests, graphics and texts \u{2014} and export them back to Vanilla, EOSERV or Deep formats.",
+            "Edit the data files of an Endless Online server and client \u{2014} items, NPCs, maps, quests, graphics and texts \u{2014} and export them back to Vanilla, EOSERV, Deep or REOSERV formats.",
             false,
         )
         .width,
