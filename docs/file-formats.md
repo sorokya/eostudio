@@ -479,9 +479,9 @@ report and the import report list every case. The common ones are:
 
 ## Files that EO Studio doesn't edit
 
-Sounds (`sfx`), music (`mfx`, `jbox`), and the original server's `dbb001.ebf` and `dvf001.evf`
-have no editor. Import stores them in the project, and they are written back unchanged when you
-build for the same format.
+Sounds (`sfx`), music (`mfx`, `jbox`), programs, settings and the original server's `dbb001.ebf`
+and `dvf001.evf` have no editor. Import does not copy them; it reports them as not imported. A
+client build contains only the files EO Studio edits, so copy the result over a complete client.
 
 ## For developers
 

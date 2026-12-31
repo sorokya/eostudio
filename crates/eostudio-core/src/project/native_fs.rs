@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::fs::{DirEntry, Fs, FsError, LinkStatus, TEMP_FILE_PREFIX};
+use super::fs::{DirEntry, FileMetadata, Fs, FsError, LinkStatus, TEMP_FILE_PREFIX};
 
 /// A filesystem backed by `std::fs`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -540,6 +540,22 @@ impl Fs for NativeFs {
 
     fn exists(&self, path: &str) -> Result<bool, FsError> {
         Ok(Path::new(path).exists())
+    }
+
+    fn file_metadata(&self, path: &str) -> Result<FileMetadata, FsError> {
+        let metadata =
+            std::fs::metadata(Path::new(path)).map_err(|error| map_error(path, error))?;
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64);
+        Ok(FileMetadata {
+            is_file: metadata.is_file(),
+            is_dir: metadata.is_dir(),
+            len: metadata.len(),
+            modified_ms,
+        })
     }
 
     fn remove_file(&self, path: &str) -> Result<(), FsError> {

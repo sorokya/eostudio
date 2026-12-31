@@ -820,9 +820,6 @@ fn allowed_eoserv_path(path: &str) -> Option<&'static str> {
             "EOSERV formulas.ini stores RPN and cannot keep every canonical formula expression or unsupported formula",
         );
     }
-    if path.starts_with("passthrough/eoserv/") {
-        return Some("EOSERV keeps its INI files as templates under passthrough/eoserv");
-    }
     None
 }
 

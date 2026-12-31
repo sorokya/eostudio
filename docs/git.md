@@ -35,8 +35,8 @@ ids.lock.toml merge=eostudio-ids
 
 New projects created with `eostudio-cli new` get both for you, together
 with LF line-ending rules for canonical project text (`* text=auto eol=lf`) and
-verbatim handling for quest sources and passthrough files. Existing projects
-are not changed when opened.
+verbatim handling for quest sources. Existing projects are not changed when
+opened. Old projects may still have files under `passthrough/`; they are left on disk unchanged.
 
 ## Read-only Git views and filters
 

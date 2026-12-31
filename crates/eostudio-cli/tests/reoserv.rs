@@ -72,10 +72,9 @@ fn import_export_and_roundtrip_a_standalone_arenas_ron_keeps_bytes() {
         "import failed:\n{stdout}\n{stderr}"
     );
     assert!(stdout.contains("arenas=1"), "{stdout}");
-    assert_eq!(
-        fs::read(project.join("passthrough/reoserv/config/Arenas.ron")).expect("template"),
-        ARENAS_RON,
-        "the original file is kept for exact output"
+    assert!(
+        !project.join("passthrough").exists(),
+        "Arenas.ron is parsed, not kept as a template"
     );
     let import_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&import_loss).expect("import loss"))
@@ -96,10 +95,17 @@ fn import_export_and_roundtrip_a_standalone_arenas_ron_keeps_bytes() {
         output.status.success(),
         "export failed:\n{stdout}\n{stderr}"
     );
-    assert_eq!(
-        fs::read(out.join("config/Arenas.ron")).expect("exported Arenas.ron"),
-        ARENAS_RON,
-        "an unchanged arena list keeps its comments and formatting byte for byte"
+    let exported = fs::read_to_string(out.join("config/Arenas.ron")).expect("exported Arenas.ron");
+    assert!(
+        exported.starts_with("// "),
+        "export has a format comment: {exported}"
+    );
+    assert!(exported.contains("map: 46,"), "{exported}");
+    assert!(exported.contains("rate: 90,"), "{exported}");
+    assert!(exported.contains("block: 4,"), "{exported}");
+    assert!(
+        exported.contains("( from: ( x: 11, y: 44 ), to: ( x: 12, y: 24 ) )"),
+        "{exported}"
     );
     let export_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&export_loss).expect("export loss"))

@@ -571,6 +571,7 @@ pub struct App {
     /// M11 project workflow dialogs and background job state.
     pub(crate) new_project_dialog: Option<dialogs::new_project::NewProjectDialog>,
     pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
+    pub(crate) import_scan_next_token: u64,
     pub(crate) import_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) export_dialog: Option<dialogs::export::ExportDialog>,
     pub(crate) client_drawing_export_dialog:
@@ -953,6 +954,7 @@ impl Application for App {
             settings_save_count: 0,
             new_project_dialog: None,
             import_dialog: None,
+            import_scan_next_token: 0,
             import_file_dialog: None,
             export_dialog: None,
             client_drawing_export_dialog: None,
@@ -1201,6 +1203,8 @@ fn message_is_background(message: &Msg) -> bool {
             | Msg::Recovery(_)
             | Msg::Watch(_)
             | Msg::Work(crate::dialogs::messages::WorkMsg::JobProgress { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::ImportScanProgress { .. })
+            | Msg::Work(crate::dialogs::messages::WorkMsg::ImportScanFinished { .. })
             | Msg::Work(crate::dialogs::messages::WorkMsg::ImportFinished { .. })
             | Msg::Work(crate::dialogs::messages::WorkMsg::SaveFinished { .. })
             | Msg::Work(crate::dialogs::messages::WorkMsg::BuildFinished { .. })

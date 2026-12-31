@@ -78,7 +78,6 @@ fn empty_project(dir: &Path, targets: &[(&str, &str)]) {
             );
         }
     }
-    project.insert_passthrough("server/marker.txt".to_owned(), b"marker".to_vec());
     project.mark_manifest_dirty();
     let root = dir.to_string_lossy().into_owned();
     project.save(&NativeFs, &root).expect("save project");

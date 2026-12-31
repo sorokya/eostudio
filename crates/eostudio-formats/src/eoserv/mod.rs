@@ -10,11 +10,8 @@
 //!
 //! Exact mappings are cited in each module (eo-verity
 //! `docs/server/EOSERV_IMPORT.md` §4-5, etheos sources/data, and the M4.5
-//! `eostudio_core::eoserv_formulas` converter). Source INI bytes are kept in
-//! the project's passthrough tree under `eoserv/` as templates so comments,
-//! key order and formatting survive an EOSERV → project → EOSERV round trip;
-//! unknown source files are kept there verbatim too. Nothing is written to
-//! the source folder.
+//! `eostudio_core::eoserv_formulas` converter). Export writes fresh canonical
+//! INI files from the project. Nothing is written to the source folder.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,8 +50,6 @@ pub struct EoservImportReport {
     /// Record counts per schema table and per INI source file.
     pub counts: BTreeMap<String, usize>,
     pub warnings: Vec<String>,
-    /// Original paths kept under `passthrough/eoserv/` (unknown files).
-    pub passthrough: Vec<String>,
     pub losses: LossReport,
     pub conflicts: crate::ConflictCounts,
     /// References that still point at no record after the linking pass.
@@ -136,11 +131,6 @@ pub const EOSERV_INI_FILES: &[&str] = &[
     "arenas.ini",
 ];
 
-/// The template path under the project's `passthrough/` tree.
-pub fn template_path(name: &str) -> String {
-    format!("eoserv/{name}")
-}
-
 /// Whether `path` is one of the built-in EOSERV data files the importer
 /// reads. Prefer [`recognizes_data_in`] with the open project.
 pub fn recognizes_data(path: &str) -> bool {
@@ -210,9 +200,8 @@ pub fn split_list(value: &str) -> Vec<&str> {
 /// Imports an EOSERV/etheos data folder (in-memory file list) into `project`.
 ///
 /// Client pubs are imported first so the INIs can resolve item, NPC, spell
-/// and class references through the id lock. Source INI bytes are stored as
-/// templates under `passthrough/eoserv/`; unrecognised files are stored there
-/// too so the round trip keeps them.
+/// and class references through the id lock. INIs are parsed into project
+/// data; unrecognised files are reported as not imported.
 pub fn import(
     files: &[EoservFile],
     project: &mut Project,
@@ -260,7 +249,6 @@ pub(crate) fn import_with_policy_mode(
     let mut map_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut quest_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut ini_files: BTreeMap<&'static str, EoservFile> = BTreeMap::new();
-    let mut passthrough: Vec<EoservFile> = Vec::new();
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
     let mut seen_data: BTreeMap<String, String> = BTreeMap::new();
     let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), EoservError> {
@@ -301,8 +289,6 @@ pub(crate) fn import_with_policy_mode(
         } else if let Some(name) = EOSERV_INI_FILES.iter().copied().find(|name| lower == *name) {
             claim(&mut seen_paths, &original)?;
             ini_files.insert(name, file);
-        } else {
-            passthrough.push(file);
         }
     }
 
@@ -312,7 +298,6 @@ pub(crate) fn import_with_policy_mode(
     let has_existing_data = !project.lock.is_empty()
         || !project.map_documents.is_empty()
         || !project.quests.is_empty()
-        || !project.passthrough.is_empty()
         || !project.client_files.is_empty()
         || project.tables.values().any(|records| !records.is_empty());
     pubs::import(&pub_files, project, &mut report, policy)?;
@@ -331,13 +316,6 @@ pub(crate) fn import_with_policy_mode(
         let Some(file) = ini_files.remove(name) else {
             continue;
         };
-        let template = template_path(name);
-        if report
-            .conflicts
-            .decide(project.passthrough.contains_key(&template), policy)
-        {
-            project.insert_passthrough(template, file.bytes.clone());
-        }
         let doc = ini::IniDocument::parse_bytes(&file.path, &file.bytes)?;
         match *name {
             "shops.ini" => shops::import(&doc, project, &mut report, policy)?,
@@ -356,18 +334,6 @@ pub(crate) fn import_with_policy_mode(
     let quest_count = quests::import(&quest_files, project, policy, &mut report.conflicts)?;
     report.counts.insert("quests".to_owned(), quest_count);
 
-    for file in passthrough {
-        let relative = format!("eoserv/{}", file.path);
-        if !report
-            .conflicts
-            .decide(project.passthrough.contains_key(&relative), policy)
-        {
-            continue;
-        }
-        report.passthrough.push(file.path.clone());
-        project.insert_passthrough(relative, file.bytes);
-    }
-
     project.mark_manifest_dirty();
     project.mark_lock_dirty();
     if link {
@@ -377,6 +343,36 @@ pub(crate) fn import_with_policy_mode(
         report.link = link;
     }
     Ok(report)
+}
+
+/// The displayed name of a record in `table` with id `id`, for export group
+/// comments. Empty or missing names give `None`.
+pub(crate) fn record_name_by_id(project: &Project, table: &str, id: u32) -> Option<String> {
+    let key = project.lock.table(table)?.key_of(id)?.clone();
+    record_name_by_key(project, table, &key)
+}
+
+/// The displayed name of record `key` in `table`.
+pub(crate) fn record_name_by_key(project: &Project, table: &str, key: &Key) -> Option<String> {
+    let schema = project.schema(table)?;
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&eostudio_core::schema::Role::Name))?;
+    let record = project.tables.get(table)?.get(key)?;
+    roles::field_str(record, field)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+}
+
+/// The displayed name of the project map with id `id`.
+pub(crate) fn map_name_by_id(project: &Project, id: u32) -> Option<String> {
+    let key = project.lock.table("maps")?.key_of(id)?;
+    let schema = project.schema("maps")?;
+    let map = project.map_documents.get(key)?;
+    let name = eostudio_core::map_model::map_name(map, schema).trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// IDs used by cross-format reference conversion on export.
@@ -508,7 +504,7 @@ pub(crate) fn export_ref_id(
     }
 }
 
-/// Exports a project as the recognised EOSERV files plus passthrough files.
+/// Exports a project as freshly written EOSERV files.
 pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
     assign_export_ids(project, eostudio_core::schema::BuildKind::Eoserv)?;
     let ids = collect_export_ids(project);
@@ -517,33 +513,15 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
 
     out.extend(pubs::export(project, &ids, &mut losses)?);
 
-    let template =
-        |project: &Project, name: &str| -> Result<Option<ini::IniDocument>, EoservError> {
-            match project.passthrough.get(&template_path(name)) {
-                Some(bytes) => Ok(Some(ini::IniDocument::parse_bytes(name, bytes)?)),
-                None => Ok(None),
-            }
-        };
-
     for name in EOSERV_INI_FILES {
-        let doc = template(project, name)?;
-        if *name == "arenas.ini"
-            && doc.is_none()
-            && project
-                .tables
-                .get("arenas")
-                .is_none_or(|records| records.is_empty())
-        {
-            continue;
-        }
         let bytes = match *name {
-            "shops.ini" => shops::export(project, doc.as_ref(), &ids, &mut losses)?,
-            "skills.ini" => skills::export(project, doc.as_ref(), &ids, &mut losses)?,
-            "drops.ini" => drops::export(project, doc.as_ref(), &ids, &mut losses)?,
-            "home.ini" => home::export(project, doc.as_ref(), &ids, &mut losses)?,
-            "speech.ini" => speech::export(project, doc.as_ref(), &ids, &mut losses)?,
-            "formulas.ini" => formulas::export(project, doc.as_ref(), &mut losses)?,
-            "arenas.ini" => arenas::export(project, doc.as_ref(), &ids, &mut losses)?,
+            "shops.ini" => shops::export(project, &ids, &mut losses)?,
+            "skills.ini" => skills::export(project, &ids, &mut losses)?,
+            "drops.ini" => drops::export(project, &ids, &mut losses)?,
+            "home.ini" => home::export(project, &ids, &mut losses)?,
+            "speech.ini" => speech::export(project, &ids, &mut losses)?,
+            "formulas.ini" => formulas::export(project, &mut losses)?,
+            "arenas.ini" => arenas::export(project, &ids, &mut losses)?,
             _ => continue,
         };
         out.push(EoservFile {
@@ -559,28 +537,7 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
         out.push(EoservFile { path, bytes });
     }
 
-    // Unknown files kept verbatim under passthrough/eoserv/. Recognised INI
-    // templates, maps and quests are regenerated above, not copied.
-    for (relative, bytes) in &project.passthrough {
-        let Some(rest) = relative.strip_prefix("eoserv/") else {
-            continue;
-        };
-        if EOSERV_INI_FILES.contains(&rest)
-            || pubs::classify_path(project, rest).is_some()
-            || maps::classify_etheos_path(rest).is_some()
-            || quests::classify_eoserv_path(rest).is_some()
-        {
-            continue;
-        }
-        out.push(EoservFile {
-            path: rest.to_owned(),
-            bytes: bytes.clone(),
-        });
-    }
-
     out.sort_by(|left, right| left.path.cmp(&right.path));
-    // Deduplicate paths defensively (passthrough might hold an old copy of a
-    // recognised output path).
     let mut seen = BTreeSet::new();
     out.retain(|file| seen.insert(file.path.clone()));
     Ok(EoservExport { files: out, losses })

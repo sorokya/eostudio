@@ -30,6 +30,7 @@ const OWNER_TABLE: &str = "npcs";
 struct RawSpeech {
     npc: i64,
     frequency: Option<String>,
+    frequency_line: Option<usize>,
     chance_raw: Option<String>,
     chance: Option<f64>,
     /// Sequential from 1, as etheos reads them.
@@ -55,6 +56,7 @@ fn speech_mut(records: &mut Vec<RawSpeech>, npc: i64) -> &mut RawSpeech {
     records.push(RawSpeech {
         npc,
         frequency: None,
+        frequency_line: None,
         chance_raw: None,
         chance: None,
         messages: Vec::new(),
@@ -104,7 +106,9 @@ fn parse(doc: &IniDocument) -> Result<ParsedSpeech, EoservError> {
         let npc = parse_int(head, FILE, entry.line, "NPC id")?;
         match tail {
             "frequency" => {
-                speech_mut(&mut records, npc).frequency = Some(value.to_owned());
+                let record = speech_mut(&mut records, npc);
+                record.frequency = Some(value.to_owned());
+                record.frequency_line = Some(entry.line);
             }
             "chance" => {
                 let chance = parse_chance(value, FILE, entry.line)?;
@@ -160,25 +164,6 @@ fn parse(doc: &IniDocument) -> Result<ParsedSpeech, EoservError> {
     Ok(ParsedSpeech { records, unknown })
 }
 
-fn baseline_entries(parsed: &ParsedSpeech) -> BTreeMap<String, String> {
-    let mut baseline = BTreeMap::new();
-    for record in &parsed.records {
-        if let Some(chance) = record.chance {
-            baseline.insert(
-                format!("{}.chance", record.npc),
-                rate_text(chance_to_rate(chance)),
-            );
-        }
-        for (index, message) in record.messages.iter().enumerate() {
-            baseline.insert(
-                format!("{}.speech.{}", record.npc, index + 1),
-                message.clone(),
-            );
-        }
-    }
-    baseline
-}
-
 fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
     for entry in unknown {
         report.losses.push(
@@ -189,11 +174,11 @@ fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
                 TABLE,
                 entry.key.split('.').next().unwrap_or(""),
                 entry.key.clone(),
-                "speech.ini key has no counterpart in the project talk record; kept in the template only",
+                "speech.ini key has no counterpart in the project talk record; the line is not imported",
             )
-            .old(entry.value.clone()),
+            .old(entry.value.clone())
+            .line(entry.line as u32),
         );
-        let _ = entry.line;
     }
 }
 
@@ -255,7 +240,8 @@ pub(crate) fn import(
                     "frequency",
                     "etheos speech frequency is not carried; the original server's talk timing is fixed",
                 )
-                .old(frequency.clone()),
+                .old(frequency.clone())
+                .line(raw.frequency_line.unwrap_or(0) as u32),
             );
         }
         if let Some(field) = require_role(
@@ -380,20 +366,6 @@ pub(crate) fn import(
     Ok(())
 }
 
-fn managed_key(key: &str) -> bool {
-    let Some((head, tail)) = key.split_once('.') else {
-        return false;
-    };
-    if head.parse::<i64>().is_err() {
-        return false;
-    }
-    if tail == "chance" {
-        return true;
-    }
-    tail.strip_prefix("speech.")
-        .is_some_and(|index| index.parse::<usize>().is_ok())
-}
-
 fn export_int(
     field: &Field,
     record: &Record,
@@ -452,7 +424,6 @@ fn owner_id(value: Option<&Value>, ids: &ExportIds, label: &str, losses: &mut Lo
 
 fn desired_entries(
     project: &Project,
-    baseline: Option<&BTreeMap<String, String>>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Vec<(String, String)> {
@@ -533,7 +504,7 @@ fn desired_entries(
             let rate = export_int(field, input.record, None, ids, &label, losses);
             if (0..=100).contains(&rate) {
                 let key = format!("{label}.chance");
-                if rate != 0 || baseline.is_some_and(|baseline| baseline.contains_key(&key)) {
+                if rate != 0 {
                     desired.push((key, rate_text(rate)));
                 }
             } else {
@@ -578,9 +549,7 @@ fn desired_entries(
             }
             for (index, message) in messages.iter().enumerate() {
                 let key = format!("{label}.speech.{}", index + 1);
-                if !message.is_empty()
-                    || baseline.is_some_and(|baseline| baseline.contains_key(&key))
-                {
+                if !message.is_empty() {
                     desired.push((key, message.clone()));
                 }
             }
@@ -589,26 +558,27 @@ fn desired_entries(
     desired
 }
 
-/// Exports the project's talk records as `speech.ini`.
+/// Exports the project's talk records as `speech.ini`, written freshly in
+/// canonical order.
 pub(crate) fn export(
     project: &Project,
-    template: Option<&IniDocument>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Result<Vec<u8>, EoservError> {
-    if let Some(doc) = template {
-        let parsed = parse(doc)?;
-        let baseline = baseline_entries(&parsed);
-        let driver = desired_entries(project, Some(&baseline), ids, losses);
-        Ok(doc.render_updates(&driver, &baseline, &managed_key)?)
-    } else {
-        let driver = desired_entries(project, None, ids, losses);
-        Ok(IniDocument::render_new(
-            &[
-                "NPC speech information (etheos speech.ini format).",
-                "id.chance = percent; id.speech.N = phrase",
-            ],
-            &driver,
-        ))
-    }
+    let driver = desired_entries(project, ids, losses);
+    let group_name = |prefix: &str| {
+        prefix
+            .parse::<u32>()
+            .ok()
+            .and_then(|id| super::record_name_by_id(project, "npcs", id))
+    };
+    IniDocument::render_new(
+        &[
+            "NPC speech information (etheos speech.ini format).",
+            "Each record has id.chance = percent and id.speech.N = phrase lines.",
+        ],
+        &driver,
+        &group_name,
+    )
+    .map_err(EoservError::from)
 }

@@ -23,9 +23,9 @@ use eostudio_core::map_model::MapDocument;
 use eostudio_core::project::{
     BinaryFileMeta, Project, QuestDialect, QuestSource, content_hash, derive_checksum,
 };
+use eostudio_core::record::stored::{raw_default_record, stored_record_from_table};
 use eostudio_core::record::{
-    Record, RefValue, Value, default_record, ids_to_refs, record_from_toml_table,
-    record_to_toml_table, refs_to_ids,
+    Record, RefValue, Value, default_record, ids_to_refs, record_to_toml_table, refs_to_ids,
 };
 use eostudio_core::schema::presets;
 use eostudio_core::schema::{
@@ -38,6 +38,7 @@ use crate::ConflictPolicy;
 use crate::codec::{self, CodecError, Header};
 use crate::conflict::{ResolvedKey, resolve_numbered_key, seed_lock};
 use crate::emf::{EMF_LAYOUT, EmfError, decode_map, encode_map};
+use crate::loss::{LossAction, LossEntry, LossReport};
 
 /// Preset used for the 0.0.28 Vanilla round-trip/survey.
 pub const DEFAULT_PRESET: &str = "0.0.28";
@@ -60,9 +61,6 @@ pub struct ImportReport {
     /// Record counts per schema table, plus `maps` and `quests`.
     pub counts: BTreeMap<String, usize>,
     pub dangling_refs: Vec<DanglingRef>,
-    /// Original relative paths of files kept in `passthrough/` (stored under
-    /// `passthrough/server/` or `passthrough/client/` in the project).
-    pub passthrough: Vec<String>,
     pub warnings: Vec<String>,
     pub conflicts: crate::ConflictCounts,
     /// What the project-wide linking pass linked and what is still dangling.
@@ -434,7 +432,6 @@ fn import_with_policy_mode_for_build(
     let mut raw_quests: Vec<(u32, String, Vec<u8>)> = Vec::new();
     let mut map_source_paths: BTreeMap<u32, String> = BTreeMap::new();
     let mut quest_source_paths: BTreeMap<u32, String> = BTreeMap::new();
-    let mut passthrough: Vec<(String, Vec<u8>)> = Vec::new();
 
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
     for (source_path, _) in &normalized {
@@ -523,8 +520,6 @@ fn import_with_policy_mode_for_build(
             }
             quest_source_paths.insert(id, source_path.clone());
             raw_quests.push((id, source_path, bytes));
-        } else {
-            passthrough.push((source_path, bytes));
         }
     }
 
@@ -1022,17 +1017,6 @@ fn import_with_policy_mode_for_build(
         }
     }
 
-    // Passthrough files are scoped under passthrough/server/ in the project.
-    for (path, bytes) in passthrough {
-        let relative = format!("server/{path}");
-        let exists = project.passthrough.contains_key(&relative);
-        if !report.conflicts.decide(exists, policy) {
-            continue;
-        }
-        report.passthrough.push(path.clone());
-        project.insert_passthrough(relative, bytes);
-    }
-
     // Manifest entries and lock are dirty after import.
     for (path, meta) in manifest_entries {
         let exists = project.manifest.files.contains_key(&path);
@@ -1181,11 +1165,58 @@ fn fallback_version_for_table(
 
 fn eof_from_table(
     schema: &Schema,
+    table_name: &str,
+    layout: &str,
     path: &str,
     table: &toml::Table,
+    losses: &mut LossReport,
 ) -> Result<Record, VanillaError> {
-    record_from_toml_table(table, schema)
-        .map_err(|message| invalid(path, format!("invalid `eof` pub metadata: {message}")))
+    let (mut record, stored_losses) = stored_record_from_table(table, schema);
+    for loss in stored_losses {
+        losses.push(
+            LossEntry::new(
+                "eof-value-defaulted",
+                LossAction::Defaulted,
+                path,
+                table_name,
+                "eof",
+                loss.path,
+                format!(
+                    "The trailing eof record value no longer fits the schema: {}",
+                    loss.detail
+                ),
+            )
+            .old(loss.old)
+            .new_value(loss.new),
+        );
+    }
+    if let Err(error) = codec::encode_record(schema, layout, &record) {
+        let field = error.field_path().to_owned();
+        record = raw_default_record(schema);
+        if let Some(name) = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&Role::Name))
+            .map(|field| field.name.clone())
+            .or_else(|| schema.field("name").map(|field| field.name.clone()))
+        {
+            record.insert(name, Value::Str("eof".to_owned()));
+        }
+        losses.push(
+            LossEntry::new(
+                "eof-value-defaulted",
+                LossAction::Defaulted,
+                path,
+                table_name,
+                "eof",
+                field,
+                format!("The trailing eof record value no longer fits the file layout: {error}"),
+            )
+            .old("")
+            .new_value("default"),
+        );
+    }
+    Ok(record)
 }
 
 fn synthetic_eof(schema: &Schema, path: &str) -> Result<Record, VanillaError> {
@@ -1208,16 +1239,20 @@ fn synthetic_eof(schema: &Schema, path: &str) -> Result<Record, VanillaError> {
 /// The trailing `eof` record to append on export. A file whose manifest entry
 /// has stored `eof` bytes is restored from them; an imported file without one
 /// (legacy 0.0.28 classes) stays without; a new file gets a default record.
-fn eof_record_for_path(
+pub(crate) fn eof_record_for_path(
     project: &Project,
     schema: &Schema,
     table: &str,
+    layout: &str,
     path: &str,
     file_map: &FileMap,
+    losses: &mut LossReport,
 ) -> Result<Option<Record>, VanillaError> {
     if let Some(meta) = project.manifest.files.get(path) {
         return match &meta.eof {
-            Some(eof) => Ok(Some(eof_from_table(schema, path, eof)?)),
+            Some(eof) => Ok(Some(eof_from_table(
+                schema, table, layout, path, eof, losses,
+            )?)),
             None => Ok(None),
         };
     }
@@ -1232,7 +1267,9 @@ fn eof_record_for_path(
         })
         .find_map(|(_, meta)| meta.eof.as_ref())
     {
-        return Ok(Some(eof_from_table(schema, path, eof)?));
+        return Ok(Some(eof_from_table(
+            schema, table, layout, path, eof, losses,
+        )?));
     }
     Ok(Some(synthetic_eof(schema, path)?))
 }
@@ -1358,7 +1395,30 @@ pub fn missing_file_losses(project: &Project, build: BuildKind) -> crate::loss::
         }
     }
     crate::emf::report_unstored_map_data(project, &mut losses);
+    add_unused_passthrough_loss(project, &mut losses);
     losses
+}
+
+/// Adds one loss entry when an old project still holds files in
+/// `passthrough/`. They are never written by any export.
+pub fn add_unused_passthrough_loss(project: &Project, losses: &mut crate::loss::LossReport) {
+    use crate::loss::{LossAction, LossEntry};
+    let count = project.legacy_passthrough.len();
+    if count == 0 {
+        return;
+    }
+    let noun = if count == 1 { "file" } else { "files" };
+    losses.push(LossEntry::new(
+        "unused-passthrough",
+        LossAction::Dropped,
+        "passthrough",
+        "",
+        "",
+        "files",
+        format!(
+            "{count} {noun} in the passthrough folder are no longer used and were left out of the build"
+        ),
+    ));
 }
 
 /// Exports a project as a Vanilla server folder file list.
@@ -1538,6 +1598,7 @@ fn export_selected_with_losses(
                 chunk_size,
                 build == BuildKind::Server,
                 &mut out,
+                &mut losses,
             )?;
         } else {
             // Positional table: ids are 1-based positions, gaps are blanks.
@@ -1610,6 +1671,7 @@ fn export_selected_with_losses(
                 chunk_size,
                 build == BuildKind::Server,
                 &mut out,
+                &mut losses,
             )?;
         }
     }
@@ -1746,7 +1808,15 @@ fn export_selected_with_losses(
                 entry.file.clone()
             };
             let eof = if uses_eof && index + 1 == chunk_count {
-                eof_record_for_path(project, schema, &table, &path, &file_map)?
+                eof_record_for_path(
+                    project,
+                    schema,
+                    &table,
+                    &layout_name,
+                    &path,
+                    &file_map,
+                    &mut losses,
+                )?
             } else {
                 None
             };
@@ -1823,16 +1893,6 @@ fn export_selected_with_losses(
             })?;
             out.push(VanillaFile { path, bytes });
         }
-
-        // 6. Passthrough files (server scope only; client files stay in client/).
-        for (path, bytes) in &project.passthrough {
-            if let Some(relative) = path.strip_prefix("server/") {
-                out.push(VanillaFile {
-                    path: relative.to_owned(),
-                    bytes: bytes.clone(),
-                });
-            }
-        }
     }
 
     out.sort_by(|left, right| left.path.cmp(&right.path));
@@ -1854,6 +1914,7 @@ fn emit_table_parts(
     chunk_size: Option<usize>,
     emit_empty_fixed: bool,
     out: &mut Vec<VanillaFile>,
+    losses: &mut LossReport,
 ) -> Result<(), VanillaError> {
     let has_own_id = schema.id_field().is_some();
     if let Some(size) = chunk_size {
@@ -1861,7 +1922,15 @@ fn emit_table_parts(
             let path = entry.file.clone();
             if project.manifest.files.contains_key(&path) || has_own_id {
                 let eof = if uses_eof {
-                    eof_record_for_path(project, schema, table, &path, file_map)?
+                    eof_record_for_path(
+                        project,
+                        schema,
+                        table,
+                        layout_name,
+                        &path,
+                        file_map,
+                        losses,
+                    )?
                 } else {
                     None
                 };
@@ -1884,7 +1953,7 @@ fn emit_table_parts(
             let part = (index as u32) + 1;
             let path = entry.part_path(part);
             let eof = if uses_eof && index + 1 == chunk_count {
-                eof_record_for_path(project, schema, table, &path, file_map)?
+                eof_record_for_path(project, schema, table, layout_name, &path, file_map, losses)?
             } else {
                 None
             };
@@ -1912,7 +1981,7 @@ fn emit_table_parts(
             return Ok(());
         }
         let eof = if uses_eof {
-            eof_record_for_path(project, schema, table, &path, file_map)?
+            eof_record_for_path(project, schema, table, layout_name, &path, file_map, losses)?
         } else {
             None
         };

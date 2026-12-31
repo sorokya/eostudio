@@ -6,9 +6,6 @@
 //! `occupants >= block`, spawns in groups of four from_x, from_y, to_x, to_y),
 //! and eo-verity `server/src/tools/world/Arenas.cpp:392-472` (conversion and
 //! the low-eight-bit tile storage).
-//!
-//! The source INI stays as a template under `passthrough/eoserv/`, so comments,
-//! key order and unknown lines survive an import/export round trip.
 
 use std::collections::BTreeMap;
 
@@ -75,21 +72,31 @@ fn parse_number(
     }
 }
 
-fn parse_ini(doc: &IniDocument, warnings: &mut Vec<String>) -> BTreeMap<i64, RawArena> {
+type UnknownArenaKey = (usize, String, String);
+
+fn parse_ini(
+    doc: &IniDocument,
+    warnings: &mut Vec<String>,
+) -> (BTreeMap<i64, RawArena>, Vec<UnknownArenaKey>) {
     let mut arenas: BTreeMap<i64, RawArena> = BTreeMap::new();
+    let mut unknown = Vec::new();
     for entry in doc.entries() {
         let key = entry.key().unwrap_or("");
         let value = entry.value().unwrap_or("");
         let Some((map_text, field)) = key.split_once('.') else {
+            unknown.push((entry.line, key.to_owned(), value.to_owned()));
             continue;
         };
         let Ok(map) = map_text.trim().parse::<i64>() else {
+            unknown.push((entry.line, key.to_owned(), value.to_owned()));
             continue;
         };
         if map <= 0 {
+            unknown.push((entry.line, key.to_owned(), value.to_owned()));
             continue;
         }
         if !matches!(field, "enabled" | "time" | "block" | "spawns") {
+            unknown.push((entry.line, key.to_owned(), value.to_owned()));
             continue;
         }
         let arena = arenas.entry(map).or_insert_with(|| RawArena {
@@ -109,7 +116,7 @@ fn parse_ini(doc: &IniDocument, warnings: &mut Vec<String>) -> BTreeMap<i64, Raw
         }
     }
     let _ = warnings;
-    arenas
+    (arenas, unknown)
 }
 
 fn raw_to_spec(raw: &RawArena, warnings: &mut Vec<String>) -> Option<ArenaSpec> {
@@ -178,7 +185,22 @@ pub(crate) fn import(
         });
     }
     let warnings_before = report.warnings.len();
-    let raw = parse_ini(doc, &mut report.warnings);
+    let (raw, unknown) = parse_ini(doc, &mut report.warnings);
+    for (line, key, value) in unknown {
+        report.losses.push(
+            LossEntry::new(
+                "unknown-ini-key",
+                LossAction::Dropped,
+                FILE,
+                arenas::TABLE,
+                key.split('.').next().unwrap_or(""),
+                key.clone(),
+                "arenas.ini key has no counterpart in the project arena record; the line is not imported",
+            )
+            .old(value)
+            .line(line as u32),
+        );
+    }
     let mut imported = Vec::new();
     for arena in raw.values() {
         if let Some(spec) = raw_to_spec(arena, &mut report.warnings) {
@@ -207,57 +229,6 @@ pub(crate) fn import(
     Ok(())
 }
 
-fn baseline_entries(
-    raw: &BTreeMap<i64, RawArena>,
-    warnings: &mut Vec<String>,
-) -> BTreeMap<String, String> {
-    let mut baseline = BTreeMap::new();
-    for (map, arena) in raw {
-        if let Some((value, _)) = &arena.enabled {
-            baseline.insert(
-                format!("{map}.enabled"),
-                if eoserv_flag(value) { "yes" } else { "no" }.to_owned(),
-            );
-        }
-        if let Some((value, line)) = &arena.time {
-            baseline.insert(
-                format!("{map}.time"),
-                parse_number(value, FILE, *line, "time", warnings).to_string(),
-            );
-        }
-        if let Some((value, line)) = &arena.block {
-            baseline.insert(
-                format!("{map}.block"),
-                parse_number(value, FILE, *line, "block", warnings).to_string(),
-            );
-        }
-        if let Some((value, line)) = &arena.spawns {
-            let pieces: Vec<&str> = if value.trim().is_empty() {
-                Vec::new()
-            } else {
-                value.split(',').map(str::trim).collect()
-            };
-            if pieces.len().is_multiple_of(4) {
-                let mut coords = Vec::with_capacity(pieces.len());
-                for piece in pieces {
-                    let parsed = parse_number(piece, FILE, *line, "spawn tile", warnings);
-                    let wrapped = ((parsed % 256) + 256) % 256;
-                    coords.push(arenas::clamp_tile(wrapped).0.to_string());
-                }
-                baseline.insert(format!("{map}.spawns"), coords.join(","));
-            }
-        }
-    }
-    baseline
-}
-
-fn managed_key(key: &str) -> bool {
-    let Some((map, field)) = key.split_once('.') else {
-        return false;
-    };
-    map.parse::<u32>().is_ok() && matches!(field, "enabled" | "time" | "block" | "spawns")
-}
-
 fn format_places(places: &[Place]) -> String {
     places
         .iter()
@@ -275,7 +246,6 @@ fn format_places(places: &[Place]) -> String {
 
 fn desired_entries(
     project: &Project,
-    baseline: Option<&BTreeMap<String, String>>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Vec<(String, String)> {
@@ -387,35 +357,33 @@ fn desired_entries(
             desired.push((format!("{base}.{name}"), value));
         }
     }
-    let _ = baseline;
     let _ = ids;
     desired
 }
 
-/// Exports the project's arenas as `arenas.ini`, keeping a source template's
-/// comments, key order and formatting when one exists.
+/// Exports the project's arenas as `arenas.ini`, written freshly in
+/// canonical order.
 pub(crate) fn export(
     project: &Project,
-    template: Option<&IniDocument>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Result<Vec<u8>, EoservError> {
-    if let Some(doc) = template {
-        let mut warnings = Vec::new();
-        let raw = parse_ini(doc, &mut warnings);
-        let baseline = baseline_entries(&raw, &mut warnings);
-        let driver = desired_entries(project, Some(&baseline), ids, losses);
-        Ok(doc.render_updates(&driver, &baseline, &managed_key)?)
-    } else {
-        let driver = desired_entries(project, None, ids, losses);
-        Ok(IniDocument::render_new(
-            &[
-                "Arena spawn information",
-                "Format: id.enabled = yes|no, id.time = seconds, id.block = fighters, id.spawns = from_x,from_y, to_x,to_y, ...",
-            ],
-            &driver,
-        ))
-    }
+    let driver = desired_entries(project, ids, losses);
+    let group_name = |prefix: &str| {
+        prefix
+            .parse::<u32>()
+            .ok()
+            .and_then(|id| super::map_name_by_id(project, id))
+    };
+    IniDocument::render_new(
+        &[
+            "Arena spawn information (EOSERV / etheos format).",
+            "Format: id.enabled = yes|no, id.time = seconds, id.block = fighters, id.spawns = from_x,from_y,to_x,to_y pairs.",
+        ],
+        &driver,
+        &group_name,
+    )
+    .map_err(EoservError::from)
 }
 
 #[cfg(test)]

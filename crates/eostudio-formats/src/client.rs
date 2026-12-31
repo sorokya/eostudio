@@ -3,9 +3,9 @@
 //! Handles the 0.0.28 client layout: `gfx/*.egf` graphics libraries stored as
 //! one PNG per resource id (with a format-only `_meta.toml`), `data/datNNN.edf`
 //! string tables stored as TOML, `help/*.ehf` pages stored as UTF-8 LF text
-//! plus `help/_meta.toml`, client pubs exported through the Vanilla pub code
-//! path, and everything else under `passthrough/client/`. `config/setup.ini`
-//! is per-user client configuration and is skipped.
+//! plus `help/_meta.toml` and client pubs exported through the Vanilla pub
+//! code path. Files the reader does not understand are not imported.
+//! `config/setup.ini` is per-user client configuration and is skipped.
 //!
 //! Format references: `edf.rs`, `ehf.rs`, `docs/file-formats.md`.
 
@@ -26,6 +26,7 @@ use crate::ConflictPolicy;
 use crate::codec;
 use crate::edf::{self, EdfEncoding, EdfFile};
 use crate::ehf::{self, EhfLine, EhfPage};
+use crate::loss::LossReport;
 use crate::vanilla::{self, VANILLA_LAYOUT, VanillaFile};
 
 /// One in-memory client file with a forward-slash relative path.
@@ -126,8 +127,6 @@ pub struct ClientSkippedFile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClientImportReport {
     pub counts: BTreeMap<String, usize>,
-    /// Original client relative paths stored under `passthrough/client/`.
-    pub passthrough: Vec<String>,
     /// Client files deliberately not stored in the project.
     pub skipped: Vec<ClientSkippedFile>,
     pub gfx: Vec<GfxImportSummary>,
@@ -345,7 +344,6 @@ struct ParsedClientFiles {
     edfs: Vec<(String, String, Vec<u8>)>,
     ehfs: Vec<(String, String, Vec<u8>)>,
     skipped: Vec<ClientSkippedFile>,
-    passthrough: Vec<(String, Vec<u8>)>,
 }
 
 const SETUP_INI_SKIP_REASON: &str = "per-user client configuration, not tracked";
@@ -417,7 +415,6 @@ fn parse_client_files(
         edfs: Vec::new(),
         ehfs: Vec::new(),
         skipped: Vec::new(),
-        passthrough: Vec::new(),
     };
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
     let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), ClientError> {
@@ -443,8 +440,6 @@ fn parse_client_files(
             if let Some(stem) = name.strip_suffix(".egf") {
                 claim(&mut seen_paths, &path)?;
                 parsed.gfx.push((stem.to_owned(), path, bytes.to_vec()));
-            } else {
-                parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if let Some(rest) = lower.strip_prefix("data/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
@@ -454,8 +449,6 @@ fn parse_client_files(
             {
                 claim(&mut seen_paths, &path)?;
                 parsed.edfs.push((stem.to_owned(), path, bytes.to_vec()));
-            } else {
-                parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if let Some(rest) = lower.strip_prefix("help/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
@@ -464,8 +457,6 @@ fn parse_client_files(
                 let original_name = path.rsplit('/').next().unwrap_or(&path);
                 let stem = original_name[..original_name.len() - 4].to_owned();
                 parsed.ehfs.push((stem, path, bytes.to_vec()));
-            } else {
-                parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if lower == "config/setup.ini" {
             claim(&mut seen_paths, &path)?;
@@ -473,8 +464,6 @@ fn parse_client_files(
                 path,
                 reason: SETUP_INI_SKIP_REASON.to_owned(),
             });
-        } else {
-            parsed.passthrough.push((path, bytes.to_vec()));
         }
     }
     Ok(parsed)
@@ -908,21 +897,6 @@ pub(crate) fn import_with_policy_mode(
         .counts
         .insert("gfx_bitmaps".to_owned(), total_bitmaps);
 
-    // 5. Everything else is kept verbatim under passthrough/client/.
-    let mut passthrough_count = 0usize;
-    for (path, bytes) in parsed.passthrough {
-        let relative = format!("client/{path}");
-        let exists = project.passthrough.contains_key(&relative);
-        if !report.conflicts.decide(exists, policy) {
-            continue;
-        }
-        report.passthrough.push(path.clone());
-        project.insert_passthrough(relative, bytes);
-        passthrough_count += 1;
-    }
-    report
-        .counts
-        .insert("passthrough".to_owned(), passthrough_count);
     report.skipped = parsed.skipped;
     if link {
         let final_link = eostudio_core::link::link_project(project);
@@ -942,6 +916,13 @@ pub(crate) fn import_with_policy_mode(
 // Export
 // ---------------------------------------------------------------------------
 
+/// One client export with its loss report.
+#[derive(Debug, Clone)]
+pub struct ClientExport {
+    pub files: Vec<ClientFile>,
+    pub losses: LossReport,
+}
+
 /// Exports the project as a client folder file list.
 ///
 /// Client pubs go through the vanilla pub code path; PNGs are read lazily
@@ -951,10 +932,23 @@ pub fn export(
     fs: &dyn Fs,
     root: &str,
 ) -> Result<Vec<ClientFile>, ClientError> {
+    Ok(export_with_losses(project, fs, root)?.files)
+}
+
+/// Like [`export`], also returning the export loss report (for example values
+/// defaulted in stored `eof` metadata or custom tables without a client file).
+pub fn export_with_losses(
+    project: &mut Project,
+    fs: &dyn Fs,
+    root: &str,
+) -> Result<ClientExport, ClientError> {
     let mut out: Vec<ClientFile> = Vec::new();
+    let mut losses = LossReport::new("export", "project", "client");
 
     // 1. Client pubs (items, NPCs, spells, classes) via the vanilla code path.
-    for file in vanilla::export_client_pubs(project)? {
+    let pub_export = vanilla::export_client_pubs_with_losses(project)?;
+    losses.extend(pub_export.losses);
+    for file in pub_export.files {
         out.push(ClientFile {
             path: file.path,
             bytes: file.bytes,
@@ -1111,21 +1105,8 @@ pub fn export(
         });
     }
 
-    // 5. Passthrough client files. `config/setup.ini` is per-user configuration
-    // and is never written, even if an older project still has it.
-    for (path, bytes) in &project.passthrough {
-        if let Some(relative) = path.strip_prefix("client/")
-            && relative != "config/setup.ini"
-        {
-            out.push(ClientFile {
-                path: relative.to_owned(),
-                bytes: bytes.clone(),
-            });
-        }
-    }
-
     out.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(out)
+    Ok(ClientExport { files: out, losses })
 }
 
 /// Runs `f` for `0..len`, in parallel on native targets (`std::thread::scope`,

@@ -52,12 +52,20 @@ fn create_project(dir: &Path, output: &str, passthrough: &[(&str, &[u8])]) -> Pa
         .get_mut("vanilla")
         .expect("default vanilla target");
     target.output = output.to_owned();
+    let schema = project.schema("items").expect("items schema").clone();
+    let mut record = default_record(&schema);
+    record.insert("name".into(), Value::Str("Safety Item".into()));
+    project.insert_record("items", Key::new("safety_item").expect("key"), record);
     project.mark_manifest_dirty();
-    for (relative, bytes) in passthrough {
-        project.insert_passthrough((*relative).to_owned(), bytes.to_vec());
-    }
     let root = dir.to_string_lossy().into_owned();
     project.save(&NativeFs, &root).expect("save project");
+    for (relative, bytes) in passthrough {
+        let path = dir.join("passthrough").join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("passthrough folder");
+        }
+        fs::write(path, bytes).expect("write old passthrough file");
+    }
     dir.to_path_buf()
 }
 
@@ -140,7 +148,7 @@ fn build_refuses_output_outside_project_without_allow_outside() {
     let temp = TempDir::new("outside");
     let project = temp.path.join("project");
     create_project(&project, "../outside", &[("server/owned.txt", b"owned")]);
-    let target = temp.path.join("outside").join("owned.txt");
+    let target = temp.path.join("outside").join("pub/dat001.eif");
 
     let (success, _stdout, stderr) =
         run(&["build", project.to_str().expect("utf8 path"), "vanilla"]);
@@ -171,11 +179,14 @@ fn build_refuses_output_outside_project_without_allow_outside() {
         success,
         "build --allow-outside succeeds:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    assert_eq!(fs::read(&target).expect("written"), b"owned");
+    assert!(
+        target.is_file(),
+        "the exported file was written with consent"
+    );
 }
 
 #[test]
-fn build_refuses_git_folder_parts_and_writes_nothing() {
+fn build_leaves_out_old_passthrough_files_and_writes_the_rest() {
     let temp = TempDir::new("git-part");
     let project = temp.path.join("project");
     create_project(
@@ -188,15 +199,30 @@ fn build_refuses_git_folder_parts_and_writes_nothing() {
     );
     let (success, stdout, stderr) =
         run(&["build", project.to_str().expect("utf8 path"), "vanilla"]);
-    assert!(!success, "build with a .git output part must fail");
     let all = format!("{stdout}\n{stderr}");
     assert!(
-        all.contains("passthrough/server/.git/config"),
-        "error names the project file:\n{all}"
+        success,
+        "old passthrough files no longer block a build:\n{all}"
+    );
+    let files = tree(&project.join("build/out"));
+    assert!(
+        !files
+            .keys()
+            .any(|path| path.contains(".git") || path.contains("ok.txt")),
+        "old passthrough files are not written: {:?}",
+        files.keys().collect::<Vec<_>>()
     );
     assert!(
-        tree(&project.join("build/out")).is_empty(),
-        "nothing is written when one file is refused"
+        stdout.contains("unused-passthrough"),
+        "the build loss report mentions the old files:\n{all}"
+    );
+    assert!(
+        stdout.matches("unused-passthrough").count() == 1,
+        "one loss entry for the old files:\n{all}"
+    );
+    assert!(
+        project.join("passthrough/server/.git/config").is_file(),
+        "nothing is deleted automatically"
     );
 }
 
@@ -206,11 +232,14 @@ fn build_does_not_follow_output_links_outside_the_output_folder() {
     let project = temp.path.join("project");
     create_project(&project, "build/out", &[("server/owned.txt", b"new")]);
     let outside = temp.path.join("outside");
-    fs::create_dir_all(&outside).expect("outside dir");
-    fs::write(outside.join("owned.txt"), b"old").expect("old file");
+    fs::create_dir_all(outside.join("pub")).expect("outside dir");
+    fs::write(outside.join("pub/dat001.eif"), b"old").expect("old file");
     let output = project.join("build/out");
-    fs::create_dir_all(&output).expect("output dir");
-    if !try_symlink_file(&outside.join("owned.txt"), &output.join("owned.txt")) {
+    fs::create_dir_all(output.join("pub")).expect("output dir");
+    if !try_symlink_file(
+        &outside.join("pub/dat001.eif"),
+        &output.join("pub/dat001.eif"),
+    ) {
         eprintln!("skipping output link test: symbolic links are not permitted here");
         return;
     }
@@ -223,7 +252,7 @@ fn build_does_not_follow_output_links_outside_the_output_folder() {
         "plain link message:\n{all}"
     );
     assert_eq!(
-        fs::read(outside.join("owned.txt")).expect("outside file"),
+        fs::read(outside.join("pub/dat001.eif")).expect("outside file"),
         b"old",
         "outside file is untouched"
     );
@@ -253,7 +282,10 @@ fn load_and_validate_report_links_outside_the_project() {
         "leads outside the project and was not read"
     );
     assert!(
-        !loaded.passthrough.contains_key("server/secret.txt"),
+        !loaded
+            .legacy_passthrough
+            .iter()
+            .any(|path| path.contains("secret.txt")),
         "outside link contents are not loaded"
     );
 
@@ -318,16 +350,15 @@ fn links_inside_the_project_still_work_and_directory_links_outside_are_refused()
     }
     let root = project.to_string_lossy().into_owned();
     let loaded = Project::load(&NativeFs, &root).expect("load project");
-    assert_eq!(
-        loaded
-            .passthrough
-            .get("server/inside-link.txt")
-            .map(Vec::as_slice),
-        Some(b"inside".as_slice()),
-        "a link to a file inside the project is read"
+    assert!(
+        loaded.legacy_passthrough.contains("server/inside-link.txt"),
+        "a link to a file inside the project is listed"
     );
     assert!(
-        !loaded.passthrough.contains_key("server/linked/secret.txt"),
+        !loaded
+            .legacy_passthrough
+            .iter()
+            .any(|path| path.starts_with("server/linked")),
         "a link to a folder outside is not followed"
     );
     let broken = loaded
@@ -367,13 +398,9 @@ fn reload_does_not_read_a_link_outside_the_project() {
         "reload reports the outside link: {:?}",
         report.errors
     );
-    assert_eq!(
-        loaded
-            .passthrough
-            .get("server/extra.txt")
-            .map(Vec::as_slice),
-        Some(b"safe".as_slice()),
-        "the outside link was not read"
+    assert!(
+        loaded.legacy_passthrough.contains("server/extra.txt"),
+        "the old passthrough name is kept without reading the link"
     );
     assert_eq!(
         loaded

@@ -1670,7 +1670,7 @@ fn m47_v1_screenshot_tour() {
     }
     tour.skip(
         "Other client file editors",
-        "client files other than EDF string tables and EHF help pages stay passthrough files",
+        "client files other than EDF string tables and EHF help pages are not imported",
     );
 
     // ------------------------------------------------------------------
@@ -2356,6 +2356,7 @@ fn m11_final_tour() {
             h.send(Msg::Work(WorkMsg::ImportProjectFolder(target)));
             h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![server.clone()])));
             h.paint();
+            wait_for_import_scan(&mut h);
             let _ = ok;
             tour.shot(
                 &mut h,
@@ -3794,6 +3795,7 @@ fn ux_audit_tour() {
                 server.clone(),
                 client_dir.clone(),
             ])));
+            wait_for_import_scan(&mut h);
             ux_tour_settle(&mut h);
             if let Some(row) = h
                 .app()

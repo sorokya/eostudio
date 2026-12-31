@@ -98,15 +98,19 @@ The number decides whether an imported record is the same as one in your project
 
 ### Files that are not imported
 
-- `config/setup.ini` holds one player's own settings.
-- `data/dat002.edf` is made from the credits when you build.
-- Files with a different name, such as a map called `00005christmas.emf`. Give the file a number of
-  its own if you want it in the project.
-- Damaged files. The Import dialog says what is wrong with each one.
+EO Studio imports only files it can parse into the project. Everything else is left out: sounds,
+music, programs, databases, settings, logs, version control folders, `setup.ini`, `dbb001.ebf`,
+`dvf001.evf`, files with a different name such as `00005christmas.emf`, and hidden files and
+folders. Unknown files are not read, and folders whose name starts with a dot are not walked.
 
-Sounds, music and other files that EO Studio doesn't edit are kept. The Import dialog lists them as
-**Other Client Files** or **Other Server Files**. They are stored in the project and written back
-unchanged when you build for the same format.
+The command line and the Import dialog report how many files were not imported and list their
+names, up to 20 on the command line. A file of a known kind that can't be parsed still gives its
+error or skipped row with the reason.
+
+The Import dialog searches folders in the background, so it stays usable while it works and Cancel
+stops the search without adding part of its result. A folder with more than 200,000 entries stops
+with "This folder holds too many files. Choose the server or client folder itself."; the command
+line stops with the same message.
 
 ## After the import
 
@@ -144,7 +148,8 @@ eostudio-cli import client ./client ./my-world      # client, after the server
 - **Point it at the right folder:** the one that has `pub`, `maps` and `quests` in it. For EOSERV
   that is `data`, where `shops.ini` is, not the folder above it.
   With a wrong folder the command stops, writes nothing and tells you what it expected.
-- **Files it doesn't know are kept,** as in the Import dialog. The command prints how many.
+- **Files it doesn't know are left out,** as in the Import dialog. The command prints how many and
+  up to 20 names.
 - **The client doesn't replace server records.** If the project already has items, NPCs, spells or
   classes, `import client` compares them with the client's and lists the differences.
 

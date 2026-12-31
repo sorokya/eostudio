@@ -452,6 +452,7 @@ impl SchemaCommand {
             operation: SchemaOperation::Map(Box::new(operation)),
             before_records: None,
             map_snapshot,
+            before_manifest_files: project.manifest.files.clone(),
         })
     }
 

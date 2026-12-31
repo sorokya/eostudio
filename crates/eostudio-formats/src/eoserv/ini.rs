@@ -5,10 +5,11 @@
 //! the value on the left, and turns `\t`, `\r`, `\n` and `\\` in values into
 //! their control characters (`../etheos/src/config.cpp:25-120`).
 //!
-//! This reader keeps every original line, comment and line ending so an
-//! EOSERV → project → EOSERV round trip can be byte-identical. It is stricter
-//! than EOSERV's reader about malformed lines: a non-comment line without `=`
-//! or with an empty key is an error naming `file:line`.
+//! The reader records every original line, comment and line ending; export
+//! writes a fresh canonical file from the project data with its own header
+//! and record comments. The reader is stricter than EOSERV's about malformed
+//! lines: a non-comment line without `=` or with an empty key is an error
+//! naming `file:line`.
 
 use std::collections::BTreeMap;
 
@@ -281,150 +282,71 @@ impl IniDocument {
         keys
     }
 
-    /// Rewrites this document with `desired` values while keeping comments,
-    /// key order and line formatting.
-    ///
-    /// `baseline` is the canonical value map parsed from this same source
-    /// document. A template line whose canonical value still equals `desired`
-    /// is kept byte for byte; a changed value replaces only the value slice,
-    /// leaving the key and `=` spacing intact. Managed keys in `baseline`
-    /// that are no longer desired are removed. Unmanaged lines are kept.
-    pub fn render_updates(
-        &self,
-        desired: &[(String, String)],
-        baseline: &BTreeMap<String, String>,
-        managed: &dyn Fn(&str) -> bool,
-    ) -> Result<Vec<u8>, IniError> {
-        let desired_map: BTreeMap<&str, &str> = desired
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect();
-        let mut found = std::collections::BTreeSet::new();
-        let mut out = Vec::new();
-        for line in &self.lines {
-            let Some(key) = line.key.as_deref() else {
-                out.extend_from_slice(&line.raw);
-                out.extend_from_slice(&line.ending);
-                continue;
-            };
-            if !managed(key) {
-                out.extend_from_slice(&line.raw);
-                out.extend_from_slice(&line.ending);
-                continue;
-            }
-            match desired_map.get(key) {
-                Some(new_value) => {
-                    if baseline.get(key).map(String::as_str) == Some(*new_value) {
-                        out.extend_from_slice(&line.raw);
-                        out.extend_from_slice(&line.ending);
-                    } else {
-                        out.extend_from_slice(&line.raw[..line.value_start]);
-                        let encoded = encode_cp1252(&escape_value(new_value)).map_err(|error| {
-                            IniError::new(&self.file, line.line, error.to_string())
-                        })?;
-                        out.extend_from_slice(&encoded);
-                        out.extend_from_slice(&line.raw[line.value_end..]);
-                        out.extend_from_slice(&line.ending);
-                    }
-                    found.insert(key.to_owned());
-                }
-                None => {
-                    if baseline.contains_key(key) {
-                        // The record/field this managed key described was removed.
-                    } else {
-                        // Unmanaged line of a managed family (for example an
-                        // empty question line): keep the source untouched.
-                        out.extend_from_slice(&line.raw);
-                        out.extend_from_slice(&line.ending);
-                    }
-                }
-            }
-        }
-        for (key, value) in desired {
-            if found.contains(key) || !managed(key) {
-                continue;
-            }
-            if !out.is_empty() && !out.ends_with(b"\n") && !out.ends_with(b"\r") {
-                out.extend_from_slice(&self.eol);
-            }
-            let encoded_key = encode_cp1252(key)
-                .map_err(|error| IniError::new(&self.file, 1, error.to_string()))?;
-            let encoded_value = encode_cp1252(&escape_value(value))
-                .map_err(|error| IniError::new(&self.file, 1, error.to_string()))?;
-            out.extend_from_slice(&encoded_key);
-            out.extend_from_slice(b" = ");
-            out.extend_from_slice(&encoded_value);
-            out.extend_from_slice(&self.eol);
-        }
-        Ok(out)
-    }
-
     /// Renders a fresh canonical INI document with optional leading comment
-    /// lines, ending every line with `\n`.
-    pub fn render_new(comments: &[&str], entries: &[(String, String)]) -> Vec<u8> {
+    /// lines and a comment naming each group of keys (a record). Every line
+    /// ends with `\n` and the text is Windows-1252, which EOSERV and etheos
+    /// read. A record name never breaks out of its comment line.
+    pub fn render_new(
+        comments: &[&str],
+        entries: &[(String, String)],
+        group_name: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Vec<u8>, IniError> {
         let mut text = String::new();
         for comment in comments {
             text.push_str("# ");
-            text.push_str(comment);
+            text.push_str(&sanitize_comment(comment));
             text.push('\n');
         }
-        for (key, value) in entries {
+        let mut last_group: Option<&str> = None;
+        for (index, (key, value)) in entries.iter().enumerate() {
+            let group = key
+                .split_once('.')
+                .map(|(prefix, _)| prefix)
+                .filter(|prefix| !prefix.is_empty());
+            if group != last_group
+                && let Some(prefix) = group
+            {
+                if index > 0 {
+                    text.push('\n');
+                }
+                if let Some(name) = group_name(prefix) {
+                    let name = sanitize_comment(&name);
+                    if !name.is_empty() {
+                        text.push_str("# ");
+                        text.push_str(&name);
+                        text.push('\n');
+                    }
+                }
+                last_group = Some(prefix);
+            }
             text.push_str(key);
             text.push_str(" = ");
             text.push_str(&escape_value(value));
             text.push('\n');
         }
-        text.into_bytes()
+        encode_cp1252(&text).map_err(|error| IniError::new("", 0, error.to_string()))
     }
+}
+
+/// One line for a comment: control characters and line breaks become spaces so
+/// a name can never start a new line of the file.
+pub fn sanitize_comment(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch == '\r' || ch == '\n' || ch.is_control() {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn comments_order_and_formatting_are_kept_when_values_are_unchanged() {
-        let source =
-            b"# header\r\nVersion = 2\r\n\r\n1.name = Potion Shop  \r\n1.trade = 2, 100, 50\r\n";
-        let doc = IniDocument::parse_bytes("shops.ini", source).expect("parses");
-        assert_eq!(doc.get("Version"), Some("2"));
-        assert_eq!(doc.get("1.trade"), Some("2, 100, 50"));
-        let desired = vec![
-            ("Version".to_owned(), "2".to_owned()),
-            ("1.name".to_owned(), "Potion Shop".to_owned()),
-            ("1.trade".to_owned(), "2,100,50".to_owned()),
-        ];
-        let mut baseline = BTreeMap::new();
-        baseline.insert("Version".to_owned(), "2".to_owned());
-        baseline.insert("1.name".to_owned(), "Potion Shop".to_owned());
-        baseline.insert("1.trade".to_owned(), "2,100,50".to_owned());
-        let rendered = doc
-            .render_updates(&desired, &baseline, &|_| true)
-            .expect("renders");
-        assert_eq!(rendered, source);
-    }
-
-    #[test]
-    fn changed_values_keep_key_spacing_and_new_keys_are_appended() {
-        let source = b"# keep me\n3.name  =  Old Name\n3.trade = 2,10,5\n";
-        let doc = IniDocument::parse_bytes("shops.ini", source).expect("parses");
-        let mut baseline = BTreeMap::new();
-        baseline.insert("3.name".to_owned(), "Old Name".to_owned());
-        baseline.insert("3.trade".to_owned(), "2,10,5".to_owned());
-        let desired = vec![
-            ("3.name".to_owned(), "New Name".to_owned()),
-            ("3.trade".to_owned(), "2,10,5".to_owned()),
-            ("4.name".to_owned(), "Other".to_owned()),
-        ];
-        let rendered = doc
-            .render_updates(&desired, &baseline, &|key| key.contains('.'))
-            .expect("renders");
-        let text = String::from_utf8(rendered).expect("utf8");
-        assert_eq!(
-            text,
-            "# keep me\n3.name  =  New Name\n3.trade = 2,10,5\n4.name = Other\n"
-        );
-    }
 
     #[test]
     fn malformed_lines_report_file_and_line() {

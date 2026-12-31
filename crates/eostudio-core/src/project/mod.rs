@@ -11,8 +11,7 @@
 //! quests/<key>.oqf|.eqf      quest sources
 //! gfx/<file>/<id>.png        one PNG per bitmap, with _meta.toml
 //! client/<relative>          EDF TOML tables, EHF text, config text
-//! passthrough/server/<rel>   server files kept verbatim
-//! passthrough/client/<rel>   client files kept verbatim
+//! passthrough/              files left by an old EO Studio project; named only
 //! ```
 //!
 //! Loading is parallel on native targets with `std::thread::scope` (no rayon)
@@ -60,7 +59,8 @@ use eostudio_quest::Catalog;
 
 pub use build_merge::BuildMergeReport;
 pub use fs::{
-    DirEntry, Fs, FsError, LinkStatus, MemoryFs, STALE_TEMP_AGE, is_temp_file_name, is_temp_path,
+    DirEntry, FileMetadata, Fs, FsError, LinkStatus, MemoryFs, STALE_TEMP_AGE, is_temp_file_name,
+    is_temp_path,
 };
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use links::{
@@ -463,8 +463,6 @@ struct Dirty {
     deleted_quests: BTreeSet<String>,
     quest_meta: BTreeSet<Key>,
     deleted_quest_meta: BTreeSet<String>,
-    passthrough: BTreeSet<String>,
-    deleted_passthrough: BTreeSet<String>,
     client_files: BTreeSet<String>,
     deleted_client_files: BTreeSet<String>,
     gfx_meta: BTreeSet<String>,
@@ -496,8 +494,6 @@ impl Dirty {
             && self.deleted_quests.is_empty()
             && self.quest_meta.is_empty()
             && self.deleted_quest_meta.is_empty()
-            && self.passthrough.is_empty()
-            && self.deleted_passthrough.is_empty()
             && self.client_files.is_empty()
             && self.deleted_client_files.is_empty()
             && self.gfx_meta.is_empty()
@@ -556,12 +552,6 @@ impl Dirty {
         move_set!(deleted_quests, |relative| relative.clone());
         move_set!(quest_meta, |key| format!("{QUESTS_DIR}/{key}.toml"));
         move_set!(deleted_quest_meta, |relative| relative.clone());
-        move_set!(passthrough, |relative| {
-            format!("{PASSTHROUGH_DIR}/{relative}")
-        });
-        move_set!(deleted_passthrough, |relative| {
-            format!("{PASSTHROUGH_DIR}/{relative}")
-        });
         move_set!(client_files, |relative| {
             format!("{CLIENT_DIR}/{relative}")
         });
@@ -637,12 +627,6 @@ impl Dirty {
         drop_paths!(deleted_quests, |relative| relative.clone());
         drop_paths!(quest_meta, |key| format!("{QUESTS_DIR}/{key}.toml"));
         drop_paths!(deleted_quest_meta, |relative| relative.clone());
-        drop_paths!(passthrough, |relative| format!(
-            "{PASSTHROUGH_DIR}/{relative}"
-        ));
-        drop_paths!(deleted_passthrough, |relative| format!(
-            "{PASSTHROUGH_DIR}/{relative}"
-        ));
         drop_paths!(client_files, |relative| format!("{CLIENT_DIR}/{relative}"));
         drop_paths!(deleted_client_files, |relative| format!(
             "{CLIENT_DIR}/{relative}"
@@ -689,8 +673,6 @@ impl Dirty {
         self.deleted_quests.extend(other.deleted_quests);
         self.quest_meta.extend(other.quest_meta);
         self.deleted_quest_meta.extend(other.deleted_quest_meta);
-        self.passthrough.extend(other.passthrough);
-        self.deleted_passthrough.extend(other.deleted_passthrough);
         self.client_files.extend(other.client_files);
         self.deleted_client_files.extend(other.deleted_client_files);
         self.gfx_meta.extend(other.gfx_meta);
@@ -802,8 +784,10 @@ pub struct Project {
     pub quests: IndexMap<Key, QuestSource>,
     /// Optional quest metadata (`quests/<key>.toml`), keyed by the quest key.
     pub quest_meta: IndexMap<Key, QuestMeta>,
-    /// Files kept verbatim, keyed by `server/<path>` or `client/<path>`.
-    pub passthrough: IndexMap<String, Vec<u8>>,
+    /// Files found under `passthrough/` in an old project. Names only: they
+    /// are never read, written or deleted, and a validation warning tells the
+    /// user what they are.
+    pub legacy_passthrough: BTreeSet<String>,
     /// Canonical project files under `client/`, keyed relative to that folder
     /// (for example `strings/dat001.toml`, `help/FAQ.txt`).
     pub client_files: IndexMap<String, Vec<u8>>,
@@ -943,7 +927,7 @@ impl Project {
             map_documents: IndexMap::new(),
             quests: IndexMap::new(),
             quest_meta: IndexMap::new(),
-            passthrough: IndexMap::new(),
+            legacy_passthrough: BTreeSet::new(),
             client_files: IndexMap::new(),
             graphics: GraphicsStore::default(),
             gfx_layers: IndexMap::new(),
@@ -1452,12 +1436,6 @@ impl Project {
         }
     }
 
-    pub fn mark_passthrough_dirty(&mut self, relative: &str) {
-        self.touch();
-        self.dirty.deleted_passthrough.remove(relative);
-        self.dirty.passthrough.insert(relative.to_owned());
-    }
-
     pub fn mark_client_file_dirty(&mut self, relative: &str) {
         self.touch();
         self.dirty.deleted_client_files.remove(relative);
@@ -1490,7 +1468,6 @@ impl Project {
             .collect();
         let old_quest_meta: Vec<Key> = self.quest_meta.keys().cloned().collect();
         let old_schemas: Vec<String> = self.schema_files.keys().cloned().collect();
-        let old_passthrough: Vec<String> = self.passthrough.keys().cloned().collect();
         let old_client_files: Vec<String> = self.client_files.keys().cloned().collect();
         let old_gui_files: Vec<String> = self.gui.file_paths();
         let old_gfx_files: Vec<String> = self.graphics.files.keys().cloned().collect();
@@ -1502,7 +1479,6 @@ impl Project {
         self.map_documents = snapshot.map_documents.clone();
         self.quests = snapshot.quests.clone();
         self.quest_meta = snapshot.quest_meta.clone();
-        self.passthrough = snapshot.passthrough.clone();
         self.client_files = snapshot.client_files.clone();
         self.graphics = snapshot.graphics.clone();
         self.gfx_layers = snapshot.gfx_layers.clone();
@@ -1564,11 +1540,6 @@ impl Project {
                 deleted.deleted_schemas.insert(table);
             }
         }
-        for path in old_passthrough {
-            if !self.passthrough.contains_key(&path) {
-                deleted.deleted_passthrough.insert(path);
-            }
-        }
         for path in old_client_files {
             if !self.client_files.contains_key(&path) {
                 deleted.deleted_client_files.insert(path);
@@ -1609,9 +1580,6 @@ impl Project {
         }
         for key in self.quest_meta.keys() {
             self.dirty.quest_meta.insert(key.clone());
-        }
-        for path in self.passthrough.keys() {
-            self.dirty.passthrough.insert(path.clone());
         }
         for path in self.client_files.keys() {
             self.dirty.client_files.insert(path.clone());
@@ -1857,21 +1825,6 @@ impl Project {
         removed
     }
 
-    pub fn insert_passthrough(&mut self, relative: String, bytes: Vec<u8>) {
-        self.passthrough.insert(relative.clone(), bytes);
-        self.mark_passthrough_dirty(&relative);
-    }
-
-    pub fn remove_passthrough(&mut self, relative: &str) -> Option<Vec<u8>> {
-        let removed = self.passthrough.shift_remove(relative);
-        if removed.is_some() {
-            self.dirty.passthrough.remove(relative);
-            self.dirty.deleted_passthrough.insert(relative.to_owned());
-            self.touch();
-        }
-        removed
-    }
-
     /// Inserts or replaces a canonical file under `client/` and marks it dirty.
     pub fn insert_client_file(&mut self, relative: String, bytes: Vec<u8>) {
         self.client_files.insert(relative.clone(), bytes);
@@ -1964,14 +1917,6 @@ impl Project {
         }
         for relative in &self.dirty.deleted_quest_meta {
             paths.insert(relative.clone());
-        }
-        for relative in &self.dirty.passthrough {
-            if self.passthrough.contains_key(relative) {
-                paths.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
-            }
-        }
-        for relative in &self.dirty.deleted_passthrough {
-            paths.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
         }
         for relative in &self.dirty.client_files {
             if self.client_files.contains_key(relative) {
@@ -2081,9 +2026,6 @@ impl Project {
         if let Some(rest) = relative.strip_prefix(&format!("{CLIENT_DIR}/")) {
             return self.client_files.get(rest).map(|bytes| hash_bytes(bytes));
         }
-        if let Some(rest) = relative.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
-            return self.passthrough.get(rest).map(|bytes| hash_bytes(bytes));
-        }
         if let Some(rest) = relative.strip_prefix(&format!("{MAPS_DIR}/"))
             && !rest.contains('/')
             && let Some(stem) = rest.strip_suffix(".toml")
@@ -2181,9 +2123,6 @@ impl Project {
                 }
                 crate::project::ReloadChange::ClientFile { relative, .. } => {
                     touched.insert(format!("{CLIENT_DIR}/{relative}"));
-                }
-                crate::project::ReloadChange::Passthrough { relative, .. } => {
-                    touched.insert(format!("{PASSTHROUGH_DIR}/{relative}"));
                 }
                 crate::project::ReloadChange::QuestMeta { key, .. } => {
                     touched.insert(format!("{QUESTS_DIR}/{key}.toml"));
@@ -2775,31 +2714,23 @@ impl Project {
                 });
             }
         }
-        // Passthrough tree.
+        // Old passthrough tree: names only, never read.
         let passthrough_dir = join(root, PASSTHROUGH_DIR);
-        let mut passthrough_jobs = Vec::new();
+        let mut legacy_passthrough: BTreeSet<String> = BTreeSet::new();
         if link_is_outside(fs, root, &passthrough_dir) {
             broken_files.insert(
                 PASSTHROUGH_DIR.to_owned(),
                 outside_link_broken(PASSTHROUGH_DIR),
             );
         } else {
-            collect_passthrough(
+            collect_legacy_names(
                 fs,
                 root,
                 &passthrough_dir,
                 "",
-                PASSTHROUGH_DIR,
-                &mut passthrough_jobs,
+                &mut legacy_passthrough,
                 &mut broken_files,
-                &mut temp_removed,
             )?;
-        }
-        for (relative, path) in passthrough_jobs {
-            jobs.push(Job {
-                kind: JobKind::Passthrough { relative },
-                path,
-            });
         }
         // Canonical client text/data tree (small files; no PNGs here).
         let client_dir = join(root, CLIENT_DIR);
@@ -2830,7 +2761,6 @@ impl Project {
         let mut map_documents = IndexMap::new();
         let mut quests = IndexMap::new();
         let mut quest_meta = IndexMap::new();
-        let mut passthrough = IndexMap::new();
         let mut client_files = IndexMap::new();
         for (job, result) in jobs.iter().zip(results) {
             let relative = if root.is_empty() {
@@ -2891,9 +2821,6 @@ impl Project {
                     if !meta.is_empty() {
                         quest_meta.insert(key, meta);
                     }
-                }
-                ParsedJob::Passthrough { relative, bytes } => {
-                    passthrough.insert(relative, bytes);
                 }
                 ParsedJob::ClientFile { relative, bytes } => {
                     client_files.insert(relative, bytes);
@@ -3084,7 +3011,7 @@ impl Project {
             map_documents,
             quests,
             quest_meta,
-            passthrough,
+            legacy_passthrough,
             client_files,
             graphics,
             gfx_layers: loaded_layers.frames.clone(),
@@ -3179,8 +3106,7 @@ impl Project {
     }
 
     /// Broken files that block a build/export to `format`. Client-only files
-    /// (client data, graphics, client passthrough) don't block server targets;
-    /// server passthrough doesn't block the client target. Everything else
+    /// (client data, graphics) don't block server targets. Everything else
     /// (records, maps, quests, the id lock and formulas) is needed by every
     /// target.
     pub fn broken_files_needed_for(&self, format: TargetFormat) -> Vec<&BrokenFile> {
@@ -3339,12 +3265,6 @@ impl Project {
         }
         if let Some(rest) = path.strip_prefix(&format!("{CLIENT_DIR}/")) {
             return Some(match self.client_files.get(rest) {
-                Some(bytes) => SaveAction::Write(bytes.clone()),
-                None => SaveAction::Delete,
-            });
-        }
-        if let Some(rest) = path.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
-            return Some(match self.passthrough.get(rest) {
                 Some(bytes) => SaveAction::Write(bytes.clone()),
                 None => SaveAction::Delete,
             });
@@ -3515,14 +3435,6 @@ impl Project {
                 self.dirty.client_files.insert(rest.to_owned());
             } else {
                 self.dirty.deleted_client_files.insert(rest.to_owned());
-            }
-            return;
-        }
-        if let Some(rest) = path.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
-            if self.passthrough.contains_key(rest) {
-                self.dirty.passthrough.insert(rest.to_owned());
-            } else {
-                self.dirty.deleted_passthrough.insert(rest.to_owned());
             }
             return;
         }
@@ -3973,26 +3885,6 @@ impl Project {
             push!(relative.clone(), DirtyContent::Delete);
         }
 
-        for relative in &dirty.passthrough {
-            let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
-            if let Some(bytes) = self.passthrough.get(relative) {
-                write!(path_relative, bytes.clone());
-            } else {
-                push!(
-                    path_relative,
-                    DirtyContent::Unavailable {
-                        message: "passthrough file is missing".to_owned(),
-                    },
-                );
-            }
-        }
-        for relative in &dirty.deleted_passthrough {
-            push!(
-                format!("{PASSTHROUGH_DIR}/{relative}"),
-                DirtyContent::Delete,
-            );
-        }
-
         for relative in &dirty.client_files {
             let path_relative = format!("{CLIENT_DIR}/{relative}");
             if let Some(bytes) = self.client_files.get(relative) {
@@ -4173,9 +4065,6 @@ impl Project {
                 );
             }
         }
-        for (relative, bytes) in &self.passthrough {
-            put(format!("{PASSTHROUGH_DIR}/{relative}"), bytes);
-        }
         for (relative, bytes) in &self.client_files {
             put(format!("{CLIENT_DIR}/{relative}"), bytes);
         }
@@ -4307,15 +4196,6 @@ impl Project {
             !matches(&format!("{QUESTS_DIR}/{key}.toml"), bytes.as_deref())
         });
         dirty.deleted_quest_meta.retain(|path| !matches(path, None));
-        dirty.passthrough.retain(|relative| {
-            !matches(
-                &format!("{PASSTHROUGH_DIR}/{relative}"),
-                self.passthrough.get(relative).map(Vec::as_slice),
-            )
-        });
-        dirty
-            .deleted_passthrough
-            .retain(|relative| !matches(&format!("{PASSTHROUGH_DIR}/{relative}"), None));
         dirty.client_files.retain(|relative| {
             !matches(
                 &format!("{CLIENT_DIR}/{relative}"),
@@ -4623,6 +4503,38 @@ pub fn run_save_ops_tracking(
     report
 }
 
+fn collect_legacy_names(
+    fs: &dyn Fs,
+    root: &str,
+    dir: &str,
+    relative: &str,
+    legacy: &mut BTreeSet<String>,
+    broken_files: &mut BTreeMap<String, BrokenFile>,
+) -> Result<(), ProjectError> {
+    if !fs.exists(dir)? {
+        return Ok(());
+    }
+    for entry in fs.list_dir(dir)? {
+        let child_path = join(dir, &entry.name);
+        let child_relative = if relative.is_empty() {
+            entry.name.clone()
+        } else {
+            format!("{relative}/{}", entry.name)
+        };
+        if entry.is_link && link_is_outside(fs, root, &child_path) {
+            let relative = format!("{PASSTHROUGH_DIR}/{child_relative}");
+            broken_files.insert(relative.clone(), outside_link_broken(&relative));
+            continue;
+        }
+        if entry.is_dir {
+            collect_legacy_names(fs, root, &child_path, &child_relative, legacy, broken_files)?;
+        } else {
+            legacy.insert(child_relative);
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_passthrough(
     fs: &dyn Fs,
@@ -4687,7 +4599,6 @@ enum JobKind {
     Map { key: Key },
     Quest { key: Key, dialect: QuestDialect },
     QuestMeta { key: Key },
-    Passthrough { relative: String },
     ClientFile { relative: String },
 }
 
@@ -4715,10 +4626,6 @@ enum ParsedJob {
     QuestMeta {
         key: Key,
         meta: QuestMeta,
-    },
-    Passthrough {
-        relative: String,
-        bytes: Vec<u8>,
     },
     ClientFile {
         relative: String,
@@ -4823,16 +4730,6 @@ fn parse_job(
                 hash,
             ))
         }
-        JobKind::Passthrough { relative } => {
-            let (bytes, hash) = read_job_bytes(fs, &job.path)?;
-            Ok((
-                ParsedJob::Passthrough {
-                    relative: relative.clone(),
-                    bytes,
-                },
-                hash,
-            ))
-        }
         JobKind::ClientFile { relative } => {
             let (bytes, hash) = read_job_bytes(fs, &job.path)?;
             Ok((
@@ -4903,8 +4800,8 @@ pub fn project_gitignore() -> &'static str {
 
 /// The `.gitattributes` written into a new project (D12): LF line endings for
 /// canonical project text (so Git for Windows with `core.autocrlf=true` does
-/// not turn checkouts into CRLF), verbatim quest/passthrough bytes, the
-/// id-lock merge driver and Git LFS for the project's PNG graphics.
+/// not turn checkouts into CRLF), verbatim quest bytes, the id-lock merge
+/// driver and Git LFS for the project's PNG graphics.
 pub fn project_gitattributes() -> String {
     let mut out = String::new();
     out.push_str("# Canonical project text is stored with LF line endings on every platform.\n");
@@ -4912,8 +4809,7 @@ pub fn project_gitattributes() -> String {
     out.push_str("# Quest sources keep the line endings of the server files they came from.\n");
     out.push_str("quests/*.oqf -text\n");
     out.push_str("quests/*.eqf -text\n");
-    out.push_str("# Passthrough files and PNG bitmaps are kept byte for byte.\n");
-    out.push_str("passthrough/** binary\n");
+    out.push_str("# PNG bitmaps are kept byte for byte.\n");
     out.push_str("*.png binary\n");
     out.push_str(&format!("{}\n", idlock::gitattributes_line()));
     out.push_str("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n");

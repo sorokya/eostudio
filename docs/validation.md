@@ -54,6 +54,7 @@ schema roles and references, never by hard-coded field names.
 | `word-filter-delimiter` | error | A Word Filter data line has an empty entry (a stray `:` separator) or is missing its trailing `:` terminator (`eo-verity client/game-0.3.29k/Packetcontrols.cpp:52-83`). | Edit the Word Filter as one word per row; each entry must be one word without `:`. |
 | `formula-unreadable` | error | A formula in `formulas.toml` does not parse. | Fix the expression syntax shown in the Problems message; the Formulas editor marks the error with a squiggle while typing. |
 | `formula-unknown-name` | error | A formula in `formulas.toml` uses a variable or function the formula engine does not know. | Use one of the names in the Formulas editor's Variables and Functions list or completion list. |
+| `unused-passthrough` | warning | One warning for the whole project when an old project still holds files under `passthrough/`, including old templates. Nothing is deleted or loaded. | Delete the files from the project's `passthrough` folder; if the project came from a server folder, look for account databases and settings first. If they were committed, they are still in the Git history. |
 | `formula-unexpected-variable` | warning | A formula in `formulas.toml` uses a known variable that this formula's evaluation context does not receive. | Use a variable the formula receives (listed first in the Variables and Functions list), or change the formula. |
 
 Map bounds follow the EMF header: the project map stores the EO char values

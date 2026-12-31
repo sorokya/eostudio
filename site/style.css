@@ -84,13 +84,13 @@ h2 img { width: 32px; height: 32px; image-rendering: pixelated; }
 h3 { margin: 18px 0 6px; font: bold 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
 code { font: 12px/1 "Courier New", "Liberation Mono", monospace; }
 
-.facts { flex: 1; border-collapse: collapse; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
+.facts { flex: 1 1 260px; min-width: 260px; border-collapse: collapse; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
 .facts caption { text-align: left; font-weight: bold; padding: 2px 0 4px; }
 .facts th { text-align: left; font-weight: normal; color: #444; white-space: nowrap; width: 84px; }
 .facts th, .facts td { border-top: 1px solid var(--rule); padding: 4px 8px 4px 0; vertical-align: top; }
 .facts tr:last-child > * { border-bottom: 1px solid var(--rule); }
 
-.notes { flex: 1; margin: 2px 0 12px; padding: 0 0 0 14px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; list-style: square; }
+.notes { flex: 1 1 220px; min-width: 220px; margin: 2px 0 12px; padding: 0 0 0 14px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; list-style: square; }
 .notes li { margin-bottom: 5px; }
 .notes li::marker { color: var(--navy); }
 

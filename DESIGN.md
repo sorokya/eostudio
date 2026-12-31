@@ -91,7 +91,8 @@ processes, and they reach files only through the `Fs` trait.
 
 One folder per kind of record with one TOML file per record, plus `eostudio.toml` (settings and
 targets), `ids.lock.toml` (§4.3), `schema/` (§4.8), `gfx/` with one PNG per bitmap, `client/` with
-texts and help pages, and `passthrough/` with files that are kept but not edited, such as sounds.
+texts and help pages. Imports take only files EO Studio parses; unknown files are reported and not
+stored.
 
 ### 4.2 Keys
 
