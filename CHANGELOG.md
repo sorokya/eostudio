@@ -26,11 +26,13 @@ You can now change everything about your server's data in the schema editor, inc
 - Importing into an existing project with **Replace** could give maps, items and NPCs with equal names each other's contents. Records are now matched by their number.
 - After adding a field to items, NPCs, spells or classes of an imported project, the project could no longer be built. Projects that already have this problem build again.
 - On Linux with Wayland, a dialog could disappear behind the main window, and the program seemed frozen. Dialogs now stay in front.
+- Dropdowns could not be changed with the mouse while an animation played, for example the target of an effect preview.
 - New Project suggests your Documents folder.
 - Frame names and previews of equipment, NPCs and effects now match the game, and frames the game never draws are marked.
 - Tooltips and previews in lists appear next to the mouse pointer.
 - Lines of other panels no longer cross the project tree when it slides out.
 - Colors are shown as plain squares next to their codes.
+- "Spell Effects" are now called "Effects", because the game uses them for more than spells.
 
 ### Good to know
 
