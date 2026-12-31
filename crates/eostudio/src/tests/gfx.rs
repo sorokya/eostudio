@@ -2949,3 +2949,170 @@ fn project_item_with_graphic(h: &Harness<App>) -> (Key, Value) {
         })
         .expect("an item with a graphic")
 }
+
+#[test]
+fn r12_combo_effect_target_picks_with_mouse_while_effect_animates() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("r12-combo-effect") else {
+        eprintln!("skipping r12_combo_effect_target: test data is missing");
+        return;
+    };
+    let effect_doc = DocKey::Gfx("gfx024".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(effect_doc.clone())));
+    h.paint();
+    h.paint();
+    let row = {
+        let gfx = h.app().documents[doc_index(&h, &effect_doc)]
+            .gfx
+            .as_ref()
+            .expect("effect document");
+        gfx.entries
+            .iter()
+            .position(|entry| {
+                project
+                    .client_tables
+                    .effect(entry.id.saturating_sub(1) as u8)
+                    .is_some_and(|effect| effect.frames >= 2)
+            })
+            .unwrap_or(0)
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: effect_doc.clone(),
+        row,
+    }));
+    h.paint();
+    let combo = h.app().documents[doc_index(&h, &effect_doc)]
+        .gfx
+        .as_ref()
+        .expect("effect document")
+        .effect_target_combo
+        .expect("effect target list");
+    let initial_target = h.app().documents[doc_index(&h, &effect_doc)]
+        .gfx
+        .as_ref()
+        .unwrap()
+        .effect_target;
+    assert_eq!(initial_target, crate::client_view::EffectTarget::Character);
+    open_combo_with_mouse(&mut h, combo);
+    let tick = |h: &mut Harness<App>| {
+        h.send(Msg::Gfx(GfxMsg::DocFrame {
+            doc: effect_doc.clone(),
+            since: Duration::from_millis(120),
+        }));
+    };
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    let npc_row = combo_popup_row_point(&mut h, combo, 1);
+    h.pointer_move(npc_row);
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_down();
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_up();
+    h.paint();
+    assert!(!h.ui()[combo].is_dropped_down());
+    {
+        let gfx = h.app().documents[doc_index(&h, &effect_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert_eq!(gfx.effect_target, crate::client_view::EffectTarget::Npc);
+        assert_eq!(h.ui()[combo].selection(), Some(1));
+    }
+    for tick_index in 0..5 {
+        tick(&mut h);
+        let gfx = h.app().documents[doc_index(&h, &effect_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            gfx.effect_target,
+            crate::client_view::EffectTarget::Npc,
+            "tick {tick_index} keeps the mouse pick"
+        );
+        assert_eq!(h.ui()[combo].selection(), Some(1));
+    }
+}
+
+#[test]
+fn r12_combo_player_preview_action_and_gender_pick_with_mouse_while_animating() {
+    let Some((mut h, _temp, _hooks, _project)) = g1_import_project("r12-combo-player") else {
+        eprintln!("skipping r12_combo_player_preview: test data is missing");
+        return;
+    };
+    let doc = DocKey::Gfx("gfx008".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.paint();
+    h.paint();
+    let (action_combo, gender_combo) = {
+        let gfx = h.app().documents[doc_index(&h, &doc)]
+            .gfx
+            .as_ref()
+            .expect("bodies document");
+        (gfx.action_combo, gfx.gender_combo)
+    };
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocGender {
+        doc: doc.clone(),
+        male: false,
+    }));
+    h.paint();
+    let tick = |h: &mut Harness<App>| {
+        h.send(Msg::Gfx(GfxMsg::DocFrame {
+            doc: doc.clone(),
+            since: Duration::from_millis(120),
+        }));
+    };
+    // Action list: Stand -> Walk with the mouse while the preview plays.
+    open_combo_with_mouse(&mut h, action_combo);
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    let walk = combo_popup_row_point(&mut h, action_combo, 1);
+    h.pointer_move(walk);
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_down();
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_up();
+    h.paint();
+    assert!(!h.ui()[action_combo].is_dropped_down());
+    for _ in 0..5 {
+        tick(&mut h);
+        let gfx = h.app().documents[doc_index(&h, &doc)].gfx.as_ref().unwrap();
+        assert_eq!(gfx.character_action, eostudio_render::CharacterAction::Walk);
+        assert_eq!(h.ui()[action_combo].selection(), Some(1));
+    }
+    // Gender list: Female -> Male with the mouse while the preview plays.
+    open_combo_with_mouse(&mut h, gender_combo);
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    let male = combo_popup_row_point(&mut h, gender_combo, 1);
+    h.pointer_move(male);
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_down();
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_up();
+    h.paint();
+    assert!(!h.ui()[gender_combo].is_dropped_down());
+    for _ in 0..5 {
+        tick(&mut h);
+        let gfx = h.app().documents[doc_index(&h, &doc)].gfx.as_ref().unwrap();
+        assert!(gfx.male);
+        assert_eq!(h.ui()[gender_combo].selection(), Some(1));
+    }
+}

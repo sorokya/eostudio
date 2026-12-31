@@ -2067,7 +2067,7 @@ pub fn build_document(
         PositionRowKind::Item,
     ));
     rows[1].push(place_row(
-        "Spell Effect",
+        "Effect",
         PlaceId::EffectAnchor,
         PositionRowKind::None,
     ));

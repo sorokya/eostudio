@@ -267,6 +267,15 @@ fn entry(
     }
 }
 
+/// Older names the search still answers to, so "spell effect" finds the renamed Effects
+/// library (`gfx024`) and its entries and commands.
+fn gfx_search_keywords(file: &str) -> &'static str {
+    match file {
+        "gfx024" => "spell effect spell effects",
+        _ => "",
+    }
+}
+
 fn command_entries(app: &App, ui: &Ui<Msg>) -> Vec<SearchEntry> {
     let project = app.open.as_ref().map(|open| open.project.as_ref());
     let documents: Vec<(DocKey, String)> = app
@@ -304,6 +313,16 @@ fn command_entries(app: &App, ui: &Ui<Msg>) -> Vec<SearchEntry> {
             let mut search_terms = commands::plain_caption(&spec.caption).to_lowercase();
             search_terms.push(' ');
             search_terms.push_str(&label.to_lowercase());
+            if let commands::CommandAction::Menu(crate::msg::MenuMsg::OpenDocument(DocKey::Gfx(
+                file,
+            ))) = &spec.action
+            {
+                let keywords = gfx_search_keywords(file);
+                if !keywords.is_empty() {
+                    search_terms.push(' ');
+                    search_terms.push_str(keywords);
+                }
+            }
             SearchEntry {
                 action: SearchAction::Command(spec.action.clone()),
                 doc: None,
@@ -521,7 +540,7 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
             None,
             graphics_fallback.clone(),
             gfx_lib::library_number(file),
-            file,
+            &format!("{file} {}", gfx_search_keywords(file)),
         ));
     }
     for file in gfx_files.iter().copied() {
@@ -545,7 +564,11 @@ fn build_base_entries(project: Option<&Project>) -> Vec<SearchEntry> {
                 None,
                 graphics_fallback.clone(),
                 Some(item.id),
-                &format!("{file} {library_name} #{}", item.id),
+                &format!(
+                    "{file} {library_name} #{} {}",
+                    item.id,
+                    gfx_search_keywords(file)
+                ),
             ));
         }
     }

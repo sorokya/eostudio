@@ -613,7 +613,7 @@ fn gfx_entry_noun(file: &str) -> String {
         Some(21) => "NPC graphic".to_owned(),
         Some(22) => "Map shadow".to_owned(),
         Some(23) => "Item graphic".to_owned(),
-        Some(24) => "Spell effect".to_owned(),
+        Some(24) => "Effect".to_owned(),
         Some(25) => "Spell icon".to_owned(),
         Some(26) => "Visual document".to_owned(),
         _ => format!(
@@ -639,7 +639,7 @@ fn gfx_usage_noun(file: &str) -> &'static str {
         Some(21) => "NPC graphic",
         Some(22) => "map shadow",
         Some(23) => "item graphic",
-        Some(24) => "spell effect",
+        Some(24) => "effect",
         Some(25) => "spell icon",
         Some(26) => "visual document",
         _ => "graphic",

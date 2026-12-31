@@ -553,7 +553,7 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
     for (file, id, expected) in [
         ("gfx021", 999_999, "NPC graphic 999999"),
         ("gfx023", 999_999, "Item graphic 999999"),
-        ("gfx024", 999_999, "Spell effect 999999"),
+        ("gfx024", 999_999, "Effect 999999"),
         ("gfx025", 999_999, "Spell icon 999999"),
         ("gfx003", 999_999, "Map tile 999999"),
         ("gfx006", 999_999, "Map wall 999999"),
@@ -596,7 +596,7 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
     };
     assert_eq!(
         title("gfx024", 1),
-        format!("{effect_subject} \u{2014} spell effect")
+        format!("{effect_subject} \u{2014} effect")
     );
     let tile_usage = eostudio_core::gfx_usage::MapUsageIndex::build(&project);
     let tile = tile_usage
@@ -854,6 +854,26 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
         .find(|entry| entry.text == "Add Shop")
         .expect("Add Shop command entry");
     assert!(add_shop.fallback.is_none(), "dynamic commands have no icon");
+    let open_effects = state
+        .entries
+        .iter()
+        .find(|entry| entry.text == "Open Effects")
+        .expect("Open Effects command entry");
+    assert!(
+        open_effects.lower_terms.contains("spell effect"),
+        "the renamed Effects command still answers to its old name: {:?}",
+        open_effects.lower_terms
+    );
+    let effect_entry = state
+        .entries
+        .iter()
+        .find(|entry| entry.text.starts_with("Effect "))
+        .expect("an Effects graphics entry");
+    assert!(
+        effect_entry.lower_terms.contains("spell effect"),
+        "Effects entries still answer to spell effect: {:?}",
+        effect_entry.lower_terms
+    );
 
     // One matching command fits the popup (heading + one row).
     h.type_text("add shop");

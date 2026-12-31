@@ -4377,3 +4377,76 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
     }
     let _ = project;
 }
+
+#[test]
+fn r12_combo_client_drawing_pose_gender_picks_with_mouse_while_playing() {
+    let Some((mut h, _temp, _hooks, _project)) =
+        open_review_project("r12-combo-client-drawing", 1024, 768)
+    else {
+        eprintln!("skipping r12_combo_client_drawing: test data is missing");
+        return;
+    };
+    let doc = DocKey::ClientDrawing;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.paint();
+    h.paint();
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::ClientAction {
+        doc: doc.clone(),
+        action: crate::msg::ClientViewAction::Play(true),
+    }));
+    h.send(Msg::ClientDrawing(ClientDrawingMsg::PoseGender {
+        doc: doc.clone(),
+        row: 0,
+    }));
+    h.paint();
+    let combo = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.client_drawing.as_ref())
+        .and_then(|d| d.pose_gender_combo)
+        .expect("pose gender list");
+    let tick = |h: &mut Harness<App>| {
+        h.send(Msg::ClientDrawing(ClientDrawingMsg::ClientEvent {
+            doc: doc.clone(),
+            event: crate::client_view::ClientViewEvent::Frame {
+                since: Duration::from_millis(120),
+            },
+        }));
+    };
+    open_combo_with_mouse(&mut h, combo);
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    let male = combo_popup_row_point(&mut h, combo, 1);
+    h.pointer_move(male);
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_down();
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    h.pointer_up();
+    h.paint();
+    assert!(!h.ui()[combo].is_dropped_down());
+    for tick_index in 0..5 {
+        tick(&mut h);
+        let gender = h
+            .app()
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .and_then(|d| d.client_drawing.as_ref())
+            .unwrap()
+            .pose_gender
+            .get();
+        assert_eq!(
+            gender,
+            eostudio_core::client_tables::PoseGender::Male,
+            "tick {tick_index} keeps the mouse pick"
+        );
+        assert_eq!(h.ui()[combo].selection(), Some(1));
+    }
+}
