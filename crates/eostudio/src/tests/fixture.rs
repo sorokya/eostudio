@@ -464,8 +464,6 @@ fn reorder_to_import_order(project: &mut Project, fresh: &Project) {
     reorder_by_keys(&mut project.quests, &keys);
     let keys: Vec<eostudio_core::keys::Key> = fresh.quest_meta.keys().cloned().collect();
     reorder_by_keys(&mut project.quest_meta, &keys);
-    let keys: Vec<String> = fresh.passthrough.keys().cloned().collect();
-    reorder_by_keys(&mut project.passthrough, &keys);
     let keys: Vec<String> = fresh.client_files.keys().cloned().collect();
     reorder_by_keys(&mut project.client_files, &keys);
     let keys: Vec<String> = fresh.graphics.files.keys().cloned().collect();

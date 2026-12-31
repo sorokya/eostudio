@@ -186,29 +186,22 @@ fn roundtrip_vanilla_server_reports_every_file_identical() {
         stdout.contains("0 differing/missing/extra"),
         "roundtrip summary did not report all files identical:\n{stdout}"
     );
-    // Every source file appears with an identical status.
-    let mut count = 0usize;
-    let mut walk = |dir: &Path| {
-        fn visit(dir: &Path, count: &mut usize) {
-            for entry in fs::read_dir(dir).expect("read source dir") {
-                let path = entry.expect("entry").path();
-                if path.is_dir() {
-                    visit(&path, count);
-                } else {
-                    *count += 1;
-                }
-            }
-        }
-        visit(dir, &mut count);
-    };
-    walk(&server);
+    // Only the files EO Studio reads are compared; the rest are reported.
     let identical = stdout
         .lines()
         .filter(|line| line.ends_with("| identical |"))
         .count();
     assert_eq!(
-        identical, count,
-        "roundtrip table should list every source file as identical"
+        identical, 327,
+        "roundtrip table should list the 327 imported source files as identical"
+    );
+    assert!(
+        stdout.contains("files: 327 total, 327 identical, 0 differing/missing/extra"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("10 files were not imported because EO Studio doesn't edit them."),
+        "{stdout}"
     );
 }
 
@@ -406,6 +399,10 @@ fn roundtrip_client_reports_every_file_identical() {
         stdout.contains("15580 bitmaps identical"),
         "client roundtrip did not verify all EGF bitmaps:\n{stdout}"
     );
+    assert!(
+        stdout.contains("227 files were not imported because EO Studio doesn't edit them."),
+        "client roundtrip did not report the files it does not import:\n{stdout}"
+    );
 }
 
 #[test]
@@ -490,12 +487,12 @@ fn import_client_into_server_project_reports_pub_differences_without_changing_re
     assert_eq!(before.get("eostudio.toml"), after.get("eostudio.toml"));
     assert_eq!(before.get("ids.lock.toml"), after.get("ids.lock.toml"));
     assert!(
-        after.contains_key("passthrough/server/pub/dbb001.ebf"),
-        "server passthrough should be under passthrough/server/"
-    );
-    assert!(
-        after.contains_key("passthrough/client/sfx/sfx001.wav"),
-        "client passthrough should be under passthrough/client/"
+        !after.keys().any(|path| path.starts_with("passthrough/")),
+        "unknown files are not stored in passthrough: {:?}",
+        after
+            .keys()
+            .filter(|path| path.starts_with("passthrough/"))
+            .collect::<Vec<_>>()
     );
     assert!(
         !after.contains_key("client/config/setup.ini")

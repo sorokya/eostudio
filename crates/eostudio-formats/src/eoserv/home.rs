@@ -12,8 +12,6 @@
 //! `coord_map/x/y:sleep`, `question_list` with `question`/`answer` rows,
 //! `alternate_spawn_level` and `sleep_cost`. A missing role is reported.
 
-use std::collections::BTreeMap;
-
 use eostudio_core::keys::KeyAllocator;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value, default_record};
@@ -201,37 +199,6 @@ fn format_coord(coord: Coord) -> String {
     format!("{}, {}, {}", coord.map, coord.x, coord.y)
 }
 
-fn baseline_entries(parsed: &ParsedHomes) -> BTreeMap<String, String> {
-    let mut baseline = BTreeMap::new();
-    for home in &parsed.homes {
-        // Marker so a home touched only by a dropped tier still counts as an
-        // existing home when deciding whether to add an innkeeper line.
-        baseline.insert(format!("{}.__home", home.id), String::new());
-        if let Some(name) = &home.name {
-            baseline.insert(format!("{}.name", home.id), name.clone());
-        }
-        if let Some(location) = home.location {
-            baseline.insert(format!("{}.location", home.id), format_coord(location));
-        }
-        if let Some(sleep) = home.sleep {
-            baseline.insert(format!("{}.sleep", home.id), format_coord(sleep));
-        }
-        if let Some(innkeeper) = home.innkeeper {
-            baseline.insert(format!("{}.innkeeper", home.id), innkeeper.to_string());
-        }
-        for index in 0..3 {
-            let n = index + 1;
-            if let Some(question) = &home.questions[index] {
-                baseline.insert(format!("{}.question{n}", home.id), question.clone());
-            }
-            if let Some(answer) = &home.answers[index] {
-                baseline.insert(format!("{}.answer{n}", home.id), answer.clone());
-            }
-        }
-    }
-    baseline
-}
-
 fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
     for entry in unknown {
         report.losses.push(
@@ -242,11 +209,11 @@ fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
                 TABLE,
                 entry.key.split('.').next().unwrap_or(""),
                 entry.key.clone(),
-                "home.ini field has no counterpart in the project inn model; kept in the template only",
+                "home.ini field has no counterpart in the project inn model; the line is not imported",
             )
-            .old(entry.value.clone()),
+            .old(entry.value.clone())
+            .line(entry.line as u32),
         );
-        let _ = entry.line;
     }
 }
 
@@ -378,9 +345,9 @@ pub(crate) fn import(
                     _ => "etheos race.N spawn points are not carried; an inn has one spawn per home",
                 },
             )
-            .old(tier.home.clone()),
+            .old(tier.home.clone())
+            .line(tier.line as u32),
         );
-        let _ = tier.line;
     }
     let schema = project
         .schema(TABLE)
@@ -584,35 +551,8 @@ pub(crate) fn import(
     Ok(())
 }
 
-fn managed_key(key: &str) -> bool {
-    let Some((head, tail)) = key.split_once('.') else {
-        return false;
-    };
-    if head == "level" || head == "race" {
-        return false;
-    }
-    if matches!(
-        tail,
-        "name"
-            | "location"
-            | "sleep"
-            | "innkeeper"
-            | "question1"
-            | "question2"
-            | "question3"
-            | "answer1"
-            | "answer2"
-            | "answer3"
-    ) {
-        return true;
-    }
-    matches!(tail.strip_prefix("question"), Some(s) if matches!(s, "1" | "2" | "3"))
-        || matches!(tail.strip_prefix("answer"), Some(s) if matches!(s, "1" | "2" | "3"))
-}
-
 fn desired_entries(
     project: &Project,
-    baseline: Option<&BTreeMap<String, String>>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Vec<(String, String)> {
@@ -636,11 +576,6 @@ fn desired_entries(
 
     for (key, record) in rows {
         let label = key.as_str().to_owned();
-        let existing_home = baseline.is_some_and(|baseline| {
-            baseline
-                .keys()
-                .any(|candidate| candidate.starts_with(&format!("{label}.")))
-        });
         let name_field = require_role(
             &schema.fields,
             &Role::Name,
@@ -654,21 +589,20 @@ fn desired_entries(
             .and_then(|field| field_str(record, field))
             .unwrap_or("");
         let name_key = format!("{label}.name");
-        if !name.is_empty() || baseline.is_some_and(|baseline| baseline.contains_key(&name_key)) {
+        if !name.is_empty() {
             desired.push((name_key, name.to_owned()));
         }
         if let Some(spawn) = read_coord(schema, record, "spawn", ids, &label, losses) {
             let location_key = format!("{label}.location");
             let is_default = spawn == (Coord { map: 1, x: 0, y: 0 });
-            if !is_default || baseline.is_some_and(|baseline| baseline.contains_key(&location_key))
-            {
+            if !is_default {
                 desired.push((location_key, format_coord(spawn)));
             }
         }
         if let Some(sleep) = read_coord(schema, record, "sleep", ids, &label, losses) {
             let sleep_key = format!("{label}.sleep");
             let is_zero = sleep == (Coord { map: 0, x: 0, y: 0 });
-            if !is_zero || baseline.is_some_and(|baseline| baseline.contains_key(&sleep_key)) {
+            if !is_zero {
                 desired.push((sleep_key, format_coord(sleep)));
             }
         }
@@ -680,15 +614,8 @@ fn desired_entries(
             .and_then(|lock| lock.id_of(key))
             .map(i64::from);
         let innkeeper_key = format!("{label}.innkeeper");
-        let baseline_has_key =
-            baseline.is_some_and(|baseline| baseline.contains_key(&innkeeper_key));
         if let Some(id) = locked_id {
-            if baseline.is_none() || baseline_has_key || !existing_home {
-                desired.push((innkeeper_key, id.to_string()));
-            }
-        } else if baseline_has_key {
-            // Keep an explicit zero if the source had one.
-            desired.push((innkeeper_key, "0".to_owned()));
+            desired.push((innkeeper_key, id.to_string()));
         }
 
         // EOSERV home.ini has no sleep cost or alternate spawn level tiers.
@@ -796,20 +723,11 @@ fn desired_entries(
                 let answer = answer_sub
                     .and_then(|sub| field_str(pair, sub))
                     .unwrap_or("");
-                let pair_present =
-                    baseline.is_none() && (!question.is_empty() || !answer.is_empty());
-                if question_sub.is_some()
-                    && (!question.is_empty()
-                        || pair_present
-                        || baseline.is_some_and(|baseline| baseline.contains_key(&qkey)))
-                {
+                let pair_present = !question.is_empty() || !answer.is_empty();
+                if question_sub.is_some() && pair_present {
                     desired.push((qkey, question.to_owned()));
                 }
-                if answer_sub.is_some()
-                    && (!answer.is_empty()
-                        || pair_present
-                        || baseline.is_some_and(|baseline| baseline.contains_key(&akey)))
-                {
+                if answer_sub.is_some() && pair_present {
                     desired.push((akey, answer.to_owned()));
                 }
             }
@@ -818,28 +736,29 @@ fn desired_entries(
     desired
 }
 
-/// Exports the project's inns as `home.ini`.
+/// Exports the project's inns as `home.ini`, written freshly in canonical
+/// order.
 pub(crate) fn export(
     project: &Project,
-    template: Option<&IniDocument>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Result<Vec<u8>, EoservError> {
-    if let Some(doc) = template {
-        let parsed = parse(doc)?;
-        let baseline = baseline_entries(&parsed);
-        let driver = desired_entries(project, Some(&baseline), ids, losses);
-        Ok(doc.render_updates(&driver, &baseline, &managed_key)?)
-    } else {
-        let driver = desired_entries(project, None, ids, losses);
-        let mut entries = vec![("Version".to_owned(), "2".to_owned())];
-        entries.extend(driver);
-        Ok(IniDocument::render_new(
-            &[
-                "Innkeeper/spawn point information (EOSERV / etheos format).",
-                "Version 2: innkeeper ids are NPC vendor ids.",
-            ],
-            &entries,
-        ))
-    }
+    let driver = desired_entries(project, ids, losses);
+    let mut entries = vec![("Version".to_owned(), "2".to_owned())];
+    entries.extend(driver);
+    let group_name = |prefix: &str| {
+        eostudio_core::keys::Key::new(prefix)
+            .ok()
+            .and_then(|key| super::record_name_by_key(project, TABLE, &key))
+    };
+    IniDocument::render_new(
+        &[
+            "Innkeeper and spawn point information (EOSERV / etheos format).",
+            "Version 2: innkeeper ids are NPC vendor ids.",
+            "Each record has name.location, sleep and innkeeper coordinates and up to three question and answer pairs.",
+        ],
+        &entries,
+        &group_name,
+    )
+    .map_err(EoservError::from)
 }

@@ -15,9 +15,10 @@ use eostudio_core::project::{Fs, LinkStatus, NativeFs, Project};
 use eostudio_core::schema::presets;
 use eostudio_formats::import_flow::{
     DataSetId, DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
-    add_builtin_arenas_row, classify_other_files, dataset_exists_in_project, detect_file_with,
+    add_builtin_arenas_row, add_not_imported_row, dataset_exists_in_project, detect_file_with,
     discover_with,
 };
+use eostudio_formats::scan;
 
 use crate::app::App;
 use crate::app_colors::AppColors;
@@ -84,6 +85,7 @@ pub struct ImportDialog {
     pub rows: Vec<ImportRow>,
     pub selected_row: Option<usize>,
     pub detected_files: Vec<DetectedFile>,
+    pub not_imported: Vec<String>,
     pub added_paths: BTreeSet<String>,
     pub preset_detection: PresetDetection,
     pub preset_choice: Option<String>,
@@ -417,6 +419,7 @@ pub fn show_import_dialog(
         rows: Vec::new(),
         selected_row: None,
         detected_files: Vec::new(),
+        not_imported: Vec::new(),
         added_paths: BTreeSet::new(),
         preset_detection: PresetDetection {
             detected: Some(presets::DEFAULT_PRESET.to_owned()),
@@ -481,11 +484,56 @@ fn read_source_file(
     }
 }
 
+fn push_known_skipped_file(
+    source_path: &Path,
+    relative: String,
+    origin: &str,
+    metadata: &std::fs::Metadata,
+    out: &mut Vec<InputFile>,
+) {
+    out.push(InputFile {
+        path: source_path.to_string_lossy().into_owned(),
+        relative,
+        origin: origin.to_owned(),
+        bytes: Vec::new(),
+        modified: scan_modified(metadata),
+    });
+}
+
+fn relative_parts(root: &Path, path: &Path) -> Vec<String> {
+    path.strip_prefix(root)
+        .map(|relative| {
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_else(|_| {
+            path.file_name()
+                .map(|name| vec![name.to_string_lossy().into_owned()])
+                .unwrap_or_default()
+        })
+}
+
+fn display_relative(root: &Path, inner: &str) -> String {
+    let folder = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty());
+    match (folder, inner.is_empty()) {
+        (Some(folder), false) => format!("{folder}/{inner}"),
+        (Some(folder), true) => folder,
+        (None, _) => inner.to_owned(),
+    }
+}
+
 fn scan_folder(
     root: &Path,
     dir: &Path,
     origin: &str,
+    project: Option<&Project>,
     out: &mut Vec<InputFile>,
+    not_imported: &mut Vec<String>,
     errors: &mut Vec<String>,
 ) {
     let mut entries: Vec<PathBuf> = match std::fs::read_dir(dir) {
@@ -512,10 +560,11 @@ fn scan_folder(
     entries.sort();
     let root_text = root.to_string_lossy().into_owned();
     for path in entries {
-        if path
+        let name = path
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with(".eostudio-tmp-"))
-        {
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.starts_with(".eostudio-tmp-") {
             continue;
         }
         let path_text = path.to_string_lossy();
@@ -537,38 +586,44 @@ fn scan_folder(
             }
         };
         if metadata.is_dir() {
-            scan_folder(root, &path, origin, out, errors);
+            if name.starts_with('.') {
+                // Hidden folders (including .git) are never walked.
+                continue;
+            }
+            scan_folder(root, &path, origin, project, out, not_imported, errors);
         } else if metadata.is_file() {
-            let inner = match path.strip_prefix(root) {
-                Ok(relative) => relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/"),
-                Err(_) => path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-            };
-            let folder = root
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .filter(|name| !name.is_empty());
-            let relative = match folder {
-                Some(folder) if !inner.is_empty() => format!("{folder}/{inner}"),
-                Some(folder) => folder,
-                None => inner,
-            };
-            read_source_file(&path, relative, origin, out, errors);
+            let parts = relative_parts(root, &path);
+            let inner = parts.join("/");
+            let displayed = display_relative(root, &inner);
+            if parts.iter().any(|part| part.starts_with('.')) {
+                not_imported.push(displayed);
+                continue;
+            }
+            if scan::is_known_skipped(&inner) {
+                push_known_skipped_file(&path, displayed, origin, &metadata, out);
+                continue;
+            }
+            if scan::recognizes_data(&inner, project) {
+                read_source_file(&path, displayed, origin, out, errors);
+            } else {
+                not_imported.push(displayed);
+            }
         }
     }
 }
 
-fn scan_path(path: &Path, out: &mut Vec<InputFile>, errors: &mut Vec<String>) {
-    if path
+fn scan_path(
+    path: &Path,
+    project: Option<&Project>,
+    out: &mut Vec<InputFile>,
+    not_imported: &mut Vec<String>,
+    errors: &mut Vec<String>,
+) {
+    let name = path
         .file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with(".eostudio-tmp-"))
-    {
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.starts_with(".eostudio-tmp-") {
         return;
     }
     let metadata = match std::fs::metadata(path) {
@@ -580,14 +635,19 @@ fn scan_path(path: &Path, out: &mut Vec<InputFile>, errors: &mut Vec<String>) {
     };
     let origin = path.to_string_lossy().into_owned();
     if metadata.is_dir() {
-        scan_folder(path, path, &origin, out, errors);
+        scan_folder(path, path, &origin, project, out, not_imported, errors);
     } else if metadata.is_file() {
-        let relative = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let origin = path.to_string_lossy().into_owned();
-        read_source_file(path, relative, &origin, out, errors);
+        if name.starts_with('.') {
+            not_imported.push(name);
+            return;
+        }
+        if scan::is_known_skipped(&name) {
+            push_known_skipped_file(path, name, &origin, &metadata, out);
+        } else if scan::recognizes_data(&name, project) {
+            read_source_file(path, name, &origin, out, errors);
+        } else {
+            not_imported.push(name);
+        }
     } else {
         errors.push(format!("{} is not a file or folder.", path.display()));
     }
@@ -605,10 +665,10 @@ fn rebuild_rows(dialog: &mut ImportDialog, project: Option<&Project>) {
         .selected_row
         .and_then(|index| old_rows.get(index))
         .map(|row| row.info.id.clone());
-    let mut detected = dialog.detected_files.clone();
-    classify_other_files(&mut detected);
+    let detected = dialog.detected_files.clone();
     let mut discovery = discover_with(&detected, project);
     add_builtin_arenas_row(&mut discovery, &detected);
+    add_not_imported_row(&mut discovery, &dialog.not_imported);
     let mut rows = Vec::with_capacity(discovery.rows.len());
     for info in discovery.rows {
         let exists = project
@@ -779,13 +839,6 @@ fn validation_message(dialog: &ImportDialog) -> Result<(), String> {
     Err("Choose at least one data set to import.".to_owned())
 }
 
-fn other_kind_description(id: &DataSetId) -> &'static str {
-    match id {
-        DataSetId::OtherFiles(kind) => kind.description(),
-        _ => "",
-    }
-}
-
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
     let empty = dialog.rows.is_empty();
     ui[dialog.empty_drop].set_visible(empty);
@@ -890,14 +943,9 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
                         candidate.display_source(),
                         candidate.format.label()
                     );
-                    if candidate.other_folder.is_some() {
+                    for file in &candidate.files {
                         text.push('\n');
-                        text.push_str(other_kind_description(&row.info.id));
-                    } else {
-                        for file in &candidate.files {
-                            text.push('\n');
-                            text.push_str(&file.source_path);
-                        }
+                        text.push_str(&file.source_path);
                     }
                     text
                 })
@@ -918,19 +966,6 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
             .skipped_reason
             .clone()
             .unwrap_or_else(|| "This file is skipped.".to_owned()),
-        Some(row) if matches!(row.info.id, DataSetId::OtherFiles(_)) => {
-            let copies = row.info.candidates.len();
-            let mut text = other_kind_description(&row.info.id).to_owned();
-            if row.info.identical && copies > 1 {
-                text.push_str(" The sources are byte-identical.");
-            } else if row.info.is_conflict() {
-                text.push_str(" Choose the source to use.");
-            }
-            if row.exists_in_project {
-                text.push_str(" The project already has files of this kind.");
-            }
-            text
-        }
         Some(row) => {
             let chosen = row.chosen.min(row.info.candidates.len().saturating_sub(1));
             let copies = row.info.candidates.len();
@@ -1094,6 +1129,7 @@ impl App {
         };
         let project = self.open.as_ref().map(|open| open.project.clone());
         let mut inputs = Vec::new();
+        let mut not_imported = Vec::new();
         let mut errors = Vec::new();
         for path in paths {
             let key = path.to_string_lossy().into_owned();
@@ -1101,8 +1137,15 @@ impl App {
                 continue;
             }
             let before = inputs.len();
-            scan_path(path, &mut inputs, &mut errors);
-            if inputs.len() == before && errors.is_empty() {
+            let before_not = not_imported.len();
+            scan_path(
+                path,
+                project.as_deref(),
+                &mut inputs,
+                &mut not_imported,
+                &mut errors,
+            );
+            if inputs.len() == before && not_imported.len() == before_not && errors.is_empty() {
                 errors.push(format!("No files were found in {key}."));
             }
             dialog.added_paths.insert(key);
@@ -1122,9 +1165,15 @@ impl App {
                 .push(detect_file_with(&input, project.as_deref()));
             added += 1;
         }
+        let added_not_imported = not_imported.len();
+        for name in not_imported {
+            if !dialog.not_imported.contains(&name) {
+                dialog.not_imported.push(name);
+            }
+        }
         if !errors.is_empty() {
             dialog.add_error = Some(errors.join(" "));
-        } else if added == 0 && !paths.is_empty() {
+        } else if added == 0 && added_not_imported == 0 && !paths.is_empty() {
             dialog.add_error = Some("No new files were found to import.".to_owned());
         } else {
             dialog.add_error = None;
@@ -1191,6 +1240,7 @@ impl App {
         let skipped_files: Vec<ImportSkippedItem> = dialog
             .rows
             .iter()
+            .filter(|row| row.info.id != DataSetId::NotImported)
             .filter_map(|row| {
                 let reason = row.info.skipped_reason.as_ref()?;
                 let name = row
@@ -1208,6 +1258,11 @@ impl App {
                 Some(ImportSkippedItem { name, reason })
             })
             .collect();
+        let not_imported = dialog
+            .rows
+            .iter()
+            .find(|row| row.info.id == DataSetId::NotImported)
+            .map_or(0, |row| row.info.skipped_names.len());
         let skipped = skipped_files.len();
         let target = if project_open {
             let Some(open) = self.open.as_ref() else {
@@ -1226,6 +1281,7 @@ impl App {
             applied_to_open: project_open,
             skipped,
             skipped_files,
+            not_imported,
         };
         if project_open {
             self.save_project_for(ui, crate::app::PendingAfterSave::Import(Box::new(request)));

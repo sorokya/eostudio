@@ -1,7 +1,6 @@
 //! Path helpers shared by the format importers.
 //!
-//! File and folder names are matched without regard to ASCII case, while
-//! unknown passthrough files keep their original spelling. Importers call
+//! File and folder names are matched without regard to ASCII case. Importers call
 //! [`claim_source_path`] for every recognised file so two source files that
 //! differ only in case are reported instead of silently overwriting data.
 

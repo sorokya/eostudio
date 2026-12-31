@@ -353,6 +353,9 @@ pub fn run_export(
     let id_mapping = IdMapping::between(&previous_lock, &project.lock);
     let mut migrations: Vec<MigrationScript> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
+    if target.format == TargetFormat::Client {
+        notes.push("Copy these files over a complete client.".to_owned());
+    }
     if !id_mapping.is_empty() {
         let mapping_bytes = format!("{}\n", migrate::mapping_json(&id_mapping)).into_bytes();
         files.push(BuildFile {
@@ -391,31 +394,9 @@ pub fn run_export(
     files.sort_by(|left, right| left.path.cmp(&right.path));
 
     let output_dir = resolve_output_dir(options.project_root, &target.output);
-    let scope = match target.format {
-        TargetFormat::Vanilla => "server",
-        TargetFormat::Client => "client",
-        TargetFormat::Eoserv => "eoserv",
-        TargetFormat::Deep => "deep",
-        TargetFormat::Reoserv => "reoserv",
-    };
-    let sources: Vec<Option<String>> = files
-        .iter()
-        .map(|file| {
-            let key = format!("{scope}/{}", file.path);
-            project
-                .passthrough
-                .contains_key(&key)
-                .then(|| format!("passthrough/{key}"))
-        })
-        .collect();
     let outputs: Vec<OutputFile<'_>> = files
         .iter()
-        .zip(&sources)
-        .map(|(file, source)| OutputFile {
-            path: &file.path,
-            bytes: &file.bytes,
-            source: source.as_deref(),
-        })
+        .map(|file| OutputFile::new(&file.path, &file.bytes))
         .collect();
     let changed_files = write_output_files(options.fs, &output_dir, &outputs)?;
 

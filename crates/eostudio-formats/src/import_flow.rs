@@ -5,7 +5,7 @@
 //! [`discover`]. The result describes one row per data set, the sources that
 //! provide it, whether they conflict, and how sources relate to an open
 //! project. [`import_selected`] applies the user's choices through the existing
-//! format importers (vanilla, client, eoserv, deep).
+//! format importers (vanilla, client, eoserv, deep, reoserv).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,7 +55,7 @@ pub enum DetectedFormat {
     DeepServer,
     ReoservData,
     BuiltinArenas,
-    Other(OtherFileKind),
+    NotImported,
     NotRecognised,
 }
 
@@ -75,63 +75,8 @@ impl DetectedFormat {
             Self::DeepServer => "Deep (EoPub)",
             Self::ReoservData => "REOSERV arena settings",
             Self::BuiltinArenas => "Built-in arenas",
-            Self::Other(kind) => kind.format_label(),
+            Self::NotImported => "Not imported",
             Self::NotRecognised => "Not recognized",
-        }
-    }
-}
-
-/// Which kind of data folder a file kept verbatim belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum OtherFileKind {
-    Client,
-    Server,
-    Eoserv,
-    Deep,
-}
-
-impl OtherFileKind {
-    /// The row label shown in the Import dialog.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Client => "Other Client Files",
-            Self::Server => "Other Server Files",
-            Self::Eoserv => "Other EOSERV Files",
-            Self::Deep => "Other Deep Files",
-        }
-    }
-
-    /// The format column label for a kept file.
-    pub fn format_label(self) -> &'static str {
-        match self {
-            Self::Client => "Client files",
-            Self::Server => "Server files",
-            Self::Eoserv => "EOSERV files",
-            Self::Deep => "Deep files",
-        }
-    }
-
-    /// The project passthrough prefix for this folder kind.
-    pub fn passthrough_prefix(self) -> &'static str {
-        match self {
-            Self::Client => "client",
-            Self::Server => "server",
-            Self::Eoserv => "eoserv",
-            Self::Deep => "deep",
-        }
-    }
-
-    /// One plain sentence explaining what these files are.
-    pub fn description(self) -> &'static str {
-        "Sounds, music and other unedited files; kept in the project and copied on build."
-    }
-
-    fn order(self) -> u32 {
-        match self {
-            Self::Client => 0,
-            Self::Server => 1,
-            Self::Eoserv => 2,
-            Self::Deep => 3,
         }
     }
 }
@@ -157,8 +102,8 @@ pub enum DataSetId {
     Formulas,
     /// A per-user client configuration file (always skipped).
     Config(String),
-    /// Files inside one kind of data folder that EO Studio keeps verbatim.
-    OtherFiles(OtherFileKind),
+    /// Files EO Studio doesn't edit and therefore doesn't import.
+    NotImported,
     /// An unrecognised or unreadable file (always skipped).
     Unknown(String),
 }
@@ -180,12 +125,6 @@ pub struct DetectedFile {
     pub preset_candidates: Vec<String>,
     /// Plain reason this file is listed and skipped.
     pub skipped_reason: Option<String>,
-    /// True when this skipped file is plain unknown data that a data folder
-    /// may keep verbatim as an "Other ... Files" row.
-    pub can_be_passthrough: bool,
-    /// The data folder (relative to the added path) this file was placed
-    /// under, for "Other ... Files" candidates.
-    pub other_folder: Option<String>,
 }
 
 impl DetectedFile {
@@ -216,8 +155,6 @@ pub struct SourceCandidate {
     pub files: Vec<SourceFileEntry>,
     pub modified: Option<u64>,
     pub content_hash: String,
-    /// The data folder this candidate came from, for "Other ... Files" rows.
-    pub other_folder: Option<String>,
 }
 
 impl SourceCandidate {
@@ -225,21 +162,6 @@ impl SourceCandidate {
     /// (`server/pub/dat001.eif`), or the first relative path plus the number of
     /// extra parts.
     pub fn display_source(&self) -> String {
-        if let Some(folder) = &self.other_folder {
-            let folder = if folder.is_empty() {
-                self.origin
-                    .rsplit(['/', '\\'])
-                    .find(|part| !part.is_empty())
-                    .unwrap_or(".")
-            } else {
-                folder.as_str()
-            };
-            let count = self.files.len();
-            return format!(
-                "{folder} ({count} file{})",
-                if count == 1 { "" } else { "s" }
-            );
-        }
         match self.files.as_slice() {
             [] => self.origin.clone(),
             [only] => only.relative.clone(),
@@ -250,9 +172,6 @@ impl SourceCandidate {
     /// The short source name used in radio captions such as
     /// `Replace with dat001.eif`.
     pub fn short_label(&self) -> String {
-        if self.other_folder.is_some() {
-            return self.display_source();
-        }
         let first = self
             .files
             .first()
@@ -300,6 +219,8 @@ pub struct DiscoveryRow {
     pub source_relative: Option<String>,
     /// Why this row is listed and skipped, if it cannot be imported.
     pub skipped_reason: Option<String>,
+    /// File names collected for the single "not imported" row.
+    pub skipped_names: Vec<String>,
 }
 
 impl DiscoveryRow {
@@ -344,11 +265,7 @@ impl DiscoveryRow {
         if let Some(reason) = &self.skipped_reason {
             return reason.clone();
         }
-        let mut lines = if let DataSetId::OtherFiles(kind) = self.id {
-            vec![kind.description().to_owned(), self.label.clone()]
-        } else {
-            vec![self.label.clone()]
-        };
+        let mut lines = vec![self.label.clone()];
         for (index, candidate) in self.candidates.iter().enumerate() {
             let marker = if index == chosen { "*" } else { " " };
             lines.push(format!(
@@ -356,11 +273,9 @@ impl DiscoveryRow {
                 candidate.display_source(),
                 candidate.format.label()
             ));
-            if !matches!(self.id, DataSetId::OtherFiles(_)) {
-                for file in &candidate.files {
-                    if file.source_path != file.relative {
-                        lines.push(format!("    {}", file.source_path));
-                    }
+            for file in &candidate.files {
+                if file.source_path != file.relative {
+                    lines.push(format!("    {}", file.source_path));
                 }
             }
         }
@@ -445,7 +360,6 @@ pub struct SelectedDataset {
 pub struct FlowReport {
     pub counts: BTreeMap<String, usize>,
     pub warnings: Vec<String>,
-    pub passthrough: Vec<String>,
     pub losses: LossReport,
     pub conflicts: ConflictCounts,
     pub imported: usize,
@@ -564,7 +478,7 @@ fn dataset_label(
         DataSetId::ClientHelp(stem) => format!("Help: {stem}"),
         DataSetId::BuiltinArenas => "Arenas built into the original server".to_owned(),
         DataSetId::Formulas => "Combat Formulas".to_owned(),
-        DataSetId::OtherFiles(kind) => kind.label().to_owned(),
+        DataSetId::NotImported => "Files EO Studio doesn't edit".to_owned(),
         DataSetId::Config(_) => "Client Configuration".to_owned(),
         DataSetId::Unknown(path) => path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned(),
     }
@@ -604,9 +518,9 @@ fn row_sort_key(id: &DataSetId) -> (u8, u32, String) {
             (0, order + 1, String::new())
         }
         DataSetId::Formulas => (6, 0, String::new()),
-        DataSetId::OtherFiles(kind) => (7, kind.order(), String::new()),
         DataSetId::Config(path) => (8, 0, path.clone()),
         DataSetId::Unknown(path) => (9, 0, path.clone()),
+        DataSetId::NotImported => (10, 0, String::new()),
     }
 }
 
@@ -657,8 +571,6 @@ fn skipped_file(
         content_hash: hash_bytes(&input.bytes),
         preset_candidates: Vec::new(),
         skipped_reason: Some(reason),
-        can_be_passthrough: false,
-        other_folder: None,
     }
 }
 
@@ -673,17 +585,6 @@ fn not_recognised(input: &InputFile, reason: String) -> DetectedFile {
 
 fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn map_bytes_valid(project: Option<&Project>, bytes: &[u8]) -> bool {
-    let schema = project
-        .and_then(Project::map_schema)
-        .cloned()
-        .or_else(|| presets::load_table(presets::DEFAULT_PRESET, "maps"));
-    let Some(schema) = schema else {
-        return false;
-    };
-    decode_map(&schema, EMF_LAYOUT, "", bytes).is_ok()
 }
 
 /// Detects one file's format, data set and schema-preset candidates using the
@@ -840,8 +741,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 content_hash,
                 preset_candidates: Vec::new(),
                 skipped_reason: None,
-                can_be_passthrough: false,
-                other_folder: None,
             };
         }
     } else {
@@ -882,8 +781,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 content_hash,
                 preset_candidates: preset_matched,
                 skipped_reason: None,
-                can_be_passthrough: false,
-                other_folder: None,
             };
         }
     }
@@ -907,8 +804,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                     content_hash,
                     preset_candidates: Vec::new(),
                     skipped_reason: None,
-                    can_be_passthrough: false,
-                    other_folder: None,
                 };
             }
             Err(error) => {
@@ -952,8 +847,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                             skipped_reason: derived.then(|| {
                                 "Generated from Credits on export; not stored.".to_owned()
                             }),
-                            can_be_passthrough: false,
-                            other_folder: None,
                         };
                     }
                     Err(error) => {
@@ -1016,8 +909,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 preset_candidates: Vec::new(),
                 skipped_reason: derived
                     .then(|| "Generated from Credits on export; not stored.".to_owned()),
-                can_be_passthrough: false,
-                other_folder: None,
             };
         }
     }
@@ -1038,8 +929,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                     content_hash,
                     preset_candidates: Vec::new(),
                     skipped_reason: None,
-                    can_be_passthrough: false,
-                    other_folder: None,
                 };
             }
             Err(error) => {
@@ -1054,17 +943,13 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
     // EMF maps (`NNNNN.emf`; all server formats share the same file).
     if let Some(stem) = lower.strip_suffix(".emf") {
         if !is_digits(stem) {
-            let mut file = not_recognised(
+            return not_recognised(
                 input,
                 format!(
                     "{} is an EMF file, but its name is not a map number.",
                     input.path
                 ),
             );
-            // A valid map with another name (for example 00005christmas.emf)
-            // is kept verbatim inside a data folder, like the command line.
-            file.can_be_passthrough = map_bytes_valid(project, &input.bytes);
-            return file;
         }
         let Some(id) = stem.parse::<u32>().ok() else {
             return not_recognised(input, format!("{} has an invalid map number.", input.path));
@@ -1117,8 +1002,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
             content_hash,
             preset_candidates: Vec::new(),
             skipped_reason: None,
-            can_be_passthrough: false,
-            other_folder: None,
         };
     }
 
@@ -1140,8 +1023,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 content_hash,
                 preset_candidates: Vec::new(),
                 skipped_reason: None,
-                can_be_passthrough: false,
-                other_folder: None,
             };
         }
         return not_recognised(
@@ -1171,8 +1052,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 content_hash,
                 preset_candidates: Vec::new(),
                 skipped_reason: None,
-                can_be_passthrough: false,
-                other_folder: None,
             };
         }
     }
@@ -1193,8 +1072,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                     content_hash,
                     preset_candidates: Vec::new(),
                     skipped_reason: None,
-                    can_be_passthrough: false,
-                    other_folder: None,
                 };
             }
             Err(error) => {
@@ -1229,8 +1106,6 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                     content_hash,
                     preset_candidates: Vec::new(),
                     skipped_reason: None,
-                    can_be_passthrough: false,
-                    other_folder: None,
                 };
             }
             Err(error) => {
@@ -1246,8 +1121,8 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
     }
 
     // Anything else is listed and skipped with a plain reason. Plain unknown
-    // files may still be kept verbatim when they sit inside a data folder.
-    let mut file = if lower.ends_with(".egf") {
+    // files are not imported.
+    if lower.ends_with(".egf") {
         not_recognised(
             input,
             format!(
@@ -1274,16 +1149,22 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
             format!("{} is not a recognized data file.", input.path),
         )
     } else {
-        not_recognised(
-            input,
-            format!(
+        DetectedFile {
+            source_path: input.path.clone(),
+            relative: relative.clone(),
+            origin: input.origin.clone(),
+            import_path: String::new(),
+            dataset: DataSetId::NotImported,
+            format: DetectedFormat::NotImported,
+            modified: input.modified,
+            content_hash,
+            preset_candidates: Vec::new(),
+            skipped_reason: Some(format!(
                 "{} is not a recognized Endless Online data file.",
                 input.path
-            ),
-        )
-    };
-    file.can_be_passthrough = !matches!(lower.rsplit('.').next(), Some("egf" | "edf" | "ehf"));
-    file
+            )),
+        }
+    }
 }
 
 fn reoserv_arena_import_path(relative: &str) -> Option<String> {
@@ -1311,224 +1192,6 @@ fn eoserv_table_for_ini(name: &str) -> Option<Option<&'static str>> {
     }
 }
 
-fn other_marker(file: &DetectedFile) -> Option<(String, OtherFileKind, bool)> {
-    match file.format {
-        DetectedFormat::ClientGraphics
-        | DetectedFormat::ClientText
-        | DetectedFormat::ClientHelp => {
-            Some((file.import_path.clone(), OtherFileKind::Client, false))
-        }
-        DetectedFormat::DeepServer => Some((file.import_path.clone(), OtherFileKind::Deep, true)),
-        DetectedFormat::EoservData | DetectedFormat::QuestEoplus => {
-            Some((file.import_path.clone(), OtherFileKind::Eoserv, false))
-        }
-        DetectedFormat::QuestOriginal => {
-            Some((file.import_path.clone(), OtherFileKind::Server, false))
-        }
-        DetectedFormat::VanillaPub => match &file.dataset {
-            DataSetId::Table(table)
-                if matches!(
-                    table.as_str(),
-                    "shops" | "skill_masters" | "drops" | "inns" | "talk"
-                ) =>
-            {
-                Some((file.import_path.clone(), OtherFileKind::Server, true))
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn marker_folder(relative: &str, canonical: &str, allow_root_name: bool) -> Option<String> {
-    let rel_lower = relative.to_ascii_lowercase();
-    let canonical_lower = canonical.to_ascii_lowercase();
-    if rel_lower == canonical_lower {
-        return Some(String::new());
-    }
-    let suffix = format!("/{canonical_lower}");
-    if let Some(prefix) = rel_lower.strip_suffix(&suffix) {
-        return Some(relative[..prefix.len()].to_owned());
-    }
-    if allow_root_name {
-        let name = canonical_lower
-            .rsplit('/')
-            .next()
-            .unwrap_or(&canonical_lower);
-        if rel_lower == name {
-            return Some(String::new());
-        }
-        let suffix = format!("/{name}");
-        if let Some(prefix) = rel_lower.strip_suffix(&suffix) {
-            return Some(relative[..prefix.len()].to_owned());
-        }
-    }
-    None
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct MarkerSet {
-    client: bool,
-    server: bool,
-    eoserv: bool,
-    deep: bool,
-}
-
-impl MarkerSet {
-    fn add(&mut self, kind: OtherFileKind) {
-        match kind {
-            OtherFileKind::Client => self.client = true,
-            OtherFileKind::Server => self.server = true,
-            OtherFileKind::Eoserv => self.eoserv = true,
-            OtherFileKind::Deep => self.deep = true,
-        }
-    }
-
-    fn kind(self) -> Option<OtherFileKind> {
-        if self.deep {
-            Some(OtherFileKind::Deep)
-        } else if self.eoserv {
-            Some(OtherFileKind::Eoserv)
-        } else if self.client {
-            Some(OtherFileKind::Client)
-        } else if self.server {
-            Some(OtherFileKind::Server)
-        } else {
-            None
-        }
-    }
-}
-
-fn folder_handles(kind: OtherFileKind, file: &DetectedFile) -> bool {
-    match kind {
-        OtherFileKind::Client => {
-            matches!(
-                file.format,
-                DetectedFormat::ClientGraphics
-                    | DetectedFormat::ClientText
-                    | DetectedFormat::ClientHelp
-            ) || matches!(
-                (&file.format, &file.dataset),
-                (DetectedFormat::VanillaPub, DataSetId::Table(table))
-                    if matches!(table.as_str(), "items" | "npcs" | "spells" | "classes")
-            )
-        }
-        OtherFileKind::Server => matches!(
-            file.format,
-            DetectedFormat::VanillaPub | DetectedFormat::Map | DetectedFormat::QuestOriginal
-        ),
-        OtherFileKind::Eoserv => matches!(
-            file.format,
-            DetectedFormat::EoservData
-                | DetectedFormat::QuestEoplus
-                | DetectedFormat::VanillaPub
-                | DetectedFormat::Map
-        ),
-        OtherFileKind::Deep => matches!(
-            file.format,
-            DetectedFormat::DeepServer
-                | DetectedFormat::QuestEoplus
-                | DetectedFormat::VanillaPub
-                | DetectedFormat::Map
-        ),
-    }
-}
-
-fn nearest_other_folder(
-    file: &DetectedFile,
-    folders: &BTreeMap<(String, String), OtherFileKind>,
-) -> Option<(String, OtherFileKind)> {
-    let mut current = match file.relative.rfind('/') {
-        Some(index) => &file.relative[..index],
-        None => "",
-    };
-    loop {
-        if let Some(kind) = folders.get(&(file.origin.clone(), current.to_owned())) {
-            return Some((current.to_owned(), *kind));
-        }
-        if current.is_empty() {
-            return None;
-        }
-        current = match current.rfind('/') {
-            Some(index) => &current[..index],
-            None => "",
-        };
-    }
-}
-
-/// Marks unknown files and files of another format that sit inside a data
-/// folder as the folder's "Other ... Files" data set.
-///
-/// The folder kinds come from the data files already recognized in it. Files
-/// that look like data but cannot be read, per-user configuration and `.egf`
-/// files with unknown names stay skipped.
-pub fn classify_other_files(files: &mut Vec<DetectedFile>) {
-    let mut markers: BTreeMap<(String, String), MarkerSet> = BTreeMap::new();
-    for file in files.iter() {
-        let Some((canonical, kind, allow_root_name)) = other_marker(file) else {
-            continue;
-        };
-        let Some(folder) = marker_folder(&file.relative, &canonical, allow_root_name) else {
-            continue;
-        };
-        markers
-            .entry((file.origin.clone(), folder))
-            .or_default()
-            .add(kind);
-    }
-    let folders: BTreeMap<(String, String), OtherFileKind> = markers
-        .into_iter()
-        .filter_map(|(key, set)| set.kind().map(|kind| (key, kind)))
-        .collect();
-    if folders.is_empty() {
-        return;
-    }
-    let mut additions = Vec::new();
-    for file in files.iter_mut() {
-        if matches!(file.format, DetectedFormat::Other(_)) {
-            continue;
-        }
-        let Some((folder, kind)) = nearest_other_folder(file, &folders) else {
-            continue;
-        };
-        let import_path = if folder.is_empty() {
-            file.relative.clone()
-        } else {
-            file.relative
-                .strip_prefix(&folder)
-                .and_then(|rest| rest.strip_prefix('/'))
-                .unwrap_or(&file.relative)
-                .to_owned()
-        };
-        if file.format == DetectedFormat::NotRecognised {
-            if !(file.skipped_reason.is_some() && file.can_be_passthrough) {
-                continue;
-            }
-            file.dataset = DataSetId::OtherFiles(kind);
-            file.format = DetectedFormat::Other(kind);
-            file.import_path = import_path;
-            file.skipped_reason = None;
-            file.preset_candidates.clear();
-            file.can_be_passthrough = false;
-            file.other_folder = Some(folder);
-        } else if file.skipped_reason.is_none() && !folder_handles(kind, file) {
-            // Keep the recognised row for formats EO Studio edits too, and
-            // add the file to the folder's other-files set so exporting the
-            // folder keeps everything the format's own import keeps.
-            let mut extra = file.clone();
-            extra.dataset = DataSetId::OtherFiles(kind);
-            extra.format = DetectedFormat::Other(kind);
-            extra.import_path = import_path;
-            extra.skipped_reason = None;
-            extra.preset_candidates.clear();
-            extra.can_be_passthrough = false;
-            extra.other_folder = Some(folder);
-            additions.push(extra);
-        }
-    }
-    files.extend(additions);
-}
-
 /// Groups detected files into one row per data set and works out conflicts
 /// and the schema preset.
 pub fn discover(files: &[DetectedFile]) -> Discovery {
@@ -1552,6 +1215,27 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
                 Some(previous) => previous.intersection(&candidates).cloned().collect(),
             });
         }
+        if file.dataset == DataSetId::NotImported {
+            let relative = file.relative.clone();
+            let row = rows_by_id
+                .entry(DataSetId::NotImported)
+                .or_insert_with(|| DiscoveryRow {
+                    id: DataSetId::NotImported,
+                    label: String::new(),
+                    candidates: Vec::new(),
+                    default_candidate: 0,
+                    identical: false,
+                    format: DetectedFormat::NotImported,
+                    source_path: None,
+                    source_relative: None,
+                    skipped_reason: None,
+                    skipped_names: Vec::new(),
+                });
+            if !row.skipped_names.contains(&relative) {
+                row.skipped_names.push(relative);
+            }
+            continue;
+        }
         if file.is_skipped() {
             rows_by_id.insert(
                 file.dataset.clone(),
@@ -1568,6 +1252,7 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
                         .skipped_reason
                         .clone()
                         .or_else(|| Some("This file is skipped.".to_owned())),
+                    skipped_names: Vec::new(),
                 },
             );
             continue;
@@ -1585,12 +1270,12 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
                 source_path: None,
                 source_relative: None,
                 skipped_reason: None,
+                skipped_names: Vec::new(),
             });
-        let candidate = row.candidates.iter_mut().find(|candidate| {
-            candidate.origin == file.origin
-                && candidate.format == file.format
-                && candidate.other_folder == file.other_folder
-        });
+        let candidate = row
+            .candidates
+            .iter_mut()
+            .find(|candidate| candidate.origin == file.origin && candidate.format == file.format);
         let entry = SourceFileEntry {
             source_path: file.source_path.clone(),
             import_path: file.import_path.clone(),
@@ -1613,13 +1298,16 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
                 files: vec![entry],
                 modified: file.modified,
                 content_hash: String::new(),
-                other_folder: file.other_folder.clone(),
             }),
         }
     }
 
     let mut rows: Vec<DiscoveryRow> = rows_by_id.into_values().collect();
     for row in &mut rows {
+        if row.id == DataSetId::NotImported {
+            fill_not_imported_row(row);
+            continue;
+        }
         if row.candidates.is_empty() {
             continue;
         }
@@ -1643,12 +1331,55 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
                 .iter()
                 .all(|candidate| candidate.content_hash == row.candidates[0].content_hash);
     }
-    // Importable rows come first; skipped rows follow, with the kept
-    // "Other ... Files" rows last among the importable ones.
+    // Importable rows come first; skipped rows follow.
     rows.sort_by_key(|row| (row.skipped_reason.is_some(), row_sort_key(&row.id)));
 
     let preset = preset_detection(schema_matches);
     Discovery { rows, preset }
+}
+
+fn fill_not_imported_row(row: &mut DiscoveryRow) {
+    row.skipped_names.sort();
+    row.skipped_names.dedup();
+    let count = row.skipped_names.len();
+    let noun = if count == 1 { "file" } else { "files" };
+    let verb = if count == 1 { "was" } else { "were" };
+    row.label = format!("{count} {noun} {verb} not imported because EO Studio doesn't edit them");
+    row.skipped_reason = Some(format!("Files: {}", row.skipped_names.join(", ")));
+}
+
+/// Adds the dialog's single "not imported" skipped row for files the folder
+/// scan skipped without reading.
+pub fn add_not_imported_row(discovery: &mut Discovery, names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    if let Some(existing) = discovery
+        .rows
+        .iter_mut()
+        .find(|existing| existing.id == DataSetId::NotImported)
+    {
+        existing.skipped_names.extend(names.iter().cloned());
+        fill_not_imported_row(existing);
+    } else {
+        let mut row = DiscoveryRow {
+            id: DataSetId::NotImported,
+            label: String::new(),
+            candidates: Vec::new(),
+            default_candidate: 0,
+            identical: false,
+            format: DetectedFormat::NotImported,
+            source_path: None,
+            source_relative: None,
+            skipped_reason: None,
+            skipped_names: names.to_vec(),
+        };
+        fill_not_imported_row(&mut row);
+        discovery.rows.push(row);
+    }
+    discovery
+        .rows
+        .sort_by_key(|row| (row.skipped_reason.is_some(), row_sort_key(&row.id)));
 }
 
 fn preset_detection(schema_matches: Option<BTreeSet<String>>) -> PresetDetection {
@@ -1712,11 +1443,10 @@ pub fn detect(input: &[InputFile]) -> Discovery {
 
 /// Detects a batch of files using an open project's schemas when present.
 pub fn detect_with(input: &[InputFile], project: Option<&Project>) -> Discovery {
-    let mut files: Vec<DetectedFile> = input
+    let files: Vec<DetectedFile> = input
         .iter()
         .map(|file| detect_file_with(file, project))
         .collect();
-    classify_other_files(&mut files);
     let mut discovery = discover_with(&files, project);
     add_builtin_arenas_row(&mut discovery, &files);
     discovery
@@ -1768,7 +1498,6 @@ pub fn add_builtin_arenas_row(discovery: &mut Discovery, files: &[DetectedFile])
             files: Vec::new(),
             modified: None,
             content_hash: "builtin-arenas".to_owned(),
-            other_folder: None,
         }],
         default_candidate: 0,
         identical: false,
@@ -1776,6 +1505,7 @@ pub fn add_builtin_arenas_row(discovery: &mut Discovery, files: &[DetectedFile])
         source_path: None,
         source_relative: None,
         skipped_reason: None,
+        skipped_names: Vec::new(),
     });
     discovery
         .rows
@@ -1827,21 +1557,12 @@ pub fn dataset_exists_in_project(project: &Project, id: &DataSetId) -> bool {
         DataSetId::ClientHelp(stem) => project
             .client_files
             .contains_key(&format!("help/{stem}.txt")),
-        DataSetId::OtherFiles(kind) => {
-            let prefix = format!("{}/", kind.passthrough_prefix());
-            project.passthrough.keys().any(|path| {
-                let Some(rest) = path.strip_prefix(&prefix) else {
-                    return false;
-                };
-                !(*kind == OtherFileKind::Eoserv && eoserv::EOSERV_INI_FILES.contains(&rest))
-            })
-        }
         DataSetId::BuiltinArenas => project
             .tables
             .get("arenas")
             .is_some_and(|records| !records.is_empty()),
         DataSetId::Formulas => true,
-        DataSetId::Config(_) | DataSetId::Unknown(_) => false,
+        DataSetId::Config(_) | DataSetId::Unknown(_) | DataSetId::NotImported => false,
     }
 }
 
@@ -1875,8 +1596,9 @@ fn priority(id: &DataSetId, format: DetectedFormat) -> (u8, u32, String) {
         DataSetId::Graphics(_) | DataSetId::ClientText(_) | DataSetId::ClientHelp(_) => {
             (50, 0, String::new())
         }
-        DataSetId::OtherFiles(kind) => (55, kind.order(), String::new()),
-        DataSetId::Config(_) | DataSetId::Unknown(_) => (60, 0, String::new()),
+        DataSetId::Config(_) | DataSetId::Unknown(_) | DataSetId::NotImported => {
+            (60, 0, String::new())
+        }
     }
 }
 
@@ -1902,36 +1624,10 @@ fn add_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usi
     }
 }
 
-fn add_other_counts(
-    target: &mut BTreeMap<String, usize>,
-    mut source: BTreeMap<String, usize>,
-    kind: OtherFileKind,
-) {
-    if kind == OtherFileKind::Client {
-        add_counts(target, source);
-        return;
-    }
-    if let Some(count) = source.remove("passthrough")
-        && count > 0
-    {
-        let key = match kind {
-            OtherFileKind::Client => "passthrough",
-            OtherFileKind::Server => "extra_server_files",
-            OtherFileKind::Eoserv => "extra_eoserv_files",
-            OtherFileKind::Deep => "extra_deep_files",
-        };
-        *target.entry(key.to_owned()).or_insert(0) += count;
-    }
-    add_counts(target, source);
-}
-
 fn is_client_batch_format(format: DetectedFormat) -> bool {
     matches!(
         format,
-        DetectedFormat::ClientGraphics
-            | DetectedFormat::ClientText
-            | DetectedFormat::ClientHelp
-            | DetectedFormat::Other(OtherFileKind::Client)
+        DetectedFormat::ClientGraphics | DetectedFormat::ClientText | DetectedFormat::ClientHelp
     )
 }
 
@@ -2008,7 +1704,6 @@ pub fn import_selected(
         add_counts(&mut report.counts, map_report.counts);
         extend_import_warnings(&mut report.warnings, &map_report.warnings);
         merge_sub_link(&mut report, &map_report.link);
-        report.passthrough.extend(map_report.passthrough);
         report.conflicts.merge(map_report.conflicts);
         report.imported += maps.len();
         processed += maps.len();
@@ -2048,28 +1743,6 @@ pub fn import_selected(
         };
         let file_label = first_source(selection);
         match (selection.format, &selection.id) {
-            (DetectedFormat::Other(OtherFileKind::Server), DataSetId::OtherFiles(_)) => {
-                let files: Vec<VanillaFile> = selection
-                    .files
-                    .iter()
-                    .map(|file| VanillaFile {
-                        path: file.import_path.clone(),
-                        bytes: file.bytes.clone(),
-                    })
-                    .collect();
-                let vanilla_report =
-                    vanilla::import_with_policy_mode(&files, project, policy, false)
-                        .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
-                add_other_counts(
-                    &mut report.counts,
-                    vanilla_report.counts,
-                    OtherFileKind::Server,
-                );
-                extend_import_warnings(&mut report.warnings, &vanilla_report.warnings);
-                merge_sub_link(&mut report, &vanilla_report.link);
-                report.passthrough.extend(vanilla_report.passthrough);
-                report.conflicts.merge(vanilla_report.conflicts);
-            }
             (DetectedFormat::VanillaPub, DataSetId::Table(_))
             | (DetectedFormat::QuestOriginal, DataSetId::Quest(_)) => {
                 let files: Vec<VanillaFile> = selection
@@ -2086,13 +1759,9 @@ pub fn import_selected(
                 add_counts(&mut report.counts, vanilla_report.counts);
                 extend_import_warnings(&mut report.warnings, &vanilla_report.warnings);
                 merge_sub_link(&mut report, &vanilla_report.link);
-                report.passthrough.extend(vanilla_report.passthrough);
                 report.conflicts.merge(vanilla_report.conflicts);
             }
-            (DetectedFormat::DeepServer, DataSetId::Table(_))
-            | (DetectedFormat::Other(OtherFileKind::Deep), DataSetId::OtherFiles(_)) => {
-                let is_other =
-                    matches!(selection.format, DetectedFormat::Other(OtherFileKind::Deep));
+            (DetectedFormat::DeepServer, DataSetId::Table(_)) => {
                 let files: Vec<DeepFile> = selection
                     .files
                     .iter()
@@ -2103,23 +1772,13 @@ pub fn import_selected(
                     .collect();
                 let deep_report = deep::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
-                if is_other {
-                    add_other_counts(&mut report.counts, deep_report.counts, OtherFileKind::Deep);
-                } else {
-                    add_counts(&mut report.counts, deep_report.counts);
-                }
+                add_counts(&mut report.counts, deep_report.counts);
                 extend_import_warnings(&mut report.warnings, &deep_report.warnings);
                 merge_sub_link(&mut report, &deep_report.link);
-                report.passthrough.extend(deep_report.passthrough);
                 report.losses.extend(deep_report.losses);
                 report.conflicts.merge(deep_report.conflicts);
             }
-            (DetectedFormat::EoservData, _)
-            | (DetectedFormat::Other(OtherFileKind::Eoserv), DataSetId::OtherFiles(_)) => {
-                let is_other = matches!(
-                    selection.format,
-                    DetectedFormat::Other(OtherFileKind::Eoserv)
-                );
+            (DetectedFormat::EoservData, _) => {
                 let files: Vec<EoservFile> = selection
                     .files
                     .iter()
@@ -2130,18 +1789,9 @@ pub fn import_selected(
                     .collect();
                 let eoserv_report = eoserv::import_with_policy_mode(&files, project, policy, false)
                     .map_err(|error| FlowError::file(&file_label, error.to_string()))?;
-                if is_other {
-                    add_other_counts(
-                        &mut report.counts,
-                        eoserv_report.counts,
-                        OtherFileKind::Eoserv,
-                    );
-                } else {
-                    add_counts(&mut report.counts, eoserv_report.counts);
-                }
+                add_counts(&mut report.counts, eoserv_report.counts);
                 extend_import_warnings(&mut report.warnings, &eoserv_report.warnings);
                 merge_sub_link(&mut report, &eoserv_report.link);
-                report.passthrough.extend(eoserv_report.passthrough);
                 report.losses.extend(eoserv_report.losses);
                 report.conflicts.merge(eoserv_report.conflicts);
             }
@@ -2177,7 +1827,6 @@ pub fn import_selected(
                 add_counts(&mut report.counts, reoserv_report.counts);
                 extend_import_warnings(&mut report.warnings, &reoserv_report.warnings);
                 merge_sub_link(&mut report, &reoserv_report.link);
-                report.passthrough.extend(reoserv_report.passthrough);
                 report.losses.extend(reoserv_report.losses);
                 report.conflicts.merge(reoserv_report.conflicts);
             }
@@ -2251,7 +1900,6 @@ pub fn import_selected(
         add_counts(&mut report.counts, client_report.counts);
         extend_import_warnings(&mut report.warnings, &client_report.warnings);
         merge_sub_link(&mut report, &client_report.link);
-        report.passthrough.extend(client_report.passthrough);
         report.conflicts.merge(client_report.conflicts);
         for skipped in &client_report.skipped {
             report
@@ -2478,23 +2126,10 @@ fn preview_dataset(
                 (0, 1, 1)
             }
         }
-        DataSetId::OtherFiles(kind) => {
-            let prefix = format!("{}/", kind.passthrough_prefix());
-            let mut total = 0usize;
-            for (path, bytes) in &after.passthrough {
-                if !path.starts_with(&prefix) {
-                    continue;
-                }
-                total += 1;
-                match before.passthrough.get(path) {
-                    None => new += 1,
-                    Some(old) if old != bytes => changed += 1,
-                    _ => {}
-                }
-            }
-            (new, changed, total)
-        }
-        DataSetId::Graphics(_) | DataSetId::Config(_) | DataSetId::Unknown(_) => (0, 0, 0),
+        DataSetId::Graphics(_)
+        | DataSetId::Config(_)
+        | DataSetId::Unknown(_)
+        | DataSetId::NotImported => (0, 0, 0),
     }
 }
 
@@ -2615,14 +2250,12 @@ mod tests {
             matches!(&row.id, DataSetId::Quest(1))
                 && row.format_for(0) == DetectedFormat::QuestOriginal
         }));
-        let other_server = discovery
-            .rows
-            .iter()
-            .find(|row| row.id == DataSetId::OtherFiles(OtherFileKind::Server))
-            .expect("other server row");
-        assert_eq!(other_server.label, "Other Server Files");
-        assert_eq!(other_server.candidates.len(), 1);
-        assert_eq!(other_server.candidates[0].files.len(), 10);
+        assert!(
+            discovery
+                .rows
+                .iter()
+                .all(|row| !row.label.starts_with("Other "))
+        );
         // Both presets share the layouts, so the real data is ambiguous.
         assert!(discovery.preset.is_ambiguous());
         assert_eq!(discovery.preset.choices, vec!["0.3.x", "0.0.28"]);
@@ -2644,8 +2277,6 @@ mod tests {
                 content_hash: "a".to_owned(),
                 preset_candidates: vec!["0.3.x".to_owned()],
                 skipped_reason: None,
-                can_be_passthrough: false,
-                other_folder: None,
             },
             DetectedFile {
                 source_path: "/s/pub/dat002.eif".to_owned(),
@@ -2658,8 +2289,6 @@ mod tests {
                 content_hash: "b".to_owned(),
                 preset_candidates: vec!["0.3.x".to_owned()],
                 skipped_reason: None,
-                can_be_passthrough: false,
-                other_folder: None,
             },
         ]);
         let items = &rows.rows[0];
@@ -2715,14 +2344,26 @@ mod tests {
                 .unwrap()
                 .contains("not tracked")
         );
-        let other_client = discovery
+        let not_imported = discovery
             .rows
             .iter()
-            .find(|row| row.id == DataSetId::OtherFiles(OtherFileKind::Client))
-            .expect("other client row");
-        assert_eq!(other_client.label, "Other Client Files");
-        assert_eq!(other_client.candidates.len(), 1);
-        assert_eq!(other_client.candidates[0].files.len(), 227);
+            .find(|row| row.id == DataSetId::NotImported)
+            .expect("not imported row");
+        assert!(
+            not_imported
+                .label
+                .starts_with("226 files were not imported"),
+            "{}",
+            not_imported.label
+        );
+        assert!(not_imported.candidates.is_empty());
+        assert!(!not_imported.selectable());
+        assert!(
+            not_imported
+                .skipped_names
+                .iter()
+                .any(|name| name.ends_with("sfx/sfx001.wav"))
+        );
     }
 
     #[test]
@@ -2773,9 +2414,14 @@ mod tests {
         let unknown = discovery
             .rows
             .iter()
-            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("unrelated.bin")))
-            .expect("unknown row");
-        assert!(unknown.tooltip(0).contains("not a recognized"));
+            .find(|row| row.id == DataSetId::NotImported)
+            .expect("not imported row");
+        assert!(
+            unknown
+                .skipped_names
+                .iter()
+                .any(|path| path == "loose/unrelated.bin")
+        );
         // Both built-in presets share the layout, so the Deep file leaves the
         // preset ambiguous and the dialog asks.
         assert!(discovery.preset.is_ambiguous());
@@ -2794,8 +2440,6 @@ mod tests {
             content_hash: hash_bytes(bytes),
             preset_candidates: vec!["0.3.x".to_owned()],
             skipped_reason: None,
-            can_be_passthrough: false,
-            other_folder: None,
         };
         let older = make("server", Some(100), b"one");
         let newer = make("client", Some(200), b"two");
@@ -3474,14 +3118,10 @@ mod tests {
         b"<title>Guide\r\nHello\r\n".to_vec()
     }
 
-    fn other_row_label(kind: OtherFileKind) -> DataSetId {
-        DataSetId::OtherFiles(kind)
-    }
-
     #[test]
-    fn real_server_flow_matches_cli_vanilla_roundtrip() {
+    fn real_server_flow_compares_only_imported_files() {
         let Some(server) = eostudio_testdata::server() else {
-            eprintln!("skipping real_server_flow_matches_cli_vanilla_roundtrip: missing test data");
+            eprintln!("skipping real_server_flow_compares_only_imported_files: missing test data");
             return;
         };
         let files = read_tree(&server);
@@ -3492,16 +3132,24 @@ mod tests {
         let mut project =
             Project::from_preset(vanilla::DEFAULT_PRESET, "Roundtrip").expect("create project");
         import_selected(&all, &mut project, &mut |_, _| {}).expect("import server");
+        assert!(project.legacy_passthrough.is_empty());
         let exported = vanilla::export(&mut project).expect("export vanilla");
-
         let mut source: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for file in &files {
-            let relative = file
-                .relative
-                .strip_prefix("server/")
-                .unwrap_or(&file.relative)
-                .to_owned();
-            source.insert(relative, file.bytes.clone());
+        for selection in &all {
+            for selected in &selection.files {
+                let input = files
+                    .iter()
+                    .find(|file| file.path == selected.source_path)
+                    .expect("input file");
+                source.insert(
+                    input
+                        .relative
+                        .strip_prefix("server/")
+                        .unwrap_or(&input.relative)
+                        .to_owned(),
+                    input.bytes.clone(),
+                );
+            }
         }
         let exported: BTreeMap<String, Vec<u8>> = exported
             .into_iter()
@@ -3509,7 +3157,7 @@ mod tests {
             .collect();
         let mut paths: BTreeSet<String> = source.keys().cloned().collect();
         paths.extend(exported.keys().cloned());
-        assert_eq!(paths.len(), 337, "server round trip keeps every file");
+        assert_eq!(paths.len(), 327, "server round trip imports 327 files");
         for path in &paths {
             let left = source
                 .get(path)
@@ -3525,24 +3173,16 @@ mod tests {
             }
             assert_eq!(left, right, "{path} differs from the CLI round trip");
         }
-        let other = discovery
-            .rows
-            .iter()
-            .find(|row| row.id == other_row_label(OtherFileKind::Server))
-            .expect("other server row");
-        assert_eq!(other.candidates[0].files.len(), 10);
         assert!(
-            project
-                .passthrough
-                .contains_key("server/maps/00005christmas.emf")
+            project.legacy_passthrough.is_empty(),
+            "unknown files are not stored"
         );
-        assert!(project.passthrough.contains_key("server/pub/dbb001.ebf"));
     }
 
     #[test]
-    fn real_client_flow_keeps_same_passthrough_as_client_import() {
+    fn real_client_flow_imports_only_edited_files() {
         let Some(client) = eostudio_testdata::client() else {
-            eprintln!("skipping real_client_flow_keeps_same_passthrough: missing test data");
+            eprintln!("skipping real_client_flow_imports_only_edited_files: missing test data");
             return;
         };
         let files = read_tree(&client);
@@ -3564,116 +3204,55 @@ mod tests {
             .collect();
         let mut reference = Project::from_preset("0.0.28", "Client Ref").expect("create reference");
         client::import(&client_files, &mut reference).expect("client::import");
-
-        let passthrough = |project: &Project| -> BTreeMap<String, Vec<u8>> {
-            project
-                .passthrough
-                .iter()
-                .filter_map(|(path, bytes)| {
-                    path.strip_prefix("client/")
-                        .map(|rest| (rest.to_owned(), bytes.clone()))
-                })
-                .collect()
-        };
-        let actual = passthrough(&project);
-        let expected = passthrough(&reference);
-        assert_eq!(actual.len(), 227);
-        assert_eq!(actual, expected);
+        assert_eq!(project.client_files, reference.client_files);
+        assert!(project.legacy_passthrough.is_empty());
 
         let fs = eostudio_core::project::MemoryFs::new();
         project.save_bulk(&fs, "p").expect("save project");
         let mut loaded = Project::load(&fs, "p").expect("load project");
         let exported = client::export(&mut loaded, &fs, "p").expect("export client");
         let paths: BTreeSet<&str> = exported.iter().map(|file| file.path.as_str()).collect();
-        assert!(paths.contains("sfx/sfx001.wav"), "client export has sounds");
-        assert!(paths.contains("mfx/mfx001.mid"), "client export has music");
+        assert!(paths.contains("pub/dat001.eif"), "client export has pubs");
         assert!(
-            paths.contains("jbox/jbox001.mid"),
-            "client export has jukebox music"
+            !paths.iter().any(|path| path.starts_with("sfx/")
+                || path.starts_with("mfx/")
+                || path.starts_with("jbox/")),
+            "client export has only files EO Studio edits: {paths:?}"
         );
     }
 
     #[test]
-    fn synthetic_other_files_for_each_folder_kind() {
+    fn synthetic_other_files_are_not_imported() {
         let inputs = synthetic_other_inputs();
         let discovery = detect(&inputs);
-        for (kind, label, folder, file, import_path) in [
-            (
-                OtherFileKind::Client,
-                "Other Client Files",
-                "client",
-                "client/sfx/a.wav",
-                "sfx/a.wav",
-            ),
-            (
-                OtherFileKind::Server,
-                "Other Server Files",
-                "server",
-                "server/pub/dbb001.ebf",
-                "pub/dbb001.ebf",
-            ),
-            (
-                OtherFileKind::Eoserv,
-                "Other EOSERV Files",
-                "eoserv",
-                "eoserv/notes.ini",
-                "notes.ini",
-            ),
-            (
-                OtherFileKind::Deep,
-                "Other Deep Files",
-                "deep",
-                "deep/notes/readme.txt",
-                "notes/readme.txt",
-            ),
+        let row = discovery
+            .rows
+            .iter()
+            .find(|row| row.id == DataSetId::NotImported)
+            .expect("not imported row");
+        assert!(!row.selectable());
+        for name in [
+            "client/sfx/a.wav",
+            "server/pub/dbb001.ebf",
+            "eoserv/notes.bin",
+            "deep/notes/readme.txt",
         ] {
-            let row = discovery
-                .rows
-                .iter()
-                .find(|row| row.id == other_row_label(kind))
-                .unwrap_or_else(|| panic!("missing {label} row"));
-            assert_eq!(row.label, label);
-            assert!(row.skipped_reason.is_none());
-            assert_eq!(row.candidates.len(), 1);
-            let candidate = &row.candidates[0];
-            assert_eq!(candidate.files.len(), 1);
-            assert_eq!(candidate.files[0].source_path, format!("test/{file}"));
-            assert_eq!(candidate.files[0].import_path, import_path);
-            assert_eq!(candidate.display_source(), format!("{folder} (1 file)"));
-            assert!(row.tooltip(0).contains("Sounds, music"));
-            assert!(row.tooltip(0).contains("copied on build"));
+            assert!(
+                row.skipped_names.iter().any(|candidate| candidate == name),
+                "missing {name}: {:?}",
+                row.skipped_names
+            );
         }
+        assert!(row.skipped_reason.as_deref().unwrap().contains("a.wav"));
 
         let all = selection_files(&inputs, &discovery.rows, |_| true);
         let mut project = Project::from_preset("0.3.x", "Other").expect("project");
-        import_selected(&all, &mut project, &mut |_, _| {}).expect("import others");
+        import_selected(&all, &mut project, &mut |_, _| {}).expect("import parsed files");
+        assert!(project.legacy_passthrough.is_empty());
         assert_eq!(
-            project
-                .passthrough
-                .get("client/sfx/a.wav")
-                .map(Vec::as_slice),
-            Some(b"wav".as_slice())
-        );
-        assert_eq!(
-            project
-                .passthrough
-                .get("server/pub/dbb001.ebf")
-                .map(Vec::as_slice),
-            Some(b"book".as_slice())
-        );
-        assert_eq!(
-            project
-                .passthrough
-                .get("eoserv/notes.ini")
-                .map(Vec::as_slice),
-            Some(b"[notes]\n".as_slice())
-        );
-        assert_eq!(
-            project
-                .passthrough
-                .get("deep/notes/readme.txt")
-                .map(Vec::as_slice),
-            Some(b"notes".as_slice())
+            project.tables.get("shops").map(|records| records.len()),
+            Some(1),
+            "only parsed files are imported"
         );
     }
 
@@ -3684,65 +3263,14 @@ mod tests {
             input("server/pub/dts001.esf", vanilla_shop_bytes()),
             input("server/pub/dbb001.ebf", b"book".to_vec()),
             input("eoserv/shops.ini", b"Version = 2\n1.name = Shop\n".to_vec()),
-            input("eoserv/notes.ini", b"[notes]\n".to_vec()),
+            input("eoserv/notes.bin", b"[notes]\n".to_vec()),
             input("deep/pub/serv_shops.epf", deep_shop_bytes()),
             input("deep/notes/readme.txt", b"notes".to_vec()),
         ]
     }
 
     #[test]
-    fn synthetic_parent_holds_two_kinds_and_loose_file_stays_skipped() {
-        let files = vec![
-            input("bundle/server/quests/00001.txt", b"quest".to_vec()),
-            input("bundle/server/tools/keep.bin", b"tool".to_vec()),
-            input("bundle/client/help/guide.ehf", client_help_bytes()),
-            input("bundle/client/sfx/a.wav", b"wav".to_vec()),
-            input("bundle/loose.bin", b"loose".to_vec()),
-        ];
-        let discovery = detect(&files);
-        let server = discovery
-            .rows
-            .iter()
-            .find(|row| row.id == other_row_label(OtherFileKind::Server))
-            .expect("server other row");
-        assert_eq!(server.candidates[0].files.len(), 1);
-        assert_eq!(server.candidates[0].files[0].import_path, "tools/keep.bin");
-        assert_eq!(
-            server.candidates[0].display_source(),
-            "bundle/server (1 file)"
-        );
-        let client = discovery
-            .rows
-            .iter()
-            .find(|row| row.id == other_row_label(OtherFileKind::Client))
-            .expect("client other row");
-        assert_eq!(client.candidates[0].files.len(), 1);
-        assert_eq!(client.candidates[0].files[0].import_path, "sfx/a.wav");
-        let loose = discovery
-            .rows
-            .iter()
-            .find(|row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("loose.bin")))
-            .expect("loose file row");
-        assert!(loose.skipped_reason.is_some());
-        let other_positions: Vec<usize> = discovery
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| matches!(row.id, DataSetId::OtherFiles(_)))
-            .map(|(index, _)| index)
-            .collect();
-        let loose_position = discovery
-            .rows
-            .iter()
-            .position(
-                |row| matches!(&row.id, DataSetId::Unknown(path) if path.ends_with("loose.bin")),
-            )
-            .expect("loose position");
-        assert!(other_positions.iter().all(|index| *index < loose_position));
-    }
-
-    #[test]
-    fn synthetic_damaged_odd_and_config_files_stay_skipped() {
+    fn synthetic_damaged_odd_and_config_files_keep_skipped_reasons() {
         let discovery = detect(&[
             input("client/help/guide.ehf", client_help_bytes()),
             input("client/pub/dat001.eif", b"not a pub".to_vec()),
@@ -3751,13 +3279,12 @@ mod tests {
             input("client/config/setup.ini", b"[player]\n".to_vec()),
             input("client/sfx/ok.wav", b"wav".to_vec()),
         ]);
-        let other = discovery
+        let not_imported = discovery
             .rows
             .iter()
-            .find(|row| row.id == other_row_label(OtherFileKind::Client))
-            .expect("other client row");
-        assert_eq!(other.candidates[0].files.len(), 1);
-        assert_eq!(other.candidates[0].files[0].import_path, "sfx/ok.wav");
+            .find(|row| row.id == DataSetId::NotImported)
+            .expect("not imported row");
+        assert_eq!(not_imported.skipped_names, vec!["client/sfx/ok.wav"]);
         for needle in ["dat001.eif", "gfx001.egf", "odd.egf", "setup.ini"] {
             let row = discovery
                 .rows
@@ -3786,117 +3313,6 @@ mod tests {
                     .unwrap()
                     .contains("not tracked")
         }));
-    }
-
-    #[test]
-    fn synthetic_other_files_keep_or_replace_in_project() {
-        let old_files = vec![
-            input("srv/quests/00001.txt", b"quest".to_vec()),
-            input("srv/notes.txt", b"old".to_vec()),
-        ];
-        let old_discovery = detect(&old_files);
-        let row = old_discovery
-            .rows
-            .iter()
-            .find(|row| row.id == other_row_label(OtherFileKind::Server))
-            .expect("other server row");
-        let mut selection = {
-            let candidate = &row.candidates[row.default_candidate];
-            SelectedDataset {
-                id: row.id.clone(),
-                label: row.label.clone(),
-                format: candidate.format,
-                replace_existing: false,
-                files: candidate
-                    .files
-                    .iter()
-                    .map(|entry| SelectedFile {
-                        source_path: entry.source_path.clone(),
-                        import_path: entry.import_path.clone(),
-                        bytes: old_files
-                            .iter()
-                            .find(|file| file.path == entry.source_path)
-                            .expect("input")
-                            .bytes
-                            .clone(),
-                    })
-                    .collect(),
-            }
-        };
-        let mut project = Project::from_preset("0.3.x", "Keep Replace").expect("project");
-        import_selected(
-            std::slice::from_ref(&selection),
-            &mut project,
-            &mut |_, _| {},
-        )
-        .expect("first import");
-        assert_eq!(
-            project
-                .passthrough
-                .get("server/notes.txt")
-                .map(Vec::as_slice),
-            Some(b"old".as_slice())
-        );
-        assert!(dataset_exists_in_project(
-            &project,
-            &other_row_label(OtherFileKind::Server)
-        ));
-
-        let new_files = vec![
-            input("srv/quests/00001.txt", b"quest".to_vec()),
-            input("srv/notes.txt", b"new".to_vec()),
-        ];
-        let new_discovery = detect(&new_files);
-        let new_row = new_discovery
-            .rows
-            .iter()
-            .find(|row| row.id == other_row_label(OtherFileKind::Server))
-            .expect("other server row");
-        selection.replace_existing = false;
-        selection.files = new_row.candidates[new_row.default_candidate]
-            .files
-            .iter()
-            .map(|entry| SelectedFile {
-                source_path: entry.source_path.clone(),
-                import_path: entry.import_path.clone(),
-                bytes: new_files
-                    .iter()
-                    .find(|file| file.path == entry.source_path)
-                    .expect("input")
-                    .bytes
-                    .clone(),
-            })
-            .collect();
-        import_selected(
-            std::slice::from_ref(&selection),
-            &mut project,
-            &mut |_, _| {},
-        )
-        .expect("keep import");
-        assert_eq!(
-            project
-                .passthrough
-                .get("server/notes.txt")
-                .map(Vec::as_slice),
-            Some(b"old".as_slice()),
-            "Keep leaves the project file unchanged"
-        );
-
-        selection.replace_existing = true;
-        import_selected(
-            std::slice::from_ref(&selection),
-            &mut project,
-            &mut |_, _| {},
-        )
-        .expect("replace import");
-        assert_eq!(
-            project
-                .passthrough
-                .get("server/notes.txt")
-                .map(Vec::as_slice),
-            Some(b"new".as_slice()),
-            "Replace overwrites the project file"
-        );
     }
 
     fn add_char_field(

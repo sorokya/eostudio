@@ -512,7 +512,7 @@ magic = "EPT"
   and no Windows device names (`CON`, `NUL`, `COM1`, ...). It may not clash
   with another table's file or split part, with `maps/` or `quests/` files, or
   with any built-in data file. Table names may not clash with project folders
-  (`schema`, `quests`, `gfx`, `client`, `passthrough`, ...).
+  (`schema`, `quests`, `gfx`, `client`, `gui`, ...).
 - `split` — optional positive number of records per file. When set, a new
   numbered part starts after that many records (`pub/dpt001.epf`,
   `pub/dpt002.epf`, ...). Missing means one file. The Vanilla and client

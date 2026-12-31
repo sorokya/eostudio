@@ -1233,8 +1233,8 @@ fn r12_import_dialog_other_files_screenshots() {
             .expect("import dialog open")
             .rows
             .iter()
-            .position(|row| row.info.label == "Other Server Files")
-            .expect("other server row");
+            .position(|row| row.info.label.contains("files were not imported"))
+            .expect("not imported row");
         h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
         settle(&mut h);
         save_app_screenshot(&mut h, &format!("r12-import-dialog-{label}-1024x768.png"));

@@ -351,17 +351,16 @@ fn import_flow_server_folder_into_new_project() {
         assert!(dialog.rows.iter().any(|row| row.info.label == "Map 5"));
         assert!(dialog.rows.iter().any(|row| row.info.label == "Quest 1"));
         assert!(dialog.rows.iter().any(|row| row.info.label == "Shops"));
-        let other = dialog
+        let not_imported = dialog
             .rows
             .iter()
-            .find(|row| row.info.label == "Other Server Files")
-            .expect("unmatched server files are kept in one row");
-        assert!(other.include, "other server files are checked by default");
-        assert_eq!(other.info.candidates[0].files.len(), 10);
+            .find(|row| row.info.label.starts_with("10 files were not imported"))
+            .expect("unknown files are reported in one row");
+        assert!(!not_imported.info.selectable());
         assert!(
-            other.info.candidates[0]
-                .display_source()
-                .contains("(10 files)")
+            not_imported.info.tooltip(0).contains("pub/dbb001.ebf"),
+            "names are listed in the detail: {}",
+            not_imported.info.tooltip(0)
         );
         assert_eq!(dialog.preset_detection.choices, vec!["0.3.x", "0.0.28"]);
         assert!(dialog.preset_detection.is_ambiguous());
@@ -409,16 +408,16 @@ fn import_flow_server_folder_into_new_project() {
 }
 
 #[test]
-fn import_flow_dialog_shows_other_server_and_client_files() {
+fn import_flow_dialog_shows_not_imported_server_and_client_files() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!(
-            "skipping import_flow_dialog_shows_other_server_and_client_files: server data missing"
+            "skipping import_flow_dialog_shows_not_imported_server_and_client_files: server data missing"
         );
         return;
     };
     let Some(client_dir) = eostudio_testdata::client() else {
         eprintln!(
-            "skipping import_flow_dialog_shows_other_server_and_client_files: client data missing"
+            "skipping import_flow_dialog_shows_not_imported_server_and_client_files: client data missing"
         );
         return;
     };
@@ -430,46 +429,36 @@ fn import_flow_dialog_shows_other_server_and_client_files() {
     h.paint();
     open_import_dialog(&mut h);
     add_import_paths(&mut h, &[server, client_dir]);
-    {
+    let row_index = {
         let dialog = h.app().import_dialog.as_ref().unwrap();
-        let server_row = dialog
+        assert!(
+            !dialog
+                .rows
+                .iter()
+                .any(|row| row.info.label.contains("Other ")),
+            "no other-files rows remain"
+        );
+        let row = dialog
             .rows
             .iter()
-            .find(|row| row.info.label == "Other Server Files")
-            .expect("Other Server Files row");
-        assert!(server_row.include);
-        assert_eq!(server_row.info.candidates[0].files.len(), 10);
-        assert!(
-            server_row.info.candidates[0]
-                .display_source()
-                .contains("(10 files)")
-        );
-        let client_row = dialog
-            .rows
-            .iter()
-            .find(|row| row.info.label == "Other Client Files")
-            .expect("Other Client Files row");
-        assert!(client_row.include);
-        assert_eq!(client_row.info.candidates[0].files.len(), 227);
-        assert!(
-            client_row.info.candidates[0]
-                .display_source()
-                .contains("(227 files)")
-        );
-        assert!(
-            server_row
-                .info
-                .tooltip(server_row.chosen)
-                .contains("Sounds, music")
-        );
-    }
-    let client_index = import_row_index(&h, "Other Client Files");
-    select_import_row(&mut h, client_index);
+            .position(|row| {
+                row.info
+                    .label
+                    .ends_with("files were not imported because EO Studio doesn't edit them")
+            })
+            .expect("not imported row");
+        assert!(!dialog.rows[row].info.selectable());
+        let tooltip = dialog.rows[row].info.tooltip(0);
+        assert!(tooltip.contains("pub/dbb001.ebf"), "{tooltip}");
+        assert!(tooltip.contains("sfx/sfx001.wav"), "{tooltip}");
+        row
+    };
+    select_import_row(&mut h, row_index);
     {
         let detail = h.app().import_dialog.as_ref().unwrap().detail;
         let text = h.ui()[detail].caption().to_owned();
-        assert!(text.contains("Sounds, music"), "{text}");
-        assert!(text.contains("copied on build"), "{text}");
+        assert!(text.contains("pub/dbb001.ebf"), "{text}");
+        assert!(text.contains("sfx/sfx001.wav"), "{text}");
     }
 }
 
@@ -1539,6 +1528,10 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
                 // The built-in arenas come from no file.
                 continue;
             }
+            if item.text(3) == "Skipped" {
+                // Skipped rows (unknown files, malformed files) have no source choice.
+                continue;
+            }
             assert!(
                 !source.starts_with('/'),
                 "source path is relative to its added folder: {source:?}"
@@ -1859,7 +1852,7 @@ fn import_flow_overwrite_into_open_project_is_one_undo_step() {
         assert_eq!(restored.manifest, before.manifest);
         assert_eq!(restored.formulas, before.formulas);
         assert_eq!(restored.client_files, before.client_files);
-        assert_eq!(restored.passthrough, before.passthrough);
+        assert_eq!(restored.legacy_passthrough, before.legacy_passthrough);
     }
     // Redo puts the import back as one step.
     h.send(Msg::Menu(MenuMsg::Redo));
@@ -1872,7 +1865,7 @@ fn import_flow_overwrite_into_open_project_is_one_undo_step() {
 }
 
 #[test]
-fn import_flow_unrecognised_files_are_listed_and_skipped() {
+fn import_flow_unrecognised_files_are_reported_once() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping import_flow_unrecognized: test data missing");
         return;
@@ -1895,18 +1888,17 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
     add_import_paths(&mut h, &[junk.clone(), bad_dir.clone()]);
     {
         let dialog = h.app().import_dialog.as_ref().unwrap();
-        let unknown = dialog
+        let not_imported = dialog
             .rows
             .iter()
-            .find(|row| row.info.label == "notes.bin")
-            .expect("unknown file row");
-        assert_eq!(unknown.info.format_label(0), "Not recognized");
+            .find(|row| row.info.label.starts_with("1 file was not imported"))
+            .expect("not imported row");
         assert!(
-            unknown.info.tooltip(0).contains("not a recognized"),
-            "tooltip explains why: {}",
-            unknown.info.tooltip(0)
+            not_imported.info.tooltip(0).contains("notes.bin"),
+            "detail names the file: {}",
+            not_imported.info.tooltip(0)
         );
-        assert!(!unknown.info.selectable());
+        assert!(!not_imported.info.selectable());
         let bad = dialog
             .rows
             .iter()
@@ -1936,18 +1928,23 @@ fn import_flow_unrecognised_files_are_listed_and_skipped() {
     );
     assert!(
         open.project
-            .passthrough
-            .keys()
+            .legacy_passthrough
+            .iter()
             .all(|path| !path.contains("notes.bin")),
         "unrecognized file is not stored"
     );
     let loss = open_loss_doc(&h);
-    assert!(
-        loss.content
-            .notes
-            .iter()
-            .any(|note| note.contains("skipped 2")),
-        "skipped files are reported: {:?}",
+    let note_count = loss
+        .content
+        .notes
+        .iter()
+        .filter(|note| {
+            note.contains("1 file was not imported because EO Studio doesn't edit them.")
+        })
+        .count();
+    assert_eq!(
+        note_count, 1,
+        "the number is reported once: {:?}",
         loss.content.notes
     );
     h.paint();
@@ -3542,5 +3539,258 @@ fn r5_import_rechecks_edits_made_while_saving() {
     assert!(
         h.app().import_dialog.is_none(),
         "the import continues after Don't Save without asking again"
+    );
+}
+
+fn private_test_items_pub_bytes() -> Vec<u8> {
+    use eostudio_core::record::{Value, default_record, refs_to_ids};
+    use eostudio_formats::codec::{Header, encode};
+    let project = Project::from_preset("0.3.x", "Fixture").expect("project");
+    let schema = project.schema("items").expect("items schema");
+    let blank = default_record(schema);
+    let lookup = |_: &str, _: &Key| None;
+    let mut record = refs_to_ids(&blank, schema, &lookup).expect("blank record");
+    record.insert("name".into(), Value::Str("Private Test Item".into()));
+    let header = Header {
+        magic: Some("EIF".into()),
+        checksums: vec![1, 2],
+        record_count: None,
+        version: Some(0),
+    };
+    encode(schema, "vanilla", &header, &[record]).expect("encode items")
+}
+
+fn private_test_deep_shop_bytes() -> Vec<u8> {
+    use eostudio_core::record::Value;
+    use eostudio_formats::codec::{Header, encode};
+    use eostudio_formats::deep;
+    let project = Project::from_preset("0.3.x", "Fixture").expect("project");
+    let schema = project.schema("shops").expect("shops schema").clone();
+    let mut record = deep::blank_record(&schema);
+    record.insert("behavior_id".into(), Value::Int(3));
+    record.insert("name".into(), Value::Str("Shop".into()));
+    record.insert("max_level".into(), Value::Int(252));
+    let header = Header {
+        magic: Some("ESF".into()),
+        checksums: vec![1234, 5678],
+        record_count: None,
+        version: Some(2),
+    };
+    encode(&schema, "deep", &header, &[record]).expect("encode deep shop")
+}
+
+#[test]
+fn import_dialog_leaves_out_unknown_files_for_all_formats() {
+    let temp = TempDir::new("import-dialog-unknown");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+    let arenas = b"( arenas: [] )\n".to_vec();
+    let formats: [(&str, &str, Vec<u8>); 5] = [
+        ("vanilla", "pub/dat001.eif", private_test_items_pub_bytes()),
+        ("client", "pub/dat001.eif", private_test_items_pub_bytes()),
+        (
+            "eoserv",
+            "shops.ini",
+            b"Version = 2\n3.name = Shop\n3.trade = 2,100,50\n".to_vec(),
+        ),
+        ("deep", "pub/serv_shops.epf", private_test_deep_shop_bytes()),
+        ("reoserv", "config/Arenas.ron", arenas),
+    ];
+    for (format, valid_path, valid_bytes) in formats {
+        let source = temp.path.join(format!("source-{format}"));
+        let valid = source.join(valid_path);
+        fs::create_dir_all(valid.parent().expect("parent")).expect("source dirs");
+        fs::write(&valid, valid_bytes).expect("valid file");
+        if format == "reoserv" {
+            let pub_file = source.join("data/pub/dat001.eif");
+            fs::create_dir_all(pub_file.parent().expect("pub dir")).expect("data pub");
+            fs::write(&pub_file, private_test_items_pub_bytes()).expect("pub");
+        }
+        for (name, bytes) in [
+            ("accounts.db", b"SQLite format 3\0account".as_slice()),
+            ("config.ini", b"password = x".as_slice()),
+            (".env", b"TOKEN=x".as_slice()),
+            ("sound.wav", b"RIFF-wave".as_slice()),
+            (".git/HEAD", b"ref: refs/heads/main\n".as_slice()),
+        ] {
+            let path = source.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            fs::write(&path, bytes).expect("unknown file");
+        }
+        open_import_dialog(&mut h);
+        set_import_target(
+            &mut h,
+            &temp.path.join(format!("target-{format}")),
+            Some("Unknown Import"),
+        );
+        add_import_paths(&mut h, std::slice::from_ref(&source));
+        let row_index = {
+            let dialog = h.app().import_dialog.as_ref().expect("dialog open");
+            let row = dialog
+                .rows
+                .iter()
+                .position(|row| row.info.label.starts_with("4 files were not imported"))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{format}: missing not-imported row: {:?}",
+                        dialog
+                            .rows
+                            .iter()
+                            .map(|row| row.info.label.clone())
+                            .collect::<Vec<_>>()
+                    )
+                });
+            assert!(!dialog.rows[row].info.selectable(), "{format}");
+            assert!(
+                dialog.rows[row].info.tooltip(0).contains("accounts.db"),
+                "{format}: {}",
+                dialog.rows[row].info.tooltip(0)
+            );
+            assert!(
+                !dialog.rows.iter().any(|row| row.info.label == "accounts.db"
+                    || row.info.label == "config.ini"
+                    || row.info.label == ".env"),
+                "{format}: no row per unknown file"
+            );
+            row
+        };
+        select_import_row(&mut h, row_index);
+        {
+            let detail_handle = h.app().import_dialog.as_ref().expect("dialog open").detail;
+            let detail = h.ui()[detail_handle].caption().to_owned();
+            for name in ["accounts.db", "config.ini", ".env", "sound.wav"] {
+                assert!(
+                    detail.contains(name),
+                    "{format}: detail names {name}: {detail}"
+                );
+            }
+        }
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        h.paint();
+        assert!(h.app().import_dialog.is_none(), "{format}: dialog closed");
+    }
+}
+
+#[test]
+fn import_dialog_unknown_files_are_not_stored_in_the_project() {
+    let temp = TempDir::new("import-dialog-does-not-store");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+    let source = temp.path.join("source");
+    let valid = source.join("pub/dat001.eif");
+    fs::create_dir_all(valid.parent().expect("pub")).expect("pub dir");
+    fs::write(&valid, private_test_items_pub_bytes()).expect("valid pub");
+    for (name, bytes) in [
+        ("accounts.db", b"SQLite format 3\0account".as_slice()),
+        ("config.ini", b"password = x".as_slice()),
+        (".env", b"TOKEN=x".as_slice()),
+        ("sound.wav", b"RIFF-wave".as_slice()),
+        (".git/HEAD", b"ref: refs/heads/main\n".as_slice()),
+    ] {
+        let path = source.join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+        fs::write(&path, bytes).expect("unknown file");
+    }
+    open_import_dialog(&mut h);
+    let target = temp.path.join("new_project");
+    set_import_target(&mut h, &target, Some("Unknown Import"));
+    add_import_paths(&mut h, std::slice::from_ref(&source));
+    let ok = h.app().import_dialog.as_ref().expect("dialog").ok;
+    assert!(h.ui()[ok].is_enabled());
+    h.click_widget(ok);
+    wait_for_import(&mut h, Some(&target));
+    let open = h.app().open.as_ref().expect("project open");
+    assert!(
+        !target.join("passthrough").exists(),
+        "nothing is stored under passthrough"
+    );
+    for path in open.project.legacy_passthrough.iter() {
+        for forbidden in ["accounts.db", "config.ini", ".env", "sound.wav", "HEAD"] {
+            assert!(!path.contains(forbidden), "unexpected file {path}");
+        }
+    }
+    let loss = open_loss_doc(&h);
+    assert_eq!(
+        loss.content
+            .notes
+            .iter()
+            .filter(|note| note
+                .contains("4 files were not imported because EO Studio doesn't edit them."))
+            .count(),
+        1,
+        "the Import Report shows the number once: {:?}",
+        loss.content.notes
+    );
+}
+
+#[test]
+fn old_project_passthrough_files_warn_once_and_stay_untouched() {
+    let temp = TempDir::new("old-project-passthrough");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let root = new_empty_project(&temp, "old_project");
+    for (relative, bytes) in [
+        ("passthrough/server/accounts.db", b"SQLite".as_slice()),
+        ("passthrough/server/config.ini", b"password = x".as_slice()),
+        (
+            "passthrough/server/.git/HEAD",
+            b"ref: refs/heads/main\n".as_slice(),
+        ),
+        (
+            "passthrough/eoserv/shops.ini",
+            b"# old template\n".as_slice(),
+        ),
+    ] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+        fs::write(&path, bytes).expect("leftover");
+    }
+    let _hooks = TestHooks::set(Some(config), Some(root.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+    wait_for_open(&mut h);
+    assert!(
+        wait_for_problems(&mut h, Duration::from_secs(30), |h| {
+            h.app()
+                .problem_state
+                .all()
+                .iter()
+                .any(|problem| problem.code == "unused-passthrough")
+        }),
+        "the old files warning appears"
+    );
+    let warnings: Vec<_> = h
+        .app()
+        .problem_state
+        .all()
+        .iter()
+        .filter(|problem| problem.code == "unused-passthrough")
+        .collect();
+    assert_eq!(warnings.len(), 1, "one warning for the whole project");
+    let message = &warnings[0].message;
+    assert!(
+        message.contains("This project holds 4 files that EO Studio no longer uses."),
+        "{message}"
+    );
+    for name in ["accounts.db", "config.ini", ".git/HEAD", "eoserv/shops.ini"] {
+        assert!(message.contains(name), "warning names {name}: {message}");
+    }
+    assert!(
+        message.contains("Delete them from the passthrough folder")
+            && message.contains("account databases and settings first")
+            && message.contains("Git history"),
+        "{message}"
+    );
+    let open = h.app().open.as_ref().expect("project open");
+    assert_eq!(open.project.legacy_passthrough.len(), 4);
+    assert_eq!(
+        fs::read(root.join("passthrough/server/accounts.db")).expect("leftover"),
+        b"SQLite"
     );
 }

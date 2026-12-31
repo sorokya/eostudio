@@ -353,10 +353,9 @@ fn deep_maps_and_quests_round_trip_byte_identically() {
     assert!(stdout.contains("maps=1"), "{stdout}");
     assert!(stdout.contains("quests=2"), "{stdout}");
     assert!(
-        !stdout.contains("other files kept unchanged"),
-        "no other-file line should be printed when there are none:\n{stdout}"
+        !stdout.contains("not imported"),
+        "no not-imported line should be printed when all files are used:\n{stdout}"
     );
-    assert!(!stdout.contains("passthrough files"), "{stdout}");
 
     let output = Command::new(binary())
         .arg("export")

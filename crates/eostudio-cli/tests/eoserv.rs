@@ -39,8 +39,13 @@ fn binary() -> &'static str {
 }
 
 fn etheos_data_dir() -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../etheos/data");
-    path.is_dir().then_some(path)
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    [
+        base.join("../../../etheos/data"),
+        base.join("../../../../etheos/data"),
+    ]
+    .into_iter()
+    .find(|path| path.is_dir())
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -108,8 +113,20 @@ fn roundtrip_eoserv_etheos_data_writes_loss_json_and_keeps_source() {
     assert!(stdout.contains("loss report: roundtrip"), "{stdout}");
     let json = fs::read_to_string(&loss_json).expect("loss json");
     let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
-    assert_eq!(value["result"], "ok", "{json}");
-    assert_eq!(value["summary"]["total"], 0, "{json}");
+    assert_eq!(value["result"], "loss", "{json}");
+    let issues = value["issues"].as_array().expect("issues");
+    assert!(!issues.is_empty(), "{json}");
+    assert!(
+        issues
+            .iter()
+            .all(|issue| { issue["code"] == "formula-conversion" && issue["action"] == "dropped" }),
+        "fresh export reports formulas EOSERV has no key for: {json}"
+    );
+    assert_eq!(
+        value["summary"]["total"].as_u64(),
+        Some(issues.len() as u64),
+        "{json}"
+    );
     assert_eq!(read_tree(&copy), before, "source directory was modified");
 }
 
@@ -140,7 +157,10 @@ fn import_and_export_eoserv_round_trip_a_synthetic_folder() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(project.join("eostudio.toml").is_file());
-    assert!(project.join("passthrough/eoserv/shops.ini").is_file());
+    assert!(
+        !project.join("passthrough").exists(),
+        "EOSERV INI files are parsed, not kept as templates"
+    );
     let import_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&loss).expect("import loss")).expect("json");
     assert_eq!(import_json["mode"], "import");
@@ -160,9 +180,17 @@ fn import_and_export_eoserv_round_trip_a_synthetic_folder() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        fs::read(out.join("shops.ini")).expect("exported shops"),
-        shops
+    let exported = fs::read_to_string(out.join("shops.ini")).expect("exported shops");
+    assert!(
+        exported.starts_with("# "),
+        "export has a format comment: {exported}"
+    );
+    assert!(exported.contains("Version = 2"), "{exported}");
+    assert!(exported.contains("3.name = Potion Shop"), "{exported}");
+    assert!(exported.contains("3.trade = 2,100,50"), "{exported}");
+    assert!(
+        exported.contains("# Potion Shop"),
+        "group comment names the shop: {exported}"
     );
     let export_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&loss).expect("export loss")).expect("json");
@@ -212,10 +240,9 @@ fn eoserv_maps_and_quests_round_trip_byte_identically() {
     assert!(stdout.contains("maps=1"), "{stdout}");
     assert!(stdout.contains("quests=2"), "{stdout}");
     assert!(
-        !stdout.contains("other files kept unchanged"),
-        "no other-file line should be printed when there are none:\n{stdout}"
+        !stdout.contains("not imported"),
+        "no not-imported line should be printed when all files are used:\n{stdout}"
     );
-    assert!(!stdout.contains("passthrough files"), "{stdout}");
     assert!(project.join("maps").is_dir());
     assert!(project.join("quests").is_dir());
 

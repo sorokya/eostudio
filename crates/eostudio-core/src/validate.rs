@@ -118,6 +118,9 @@ pub const CLIENT_DRAWING_RANGE: &str = "client-drawing-range";
 pub const CLIENT_DRAWING_LAYER: &str = "client-drawing-layer";
 /// The stable code for an effect frame count the sheet picture cannot provide.
 pub const CLIENT_DRAWING_FRAMES: &str = "client-drawing-frames";
+/// The stable code for files left in an old project's `passthrough/` folder
+/// that EO Studio no longer imports or writes.
+pub const UNUSED_PASSTHROUGH: &str = "unused-passthrough";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -157,6 +160,7 @@ pub const CODE_NAMES: &[&str] = &[
     CLIENT_DRAWING_RANGE,
     CLIENT_DRAWING_LAYER,
     CLIENT_DRAWING_FRAMES,
+    UNUSED_PASSTHROUGH,
     HELP_UNKNOWN_TAG,
     HELP_BROKEN_LINK,
     HELP_ENCODING,
@@ -386,10 +390,44 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_formulas(project, &mut problems);
     validate_quests(project, &mut problems);
     validate_client_drawing(project, &mut problems, &mut missing_libraries);
+    validate_unused_passthrough(project, &mut problems);
     push_missing_library_warnings(project, &missing_libraries, &mut problems);
 
     sort_problems(&mut problems);
     problems
+}
+
+/// One warning for an old project whose `passthrough/` folder still holds files
+/// (for example everything a 0.1.0 import copied).
+fn validate_unused_passthrough(project: &Project, problems: &mut Vec<Problem>) {
+    let names: BTreeSet<String> = project.legacy_passthrough.clone();
+    if names.is_empty() {
+        return;
+    }
+    let count = names.len();
+    let noun = if count == 1 { "file" } else { "files" };
+    let listed: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
+    let mut message = format!(
+        "This project holds {count} {noun} that EO Studio no longer uses. Files: {}",
+        listed.join(", ")
+    );
+    if count > listed.len() {
+        message.push_str(&format!(" and {} more", count - listed.len()));
+    }
+    message.push_str(
+        ". Delete them from the passthrough folder; if the project came from a server folder, \
+         look for account databases and settings first; if they were committed, they are still \
+         in the Git history.",
+    );
+    push(
+        problems,
+        Severity::Warning,
+        UNUSED_PASSTHROUGH,
+        Location::File {
+            path: crate::project::PASSTHROUGH_DIR.to_owned(),
+        },
+        message,
+    );
 }
 
 /// Adds one warning per absent graphics library, in deterministic library order.

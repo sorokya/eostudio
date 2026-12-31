@@ -154,8 +154,7 @@ fn parse(doc: &IniDocument) -> Result<ParsedShops, EoservError> {
         let value = entry.value().unwrap_or("");
         if key == "Version" {
             // The version only chooses whether ids are NPC ids or vendor ids;
-            // the project stores the id on the record and the template keeps
-            // the line unchanged.
+            // the project stores the id on the record and exports version 2.
             let _ = parse_int(value, FILE, entry.line, "Version")?;
             continue;
         }
@@ -186,52 +185,6 @@ fn id_string(id: i64) -> String {
     id.to_string()
 }
 
-fn format_trades(rows: &[TradeRow]) -> Option<String> {
-    if rows.is_empty() {
-        return None;
-    }
-    Some(
-        rows.iter()
-            .map(|row| format!("{},{},{}", row.item, row.buy, row.sell))
-            .collect::<Vec<_>>()
-            .join(","),
-    )
-}
-
-fn format_crafts(rows: &[CraftRow]) -> Option<String> {
-    if rows.is_empty() {
-        return None;
-    }
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row.item.to_string());
-        for (item, amount) in row.ingredients {
-            out.push(item.to_string());
-            out.push(amount.to_string());
-        }
-    }
-    Some(out.join(","))
-}
-
-fn baseline_entries(parsed: &ParsedShops) -> BTreeMap<String, String> {
-    let mut baseline = BTreeMap::new();
-    for shop in &parsed.shops {
-        let prefix = id_string(shop.id);
-        if let Some(name) = &shop.name {
-            baseline.insert(format!("{prefix}.name"), name.clone());
-        }
-        if let Some(rows) = &shop.trades {
-            let value = format_trades(rows).unwrap_or_default();
-            baseline.insert(format!("{prefix}.trade"), value);
-        }
-        if let Some(rows) = &shop.crafts {
-            let value = format_crafts(rows).unwrap_or_default();
-            baseline.insert(format!("{prefix}.craft"), value);
-        }
-    }
-    baseline
-}
-
 fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
     for entry in unknown {
         report.losses.push(
@@ -242,11 +195,11 @@ fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
                 TABLE,
                 entry.key.split('.').next().unwrap_or(""),
                 entry.key.clone(),
-                "EOSERV shops.ini has no field with this name; the line is kept in the template but not imported",
+                "EOSERV shops.ini has no field with this name; the line is not imported",
             )
-            .old(entry.value.clone()),
+            .old(entry.value.clone())
+            .line(entry.line as u32),
         );
-        let _ = entry.line;
     }
 }
 
@@ -602,13 +555,6 @@ pub(crate) fn import(
     Ok(())
 }
 
-fn managed_key(key: &str) -> bool {
-    let Some((head, tail)) = key.split_once('.') else {
-        return false;
-    };
-    head.parse::<i64>().is_ok() && matches!(tail, "name" | "trade" | "craft")
-}
-
 struct ExportRow<'a> {
     id: i64,
     record: &'a Record,
@@ -647,7 +593,6 @@ fn export_int(
 
 fn desired_entries(
     project: &Project,
-    baseline: Option<&BTreeMap<String, String>>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> (Vec<(String, String)>, BTreeMap<String, i64>) {
@@ -704,7 +649,7 @@ fn desired_entries(
             .and_then(|field| field_str(row.record, field))
             .unwrap_or("");
         let name_key = format!("{label}.name");
-        if !name.is_empty() || baseline.is_some_and(|baseline| baseline.contains_key(&name_key)) {
+        if !name.is_empty() {
             desired.push((name_key, name.to_owned()));
         }
 
@@ -881,9 +826,7 @@ fn desired_entries(
                 rows_text.push(format!("{item},{buy},{sell}"));
             }
             let trade_key = format!("{label}.trade");
-            if !rows_text.is_empty()
-                || baseline.is_some_and(|baseline| baseline.contains_key(&trade_key))
-            {
+            if !rows_text.is_empty() {
                 desired.push((trade_key, rows_text.join(",")));
             }
         }
@@ -990,9 +933,7 @@ fn desired_entries(
                 rows_text.push(parts.join(","));
             }
             let craft_key = format!("{label}.craft");
-            if !rows_text.is_empty()
-                || baseline.is_some_and(|baseline| baseline.contains_key(&craft_key))
-            {
+            if !rows_text.is_empty() {
                 desired.push((craft_key, rows_text.join(",")));
             }
         }
@@ -1000,29 +941,30 @@ fn desired_entries(
     (desired, ids_out)
 }
 
-/// Exports the project's shops as `shops.ini`, preserving a source template's
-/// comments, key order and formatting when one exists.
+/// Exports the project's shops as `shops.ini`, written freshly in canonical
+/// order.
 pub(crate) fn export(
     project: &Project,
-    template: Option<&IniDocument>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Result<Vec<u8>, EoservError> {
-    if let Some(doc) = template {
-        let parsed = parse(doc)?;
-        let baseline = baseline_entries(&parsed);
-        let (driver, _) = desired_entries(project, Some(&baseline), ids, losses);
-        Ok(doc.render_updates(&driver, &baseline, &managed_key)?)
-    } else {
-        let (driver, _) = desired_entries(project, None, ids, losses);
-        let mut entries = vec![("Version".to_owned(), "2".to_owned())];
-        entries.extend(driver);
-        Ok(IniDocument::render_new(
-            &[
-                "Shop information (EOSERV / etheos format).",
-                "Version 2: shop ids are NPC vendor ids.",
-            ],
-            &entries,
-        ))
-    }
+    let (driver, _) = desired_entries(project, ids, losses);
+    let mut entries = vec![("Version".to_owned(), "2".to_owned())];
+    entries.extend(driver);
+    let group_name = |prefix: &str| {
+        prefix
+            .parse::<u32>()
+            .ok()
+            .and_then(|id| super::record_name_by_id(project, TABLE, id))
+    };
+    IniDocument::render_new(
+        &[
+            "Shop information (EOSERV / etheos format).",
+            "Version 2: shop ids are NPC vendor ids.",
+            "Each record has id.name, id.trade = item,buy,sell pairs and id.craft = item plus four item, amount pairs.",
+        ],
+        &entries,
+        &group_name,
+    )
+    .map_err(EoservError::from)
 }

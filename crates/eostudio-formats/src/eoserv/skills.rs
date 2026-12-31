@@ -11,8 +11,6 @@
 //! `level_requirement`, `skill_requirements`, `stats.*`, and
 //! `min_level`/`max_level`. A missing role is reported.
 
-use std::collections::BTreeMap;
-
 use eostudio_core::keys::KeyAllocator;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value, default_record};
@@ -140,43 +138,6 @@ fn parse(doc: &IniDocument) -> Result<ParsedSkills, EoservError> {
     Ok(ParsedSkills { masters, unknown })
 }
 
-fn format_learn(rows: &[RawLearn]) -> Option<String> {
-    if rows.is_empty() {
-        return None;
-    }
-    let mut parts = Vec::new();
-    for row in rows {
-        parts.push(row.spell.to_string());
-        parts.push(row.cost.to_string());
-        parts.push(row.level.to_string());
-        parts.push(row.class.to_string());
-        for req in row.spell_reqs {
-            parts.push(req.to_string());
-        }
-        for stat in row.stats {
-            parts.push(stat.to_string());
-        }
-    }
-    Some(parts.join(","))
-}
-
-fn baseline_entries(parsed: &ParsedSkills) -> BTreeMap<String, String> {
-    let mut baseline = BTreeMap::new();
-    for master in &parsed.masters {
-        let prefix = master.id.to_string();
-        if let Some(name) = &master.name {
-            baseline.insert(format!("{prefix}.name"), name.clone());
-        }
-        if let Some(rows) = &master.learn {
-            baseline.insert(
-                format!("{prefix}.learn"),
-                format_learn(rows).unwrap_or_default(),
-            );
-        }
-    }
-    baseline
-}
-
 fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
     for entry in unknown {
         report.losses.push(
@@ -187,11 +148,11 @@ fn report_unknown(unknown: &[UnknownEntry], report: &mut EoservImportReport) {
                 TABLE,
                 entry.key.split('.').next().unwrap_or(""),
                 entry.key.clone(),
-                "EOSERV skills.ini has no field with this name; kept in the template only",
+                "EOSERV skills.ini has no field with this name; the line is not imported",
             )
-            .old(entry.value.clone()),
+            .old(entry.value.clone())
+            .line(entry.line as u32),
         );
-        let _ = entry.line;
     }
 }
 
@@ -515,13 +476,6 @@ pub(crate) fn import(
     Ok(())
 }
 
-fn managed_key(key: &str) -> bool {
-    let Some((head, tail)) = key.split_once('.') else {
-        return false;
-    };
-    head.parse::<i64>().is_ok() && matches!(tail, "name" | "learn")
-}
-
 fn export_int(
     field: &Field,
     record: &Record,
@@ -554,7 +508,6 @@ fn export_int(
 
 fn desired_entries(
     project: &Project,
-    baseline: Option<&BTreeMap<String, String>>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Vec<(String, String)> {
@@ -605,7 +558,7 @@ fn desired_entries(
             .and_then(|field| field_str(record, field))
             .unwrap_or("");
         let name_key = format!("{label}.name");
-        if !name.is_empty() || baseline.is_some_and(|baseline| baseline.contains_key(&name_key)) {
+        if !name.is_empty() {
             desired.push((name_key, name.to_owned()));
         }
         // EOSERV masters have no trainer-level limits: report non-zero values.
@@ -799,9 +752,7 @@ fn desired_entries(
                 }
             }
             let learn_key = format!("{label}.learn");
-            if !parts.is_empty()
-                || baseline.is_some_and(|baseline| baseline.contains_key(&learn_key))
-            {
+            if !parts.is_empty() {
                 desired.push((learn_key, parts.join(",")));
             }
         }
@@ -809,28 +760,30 @@ fn desired_entries(
     desired
 }
 
-/// Exports the project's skill masters as `skills.ini`.
+/// Exports the project's skill masters as `skills.ini`, written freshly in
+/// canonical order.
 pub(crate) fn export(
     project: &Project,
-    template: Option<&IniDocument>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Result<Vec<u8>, EoservError> {
-    if let Some(doc) = template {
-        let parsed = parse(doc)?;
-        let baseline = baseline_entries(&parsed);
-        let driver = desired_entries(project, Some(&baseline), ids, losses);
-        Ok(doc.render_updates(&driver, &baseline, &managed_key)?)
-    } else {
-        let driver = desired_entries(project, None, ids, losses);
-        let mut entries = vec![("Version".to_owned(), "2".to_owned())];
-        entries.extend(driver);
-        Ok(IniDocument::render_new(
-            &[
-                "Skill master information (EOSERV / etheos format).",
-                "Version 2: ids are NPC vendor ids.",
-            ],
-            &entries,
-        ))
-    }
+    let driver = desired_entries(project, ids, losses);
+    let mut entries = vec![("Version".to_owned(), "2".to_owned())];
+    entries.extend(driver);
+    let group_name = |prefix: &str| {
+        prefix
+            .parse::<u32>()
+            .ok()
+            .and_then(|id| super::record_name_by_id(project, TABLE, id))
+    };
+    IniDocument::render_new(
+        &[
+            "Skill master information (EOSERV / etheos format).",
+            "Version 2: ids are NPC vendor ids.",
+            "Each record has id.name and id.learn = 14 values per spell: spell,cost,level,class,4 required spells and 6 stat requirements.",
+        ],
+        &entries,
+        &group_name,
+    )
+    .map_err(EoservError::from)
 }

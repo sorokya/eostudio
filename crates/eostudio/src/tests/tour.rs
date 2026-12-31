@@ -1670,7 +1670,7 @@ fn m47_v1_screenshot_tour() {
     }
     tour.skip(
         "Other client file editors",
-        "client files other than EDF string tables and EHF help pages stay passthrough files",
+        "client files other than EDF string tables and EHF help pages are not imported",
     );
 
     // ------------------------------------------------------------------

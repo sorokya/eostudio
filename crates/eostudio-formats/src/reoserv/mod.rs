@@ -28,10 +28,6 @@ pub mod ron;
 
 use ron::{RonError, RonValue};
 
-/// Template path under the project's passthrough tree for an imported
-/// `config/Arenas.ron` (keeps comments and formatting when nothing changed).
-pub const ARENAS_TEMPLATE: &str = "reoserv/config/Arenas.ron";
-
 /// One in-memory REOSERV file with a forward-slash relative path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReoservFile {
@@ -44,7 +40,6 @@ pub struct ReoservFile {
 pub struct ReoservImportReport {
     pub counts: BTreeMap<String, usize>,
     pub warnings: Vec<String>,
-    pub passthrough: Vec<String>,
     pub losses: LossReport,
     pub conflicts: crate::ConflictCounts,
     pub dangling_refs: Vec<eostudio_core::link::DanglingRef>,
@@ -449,8 +444,6 @@ fn import_arenas(
             path: String,
             base: RonValue,
             local: Option<RonValue>,
-            base_bytes: Vec<u8>,
-            has_local: bool,
         },
         Toml {
             path: String,
@@ -479,14 +472,8 @@ fn import_arenas(
             Some((local_path, local_bytes)) => Some(parse_ron_file(local_path, local_bytes)?),
             None => None,
         };
-        let has_local = local.is_some() || toml_base.is_some() || toml_local.is_some();
-        Some(Chosen::Ron {
-            path,
-            base,
-            local,
-            base_bytes: bytes,
-            has_local,
-        })
+        let _ = (toml_base, toml_local);
+        Some(Chosen::Ron { path, base, local })
     } else if let Some((path, bytes)) = toml_local.or(toml_base) {
         Some(Chosen::Toml { path, bytes })
     } else {
@@ -533,20 +520,6 @@ fn import_arenas(
         &source_path,
         &mut report.losses,
     );
-    if let Chosen::Ron {
-        base_bytes,
-        has_local: false,
-        ..
-    } = &chosen
-    {
-        let template = ARENAS_TEMPLATE.to_owned();
-        if report
-            .conflicts
-            .decide(project.passthrough.contains_key(&template), policy)
-        {
-            project.insert_passthrough(template, base_bytes.clone());
-        }
-    }
     Ok(count)
 }
 
@@ -605,7 +578,6 @@ pub(crate) fn import_with_policy_mode(
     let mut map_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut quest_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut arena_files: Vec<ReoservFile> = Vec::new();
-    let mut passthrough: Vec<ReoservFile> = Vec::new();
     for file in normalized {
         let original = file.path.clone();
         if let Some(role) = arena_file_role(&original) {
@@ -633,9 +605,6 @@ pub(crate) fn import_with_policy_mode(
                 continue;
             }
         }
-        // Standalone `Arenas.ron` at the top level was handled above; other
-        // files are kept verbatim under passthrough/reoserv/.
-        passthrough.push(file);
     }
 
     if !pub_files.is_empty() {
@@ -648,7 +617,6 @@ pub(crate) fn import_with_policy_mode(
             report.counts.insert(table, count);
         }
         report.warnings.extend(sub.warnings);
-        report.passthrough.extend(sub.passthrough);
         report.conflicts.merge(sub.conflicts);
         report.losses.extend(sub.losses);
         report.link.merge_linked(&sub.link);
@@ -672,17 +640,6 @@ pub(crate) fn import_with_policy_mode(
     if !arena_files.is_empty() {
         let count = import_arenas(&arena_files, project, &mut report, policy)?;
         report.counts.insert(arenas::TABLE.to_owned(), count);
-    }
-    for file in passthrough {
-        let relative = format!("reoserv/{}", file.path);
-        if !report
-            .conflicts
-            .decide(project.passthrough.contains_key(&relative), policy)
-        {
-            continue;
-        }
-        report.passthrough.push(file.path.clone());
-        project.insert_passthrough(relative, file.bytes);
     }
     project.mark_manifest_dirty();
     project.mark_lock_dirty();
@@ -708,43 +665,23 @@ struct RonArena {
     places: Vec<Place>,
 }
 
-fn ron_value_to_arenas(value: &RonValue) -> Option<Vec<RonArena>> {
-    let list = value.field("arenas")?.as_list()?;
-    let mut out = Vec::with_capacity(list.len());
-    for item in list {
-        if !matches!(item, RonValue::Struct(_)) {
-            return None;
-        }
-        let map = item.field("map")?.as_i64()?;
-        let rate = item
-            .field("rate")
-            .or_else(|| item.field("time"))?
-            .as_i64()?;
-        let block = item.field("block")?.as_i64()?;
-        let spawns = item.field("spawns")?.as_list()?;
-        let mut places = Vec::with_capacity(spawns.len());
-        for spawn in spawns {
-            let from = spawn.field("from")?;
-            let to = spawn.field("to")?;
-            places.push(Place {
-                from_x: from.field("x")?.as_i64()?,
-                from_y: from.field("y")?.as_i64()?,
-                to_x: to.field("x")?.as_i64()?,
-                to_y: to.field("y")?.as_i64()?,
-            });
-        }
-        out.push(RonArena {
-            map,
-            rate,
-            block,
-            places,
-        });
-    }
-    Some(out)
+fn comment_text(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch == '\r' || ch == '\n' || ch.is_control() {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
-fn write_ron_arenas(arenas: &[RonArena]) -> Vec<u8> {
+fn write_ron_arenas(arenas: &[RonArena], names: &BTreeMap<i64, String>) -> Vec<u8> {
     let mut out = String::new();
+    out.push_str("// REOSERV arena settings written by EO Studio: map, time between rounds in seconds, fighters to start, and waiting-to-arena tile pairs.\n");
     out.push_str("(\n");
     if arenas.is_empty() {
         out.push_str("  arenas: []\n");
@@ -753,6 +690,12 @@ fn write_ron_arenas(arenas: &[RonArena]) -> Vec<u8> {
     }
     out.push_str("  arenas: [\n");
     for (index, arena) in arenas.iter().enumerate() {
+        if let Some(name) = names.get(&arena.map) {
+            let name = comment_text(name);
+            if !name.is_empty() {
+                out.push_str(&format!("    // {name}\n"));
+            }
+        }
         out.push_str("    (\n");
         out.push_str(&format!("      map: {},\n", arena.map));
         out.push_str(&format!("      rate: {},\n", arena.rate));
@@ -780,9 +723,19 @@ fn write_ron_arenas(arenas: &[RonArena]) -> Vec<u8> {
     out.into_bytes()
 }
 
+fn arena_map_name(project: &Project, map_id: i64) -> Option<String> {
+    let id = u32::try_from(map_id).ok()?;
+    let key = project.lock.table("maps")?.key_of(id)?;
+    let schema = project.schema("maps")?;
+    let map = project.map_documents.get(key)?;
+    let name = eostudio_core::map_model::map_name(map, schema).trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 fn export_arenas(project: &Project, losses: &mut LossReport) -> Vec<u8> {
     let mut rows: BTreeMap<i64, RonArena> = BTreeMap::new();
     let mut order: Vec<i64> = Vec::new();
+    let mut names: BTreeMap<i64, String> = BTreeMap::new();
     for (key, map_id, mut spec) in arenas::project_arenas(project) {
         if !spec.enabled {
             losses.push(LossEntry::new(
@@ -876,6 +829,9 @@ fn export_arenas(project: &Project, losses: &mut LossReport) -> Vec<u8> {
             places.push(place);
         }
         spec.places = places;
+        if let Some(name) = arena_map_name(project, map_id) {
+            names.insert(map_id, name);
+        }
         rows.insert(
             map_id,
             RonArena {
@@ -893,26 +849,7 @@ fn export_arenas(project: &Project, losses: &mut LossReport) -> Vec<u8> {
             arenas.push(arena);
         }
     }
-    if let Some(template) = project.passthrough.get(ARENAS_TEMPLATE)
-        && let Ok(text) = std::str::from_utf8(template)
-        && let Ok(value) = ron::parse(text)
-    {
-        if ron_value_to_arenas(&value).as_deref() == Some(arenas.as_slice()) {
-            return template.clone();
-        }
-        if text.contains("//") || text.contains("/*") {
-            losses.push(LossEntry::new(
-                "comments-lost",
-                LossAction::Normalised,
-                arenas::REOSERV_FILE,
-                arenas::TABLE,
-                "",
-                "file",
-                "the arenas changed, so comments and formatting in the imported config/Arenas.ron were not kept",
-            ));
-        }
-    }
-    write_ron_arenas(&arenas)
+    write_ron_arenas(&arenas, &names)
 }
 
 fn classify_export_path(path: &str) -> String {
@@ -950,22 +887,6 @@ pub fn export(project: &mut Project) -> Result<ReoservExport, ReoservError> {
         path: arenas::REOSERV_FILE.to_owned(),
         bytes: export_arenas(project, &mut losses),
     });
-
-    // Files kept verbatim under passthrough/reoserv/ are copied back unless a
-    // managed output already owns that path.
-    let managed: BTreeSet<String> = out.iter().map(|file| file.path.clone()).collect();
-    for (relative, bytes) in &project.passthrough {
-        let Some(rest) = relative.strip_prefix("reoserv/") else {
-            continue;
-        };
-        if rest == "config/Arenas.ron" || managed.contains(rest) {
-            continue;
-        }
-        out.push(ReoservFile {
-            path: rest.to_owned(),
-            bytes: bytes.clone(),
-        });
-    }
 
     out.sort_by(|left, right| left.path.cmp(&right.path));
     let mut seen = BTreeSet::new();
@@ -1025,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn ron_import_and_export_round_trip_verbatim_with_comments() {
+    fn ron_import_and_export_writes_fresh_data_with_comments() {
         let source = b"// keep this comment\n(\n  arenas: [\n    (\n      map: 46,\n      rate: 90,\n      block: 4,\n      spawns: [\n        ( from: ( x: 11, y: 44 ), to: ( x: 12, y: 24 ) ), \n      ]\n    ),\n  ]\n)\n";
         let mut project = minimal_project_with_map();
         let report = import(
@@ -1037,13 +958,33 @@ mod tests {
         )
         .expect("import");
         assert_eq!(report.counts["arenas"], 1);
+        assert!(project.legacy_passthrough.is_empty());
         let exported = export(&mut project).expect("export");
         let arenas = exported
             .files
             .iter()
             .find(|file| file.path == "config/Arenas.ron")
             .expect("arenas file");
-        assert_eq!(arenas.bytes, source);
+        let text = String::from_utf8(arenas.bytes.clone()).expect("utf8");
+        assert!(text.starts_with("// "), "{text}");
+        assert!(text.contains("// Arena Map"), "record name comment: {text}");
+        assert!(text.contains("map: 46,"), "{text}");
+        assert!(text.contains("rate: 90,"), "{text}");
+        assert!(text.contains("block: 4,"), "{text}");
+        assert!(
+            text.contains("( from: ( x: 11, y: 44 ), to: ( x: 12, y: 24 ) )"),
+            "{text}"
+        );
+        let mut second = minimal_project_with_map();
+        import(
+            &[ReoservFile {
+                path: "config/Arenas.ron".into(),
+                bytes: arenas.bytes.clone(),
+            }],
+            &mut second,
+        )
+        .expect("reimport");
+        assert_eq!(project.tables, second.tables);
     }
 
     #[test]

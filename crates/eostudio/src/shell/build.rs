@@ -81,6 +81,8 @@ pub struct ImportRequest {
     pub skipped: usize,
     /// The skipped listed files with their plain reasons, for the report.
     pub skipped_files: Vec<ImportSkippedItem>,
+    /// Files the folder scan skipped because EO Studio doesn't edit them.
+    pub not_imported: usize,
 }
 
 /// The result of the last build of one target in this session.
@@ -540,8 +542,21 @@ fn run_import_job(
             request.skipped
         ));
     }
-    if !report.passthrough.is_empty() {
-        notes.push(format!("passthrough files: {}", report.passthrough.len()));
+    if request.not_imported > 0 {
+        let noun = if request.not_imported == 1 {
+            "file"
+        } else {
+            "files"
+        };
+        let verb = if request.not_imported == 1 {
+            "was"
+        } else {
+            "were"
+        };
+        notes.push(format!(
+            "{} {noun} {verb} not imported because EO Studio doesn't edit them.",
+            request.not_imported
+        ));
     }
     for warning in &report.warnings {
         notes.push(format!("warning: {warning}"));
