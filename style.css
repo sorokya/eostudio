@@ -1,0 +1,141 @@
+/* A 2001 software maker's product page: fixed width, small sans text, flat colors taken from
+   the app's Classic theme. Screenshots are shown 1:1 so their pixels stay sharp. */
+:root {
+  --face: #d4d0c8;
+  --light: #fff;
+  --shadow: #808080;
+  --dark: #404040;
+  --navy: #0a246a;
+  --sky: #a6caf0;
+  --desk: #3a6ea5;
+  --link: #0000cc;
+  --rule: #b8b4aa;
+}
+/* The app's own pixel font. Sharp only at 11, 22, 33 ... pixels, so use no other sizes. */
+@font-face { font-family: "UI 11"; src: url(fonts/ui-11.ttf); }
+@font-face { font-family: "UI 11"; src: url(fonts/ui-11-bold.ttf); font-weight: bold; }
+@font-face { font-family: "UI 22"; src: url(fonts/ui-22-bold.ttf); font-weight: bold; }
+
+* { box-sizing: border-box; }
+html { background: var(--desk); scroll-padding-top: 12px; }
+body {
+  margin: 0;
+  font: 13px/1.55 Verdana, "DejaVu Sans", Geneva, sans-serif;
+  color: #000;
+}
+a { color: var(--link); }
+a:visited { color: #551a8b; }
+a:hover { color: #cc0000; }
+a:focus-visible, button:focus-visible { outline: 1px dotted #000; outline-offset: 2px; }
+
+#page { width: 1288px; max-width: 100%; margin: 0 auto; background: #fff; border: solid #000; border-width: 0 1px; }
+
+header { border-bottom: 1px solid #000; }
+.banner {
+  display: flex; align-items: center; height: 150px; padding-left: 20px;
+  background: #1c5c14 url(media/banner.png) center / auto 150px; image-rendering: pixelated;
+}
+.plate {
+  display: flex; align-items: center; gap: 14px; padding: 12px 22px 12px 12px; background: var(--face);
+  border: 1px solid; border-color: var(--face) #000 #000 var(--face);
+  box-shadow: inset 1px 1px var(--light), inset -1px -1px var(--shadow);
+}
+.plate img { image-rendering: pixelated; }
+h1 { margin: 0; font: bold 44px/44px "UI 22", Tahoma, Verdana, sans-serif; color: var(--navy); }
+.plate p { margin: 4px 0 0; font: 11px/14px "UI 11", Tahoma, Verdana, sans-serif; }
+.bar { display: flex; gap: 20px; padding: 5px 20px 6px; background: var(--face); border-top: 1px solid #000; font: 11px/14px "UI 11", Tahoma, Verdana, sans-serif; }
+.bar span { margin-right: auto; }
+
+#columns { display: flex; align-items: flex-start; }
+nav {
+  position: sticky; top: 0; flex: 0 0 214px; min-height: 100vh; padding: 14px 10px;
+}
+.tree {
+  margin: 0; padding: 6px 4px; list-style: none; background: #fff;
+  font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif;
+}
+/* The dotted lines of the app's Project tree. */
+.tree li { position: relative; padding: 1px 0 1px 20px; }
+.tree li::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; border-left: 1px dotted var(--shadow); }
+.tree li::after { content: ""; position: absolute; left: 7px; top: 9px; width: 10px; border-top: 1px dotted var(--shadow); }
+.tree li:first-child::before { top: 9px; }
+.tree li:last-child::before { bottom: auto; height: 9px; }
+.tree a { display: inline-flex; align-items: center; gap: 4px; color: #000; text-decoration: none; padding-right: 3px; }
+.tree a span { padding: 0 2px; }
+.tree a:hover { text-decoration: underline; }
+.tree a[aria-current] { background: var(--navy); color: #fff; }
+.tree img { width: 16px; height: 16px; background: #fff; }
+
+main { flex: 1; min-width: 0; padding: 20px 20px 40px; border-left: 1px solid var(--rule); }
+.lead { font-size: 16px; line-height: 1.5; margin-top: 0; }
+p { margin: 0 0 12px; }
+.text { max-width: 620px; }
+.intro, .split { display: flex; gap: 44px; align-items: flex-start; }
+.intro { margin-bottom: 22px; }
+.intro .text, .split .text { flex: 0 1 620px; }
+
+section[id] { margin-top: 46px; }
+h2 {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding-bottom: 6px;
+  font: bold 22px/32px "UI 22", Tahoma, Verdana, sans-serif; color: var(--navy); border-bottom: 1px solid var(--navy);
+}
+h2 img { width: 32px; height: 32px; image-rendering: pixelated; }
+
+h3 { margin: 18px 0 6px; font: bold 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
+code { font: 12px/1 "Courier New", "Liberation Mono", monospace; }
+
+.facts { flex: 1 1 260px; min-width: 260px; border-collapse: collapse; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
+.facts caption { text-align: left; font-weight: bold; padding: 2px 0 4px; }
+.facts th { text-align: left; font-weight: normal; color: #444; white-space: nowrap; width: 84px; }
+.facts th, .facts td { border-top: 1px solid var(--rule); padding: 4px 8px 4px 0; vertical-align: top; }
+.facts tr:last-child > * { border-bottom: 1px solid var(--rule); }
+
+.notes { flex: 1 1 220px; min-width: 220px; margin: 2px 0 12px; padding: 0 0 0 14px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; list-style: square; }
+.notes li { margin-bottom: 5px; }
+.notes li::marker { color: var(--navy); }
+
+figure { margin: 10px 0 26px; }
+figure img, figure video { display: block; max-width: 100%; height: auto; }
+figcaption { display: flow-root; margin-top: 6px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; color: #333; }
+figcaption button { float: right; }
+
+button {
+  font: 11px/14px "UI 11", Tahoma, Verdana, sans-serif; color: #000;
+  background: var(--face); padding: 3px 12px 4px; border: 1px solid; min-width: 75px; border-radius: 0;
+  border-color: var(--light) var(--dark) var(--dark) var(--light);
+  box-shadow: inset -1px -1px var(--shadow);
+}
+button:active, button[aria-pressed="true"] {
+  border-color: var(--dark) var(--light) var(--light) var(--dark);
+  box-shadow: inset 1px 1px var(--shadow); padding: 4px 11px 3px 13px;
+}
+button[aria-pressed="true"] { background: #ebe9e4; }
+.themes { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.grid { border-collapse: collapse; margin: 0 0 16px; font: 11px/16px "UI 11", Tahoma, Verdana, sans-serif; }
+.grid th { background: var(--face); text-align: left; font-weight: normal; }
+.grid th, .grid td { border: 1px solid var(--rule); padding: 4px 14px 4px 8px; }
+.grid a { white-space: nowrap; }
+pre {
+  margin: 0 0 14px; padding: 8px 10px; background: #f4f3ef; border: 1px solid var(--rule); overflow-x: auto;
+  font: 12px/1.5 "Courier New", "Liberation Mono", monospace;
+}
+
+footer { border-top: 1px solid #000; background: var(--face); padding: 12px 20px; font-size: 11px; }
+footer p { margin: 0 0 4px; }
+
+@media (max-width: 900px) {
+  #columns { display: block; }
+  nav { position: static; min-height: 0; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+  .tree { columns: 2; padding: 0; }
+  .tree li { padding-left: 0; break-inside: avoid; }
+  .tree li::before, .tree li::after { display: none; }
+  .tree a { min-height: 28px; }
+  main { border-left: 0; padding: 16px 14px 32px; }
+  .intro, .split { display: block; }
+  .facts { width: 100%; }
+}
+@media (max-width: 560px) {
+  .banner { padding-left: 10px; }
+  h1 { font-size: 22px; line-height: 26px; }
+}

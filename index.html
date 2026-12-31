@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EO Studio: an editor for Endless Online worlds</title>
+<meta name="description" content="Edit every map, item, NPC, quest, graphic and game window of an Endless Online world in one desktop program.">
+<meta property="og:title" content="EO Studio">
+<meta property="og:description" content="Edit every map, item, NPC, quest, graphic and game window of an Endless Online world in one desktop program.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sorokya.github.io/eostudio/">
+<meta property="og:image" content="https://sorokya.github.io/eostudio/media/map-paint.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://sorokya.github.io/eostudio/">
+<link rel="icon" type="image/png" sizes="32x32" href="media/icon-32.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="page">
+
+<header>
+  <div class="banner">
+    <div class="plate">
+      <img src="media/icon.png" width="64" height="64" alt="">
+      <div>
+        <h1>EO Studio</h1>
+        <p>The editor for Endless Online worlds</p>
+      </div>
+    </div>
+  </div>
+  <div class="bar"><span>Version 0.2.0 for Windows, macOS and Linux</span> <a href="#get">Download</a> <a href="https://github.com/sorokya/eostudio">Source code</a></div>
+</header>
+
+<div id="columns">
+<nav aria-label="Contents">
+  <ul class="tree">
+    <li><a href="#top"><img src="media/icons/help-pages.png" width="16" height="16" alt="">Overview</a></li>
+    <li><a href="#maps"><img src="media/icons/maps.png" width="16" height="16" alt="">Maps</a></li>
+    <li><a href="#warps"><img src="media/icons/back.png" width="16" height="16" alt="">Warps</a></li>
+    <li><a href="#records"><img src="media/icons/items.png" width="16" height="16" alt="">Items, NPCs and Shops</a></li>
+    <li><a href="#arenas"><img src="media/icons/arena.png" width="16" height="16" alt="">Arenas</a></li>
+    <li><a href="#schema"><img src="media/icons/schemas.png" width="16" height="16" alt="">Your Own Fields</a></li>
+    <li><a href="#quests"><img src="media/icons/quests.png" width="16" height="16" alt="">Quests</a></li>
+    <li><a href="#graphics"><img src="media/icons/graphics.png" width="16" height="16" alt="">Graphics</a></li>
+    <li><a href="#interface"><img src="media/icons/screen.png" width="16" height="16" alt="">Interface</a></li>
+    <li><a href="#git"><img src="media/icons/git-commit.png" width="16" height="16" alt="">Git</a></li>
+    <li><a href="#formats"><img src="media/icons/build.png" width="16" height="16" alt="">Import and Build</a></li>
+    <li><a href="#looks"><img src="media/icons/options.png" width="16" height="16" alt="">Themes</a></li>
+    <li><a href="#get"><img src="media/icons/open.png" width="16" height="16" alt="">Download</a></li>
+  </ul>
+</nav>
+
+<main id="top">
+
+<section class="intro">
+  <div class="text">
+    <p class="lead">Your maps, items, NPCs, shops, quests, graphics and game windows are all in one project, and they know about each other. Follow a warp and the other map opens at the right tile. Click an ingredient in a recipe and you are looking at the item.</p>
+    <p>EO Studio draws everything the way the game client does, so what you see while you work is what players will see. Your project is a folder of plain text files and PNGs. When you are done, it builds the files your server and client need.</p>
+  </div>
+  <table class="facts">
+    <caption>At a glance</caption>
+    <tr><th>Runs on</th><td>Windows, macOS and Linux</td></tr>
+    <tr><th>Works with</th><td>Original server and client, EOSERV, REOSERV, Deep</td></tr>
+    <tr><th>Price</th><td>Free, MIT license</td></tr>
+    <tr><th>Status</th><td>Version 0.2.0</td></tr>
+  </table>
+</section>
+
+<figure data-video="map-paint">
+  <img src="media/map-paint.png" width="1024" height="768" alt="The map editor with the town of Aeven open, the layer list on the left and the tile palette on the right">
+  <figcaption>Painting a path from the street through Aeven and planting beside it. The outline shows what the next click will place.</figcaption>
+</figure>
+
+<section id="maps">
+  <h2><img src="media/icons/maps.png" width="16" height="16" alt="">Maps</h2>
+  <div class="split">
+    <div class="text">
+      <p>Every layer the client draws has its own line in the layer list, from ground tiles up to roofs and shadows. NPC spawns, item spawns, warps and signs are layers too, so you paint and erase them with the same tools as tiles.</p>
+      <p>The palette shows the tiles that belong to the layer you are on. Pick several and the brush mixes them at random, which is the quickest way we know to make a field that doesn't look like a carpet.</p>
+    </div>
+    <ul class="notes">
+      <li>Shift+click draws a line, and Fill stays inside your selection</li>
+      <li>Copy, mirror and move whole areas, with all layers, between maps</li>
+      <li>Color overlay for blocked tiles and places nobody can reach</li>
+      <li>Resize a map from any edge</li>
+      <li>Minimap in the map's real colors</li>
+    </ul>
+  </div>
+</section>
+
+<section id="warps">
+  <h2><img src="media/icons/back.png" width="16" height="16" alt="">Warps you can follow</h2>
+  <div class="split">
+    <div class="text">
+      <p>A map with two hundred warps is hard to read if every one shouts at you. Warps are small dots until you point at one. Then all the tiles that lead to the same place light up, and you see where they land. If that is on another map, a small picture of it appears.</p>
+      <p>Double-click a warp to go there. Drag the landing tile and every warp that leads to it follows.</p>
+    </div>
+    <ul class="notes">
+      <li>Create the return warp from the right-click menu</li>
+      <li>"Leads Here" lists every warp into the map</li>
+      <li>Problems tells you when a warp lands on a wall or off the map</li>
+    </ul>
+  </div>
+  <figure data-video="map-warps">
+    <img src="media/map-warps.png" width="1024" height="560" alt="A maze room full of warp tiles, with one group and its landing tile highlighted">
+    <figcaption>A warp maze. Pointing at one tile shows its group and where it lands; a warp to another map shows a picture of the destination.</figcaption>
+  </figure>
+</section>
+
+<section id="records">
+  <h2><img src="media/icons/items.png" width="16" height="16" alt="">Items, NPCs and Shops</h2>
+  <div class="split">
+    <div class="text">
+      <p>You never have to look up a number. Every item, NPC, spell and map is shown with its picture and name, and you choose it by typing part of the name. Missing something? Create it right there in the picker and carry on with the shop.</p>
+      <p>Lists behave like a spreadsheet: Tab moves between cells, and you can paste rows straight from one. Drop chances are percentages.</p>
+    </div>
+    <ul class="notes">
+      <li>See armor and weapons on a character, in every pose</li>
+      <li>Change one field on a hundred items at once</li>
+      <li>Every record lists what refers to it</li>
+    </ul>
+  </div>
+  <figure>
+    <img src="media/shop-witch.png" width="1032" height="626" alt="The Witch's shop with trades on the left and crafting recipes with four ingredient columns on the right">
+    <figcaption>What the Witch crafts, one row per recipe. Click an ingredient to open the item.</figcaption>
+  </figure>
+</section>
+
+<section id="arenas">
+  <h2><img src="media/icons/arena.png" width="16" height="16" alt="">Arenas</h2>
+  <div class="split">
+    <div class="text">
+      <p>An arena sends waiting players onto the arena floor every round. EO Studio shows both on the map: who waits where, and where each of them starts. Drag a tile to move it.</p>
+    </div>
+    <ul class="notes">
+      <li>Time between rounds, and how many fighters a new round waits for</li>
+      <li>Import and build for EOSERV and REOSERV</li>
+      <li>The five arenas of the original server are included</li>
+    </ul>
+  </div>
+  <figure data-video="arena-move">
+    <img src="media/arena-move.png" width="1024" height="768" alt="The arena page for the PVP Main Arena with waiting and arena tiles on the map and the places list beside it">
+    <figcaption>Dragging an arena tile on the PVP Main Arena. The places list follows.</figcaption>
+  </figure>
+</section>
+
+<section id="schema">
+  <h2><img src="media/icons/schemas.png" width="16" height="16" alt="">Your Own Fields</h2>
+  <div class="split">
+    <div class="text">
+      <p>Most private servers change the data files sooner or later: a new stat on items, another item type, one more layer on maps. In EO Studio the layout of records and maps isn't fixed. Every project has its own schema that says which fields a record has and how each one is stored in the file, and you can change it.</p>
+      <p>Add a field, and it shows up in the forms, with undo, checks and Git like any other. Choose where it is stored, and it goes into the files you build.</p>
+    </div>
+    <ul class="notes">
+      <li>Numbers, text, choices, lists, and links to other records</li>
+      <li>Name the reserved item and NPC types, or add new ones</li>
+      <li>Add picture layers, tile types and objects such as lights to maps</li>
+      <li>Add new kinds of records, such as pets, with their own file</li>
+      <li>See the bytes of a real record while you change its layout</li>
+      <li>Schemas are plain text files in your project</li>
+    </ul>
+  </div>
+  <figure data-video="schema-field">
+    <img src="media/schema-field.png" width="1032" height="678" alt="The items schema with a new Mana Regen field, and the Normal Sword item form on its Stats tab with Mana Regen set to 12">
+    <figcaption>A new stat, added to the items' schema and set on a sword.</figcaption>
+  </figure>
+  <figure>
+    <img src="media/schema-layers.png" width="1032" height="678" alt="The Maps schema on its Layers page with the new Lights object layer selected">
+    <figcaption>A new kind of map object. It appears in the map editor at once.</figcaption>
+  </figure>
+  <p><a href="https://github.com/sorokya/eostudio/blob/master/docs/custom-fields.md">How to add your own fields</a></p>
+</section>
+
+<section id="quests">
+  <h2><img src="media/icons/quests.png" width="16" height="16" alt="">Quests</h2>
+  <div class="split">
+    <div class="text">
+      <p>The quest editor reads both the original quest language and EO+. It completes commands, item names and states as you type, underlines mistakes, and jumps to a state when you Ctrl+click its name. Items and NPCs appear in the script by name, with their picture.</p>
+      <p>For a long quest, switch to the state graph to see which answer leads where.</p>
+    </div>
+    <ul class="notes">
+      <li>Templates for talk, kill, fetch and deliver quests</li>
+      <li>"Used in This Quest" lists every item, NPC and map</li>
+      <li>Translate an original quest to EO+</li>
+    </ul>
+  </div>
+  <figure data-video="quest-typing">
+    <img src="media/quest-typing.png" width="1032" height="658" alt="The quest script editor completing an item name">
+    <figcaption>Typing a reward. The list searches your project's items.</figcaption>
+  </figure>
+  <figure>
+    <img src="media/quest-graph.png" width="1032" height="658" alt="A state graph with boxes for each quest state and arrows for each rule">
+    <figcaption>The Pirate Quest as a graph. Click a name to open that NPC or item.</figcaption>
+  </figure>
+</section>
+
+<section id="graphics">
+  <h2><img src="media/icons/graphics.png" width="16" height="16" alt="">Graphics</h2>
+  <div class="split">
+    <div class="text">
+      <p>Open the client's graphics as picture libraries and paint in them. The game view beside the canvas shows your work on a real map, at the position the client uses, and changes with every pixel you draw.</p>
+      <p>Drawing a hat? Turn on the body behind it and you can see where the ears go.</p>
+    </div>
+    <ul class="notes">
+      <li>Each frame has its own canvas and layers</li>
+      <li>Onion skin for animation</li>
+      <li>Drag NPCs, name tags and hit effects to change their offsets, and export the values for your own client</li>
+    </ul>
+  </div>
+  <figure data-video="paint-hat">
+    <img src="media/paint-hat.png" width="1024" height="768" alt="Drawing a yellow star on a wizard hat, with the hat shown on a character on a map beside the canvas">
+    <figcaption>Drawing a star on a hat, with the game view on.</figcaption>
+  </figure>
+  <figure>
+    <img src="media/npc-library.png" width="1032" height="658" alt="A library of NPC sprites with a live preview on a map">
+    <figcaption>The NPC library. The selected NPC stands on the map to the right.</figcaption>
+  </figure>
+</section>
+
+<section id="interface">
+  <h2><img src="media/icons/screen.png" width="16" height="16" alt="">Interface</h2>
+  <div class="split">
+    <div class="text">
+      <p>The original client has its windows built into the program: every button position, click area and status bar message. We went through its code and turned all of it into data you can edit.</p>
+      <p>Move a button, change a text, or build a new window from ready parts. Then press F5 and use the window with the mouse, filled with shops and items from your project.</p>
+    </div>
+    <ul class="notes">
+      <li>All 69 windows and screens of the 0.3.29 client, and those of 0.0.28</li>
+      <li>Export to JSON or XML with PNG parts, for a client in any language</li>
+      <li>Status bar messages are linked to the game's string files</li>
+    </ul>
+  </div>
+  <figure data-video="gui-try">
+    <img src="media/gui-try.png" width="1024" height="768" alt="The game's shop window running inside EO Studio with items from the project">
+    <figcaption>Trying out the shop window. Prices and items come from the open project.</figcaption>
+  </figure>
+</section>
+
+<section id="git">
+  <h2><img src="media/icons/git-commit.png" width="16" height="16" alt="">Git</h2>
+  <div class="split">
+    <div class="text">
+      <p>A project is made to be shared. Records are small text files, so two people can work on the same world and merge the result. Commit, switch branches and look at history without leaving the program.</p>
+      <p>Changes are shown as what they are. A map change is a map with the changed tiles marked, and an item change is a list of fields, before and after.</p>
+    </div>
+    <ul class="notes">
+      <li>Numbers for the game files are given out on build, so branches don't fight over ids</li>
+      <li>Conflicts: Use Mine, Use Theirs, or stop the merge</li>
+      <li>Unsaved work is recovered after a crash</li>
+    </ul>
+  </div>
+  <figure>
+    <img src="media/git-map-diff.png" width="1032" height="658" alt="A map comparison with one changed tile and one moved entity highlighted">
+    <figcaption>One tile changed and one spawn moved since the last commit.</figcaption>
+  </figure>
+</section>
+
+<section id="formats">
+  <h2><img src="media/icons/build.png" width="16" height="16" alt="">Import and Build</h2>
+  <div class="text">
+    <p>Point EO Studio at the files you already have. It imports them, links everything by name, and tells you what it couldn't use. Building goes the other way, to as many targets as you like. The <a href="https://github.com/sorokya/eostudio/blob/master/docs/importing.md">import guide</a> has the details.</p>
+  </div>
+  <table class="grid">
+    <thead><tr><th>Format</th><th>Import</th><th>Build</th><th>Import, then build again</th></tr></thead>
+    <tbody>
+      <tr><td>Original server (0.0.28)</td><td>Yes</td><td>Yes</td><td>Same bytes</td></tr>
+      <tr><td>Client files and graphics</td><td>Yes</td><td>Yes</td><td>Same pictures and data, smaller graphics files</td></tr>
+      <tr><td>EOSERV</td><td>Yes</td><td>Yes</td><td>Same data; text files are written anew</td></tr>
+      <tr><td>Deep</td><td>Yes</td><td>Yes</td><td>Same bytes</td></tr>
+      <tr><td>REOSERV</td><td>Yes</td><td>Yes</td><td>Same data; text files are written anew</td></tr>
+    </tbody>
+  </table>
+  <div class="text">
+    <p>There is one small exception to "same bytes": some original maps have leftover bytes behind their name, from an old map editor's password. Nothing reads them, and EO Studio clears them.</p>
+    <p>When a format can't hold something in your project, the build report says what was left out. There is a command line version for build servers:</p>
+    <pre>eostudio-cli import eoserv ./data ./my-world
+eostudio-cli validate ./my-world
+eostudio-cli build ./my-world --all</pre>
+  </div>
+</section>
+
+<section id="looks">
+  <h2><img src="media/icons/options.png" width="16" height="16" alt="">Themes</h2>
+  <div class="text">
+    <p>Classic, XP or Vista, each with several color schemes and a dark one.</p>
+  </div>
+  <div class="themes" role="group" aria-label="Theme">
+    <button type="button" data-shot="theme-classic" aria-pressed="true">Classic</button>
+    <button type="button" data-shot="theme-classic-dark" aria-pressed="false">Classic Dark</button>
+    <button type="button" data-shot="theme-xp" aria-pressed="false">XP</button>
+    <button type="button" data-shot="theme-xp-dark" aria-pressed="false">XP Dark</button>
+    <button type="button" data-shot="theme-vista" aria-pressed="false">Vista</button>
+    <button type="button" data-shot="theme-vista-dark" aria-pressed="false">Vista Dark</button>
+  </div>
+  <figure id="theme-figure">
+    <img src="media/theme-classic.png" width="1024" height="768" alt="EO Studio in the Classic theme">
+    <figcaption>EO Studio in the <span>Classic</span> theme.</figcaption>
+  </figure>
+</section>
+
+<section id="get">
+  <h2><img src="media/icons/open.png" width="16" height="16" alt="">Download</h2>
+  <table class="grid">
+    <thead><tr><th>System</th><th>Processor</th><th>Program</th><th>Command line version</th></tr></thead>
+    <tbody>
+      <tr><td>Windows</td><td>64-bit</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-x86_64-pc-windows-msvc.zip">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-x86_64-pc-windows-msvc.zip">eostudio-cli</a></td></tr>
+      <tr><td>macOS</td><td>Apple silicon</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-aarch64-apple-darwin.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-aarch64-apple-darwin.tar.xz">eostudio-cli</a></td></tr>
+      <tr><td>macOS</td><td>Intel</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-x86_64-apple-darwin.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-x86_64-apple-darwin.tar.xz">eostudio-cli</a></td></tr>
+      <tr><td>Linux</td><td>Intel or AMD, 64-bit</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-x86_64-unknown-linux-gnu.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-x86_64-unknown-linux-gnu.tar.xz">eostudio-cli</a></td></tr>
+      <tr><td>Linux</td><td>ARM, 64-bit</td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-aarch64-unknown-linux-gnu.tar.xz">EO Studio</a></td><td><a href="https://github.com/sorokya/eostudio/releases/latest/download/eostudio-cli-aarch64-unknown-linux-gnu.tar.xz">eostudio-cli</a></td></tr>
+    </tbody>
+  </table>
+  <div class="text">
+    <p>There is no installer. Unpack the file into a folder of its own and start <code>eostudio</code> from there. On Linux you need a system from 2022 or newer (glibc 2.34). What is new is in the <a href="https://github.com/sorokya/eostudio/releases/latest">release notes</a>.</p>
+    <p>EO Studio comes without game files. Bring your own server or client folder and import it from the Project menu.</p>
+    <h3>If your system won't start it</h3>
+    <p>The programs are not signed, so Windows and macOS may warn you the first time. On Windows, choose More info and then Run anyway. On macOS, open a Terminal in the folder and allow the program once:</p>
+    <pre>xattr -d com.apple.quarantine ./eostudio
+./eostudio</pre>
+    <h3>Build it yourself</h3>
+    <p>You need Rust 1.89 or newer, and <a href="https://github.com/sorokya/bevel">bevel</a>, the window toolkit EO Studio is made with, in the folder next to it.</p>
+    <pre>git clone https://github.com/sorokya/bevel
+git clone https://github.com/sorokya/eostudio
+cd eostudio
+cargo run --release -p eostudio</pre>
+  </div>
+</section>
+
+</main>
+</div>
+
+<footer>
+  <p>EO Studio is free software under the MIT license. It is a fan project with no connection to the makers of Endless Online. The game graphics in the pictures belong to their owners.</p>
+  <p>Every picture and recording on this page was made by a script that drives the real program.</p>
+  <p>The headings use a font made from Droid Sans, under the <a href="fonts/LICENSE-Apache-2.0-DroidSans.txt">Apache License 2.0</a>.</p>
+</footer>
+
+</div>
+<script src="site.js"></script>
+</body>
+</html>
