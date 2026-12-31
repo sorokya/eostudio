@@ -687,10 +687,7 @@ fn perform_action(h: &mut Harness<App>, rng: &mut RobustRng, ctx: &RobustCtx, ac
         Action::CloseReopen => perform_close_reopen(h, ctx),
         Action::Resize(width, height) => {
             let form = h.app().form;
-            {
-                let __r = h.ui().form_rect(form).unwrap_or_default();
-                h.ui().set_form_bounds(form, __r.x, __r.y, *width, *height)
-            };
+            h.ui().set_form_size(form, *width, *height);
             h.paint();
         }
         Action::DialogKey(choice) => perform_dialog_key(h, rng, *choice),
@@ -2952,10 +2949,7 @@ fn robustness_record_editor_layout_survives_hidden_resize_and_dock_changes() {
     let _shield = robust_open_item(&mut h, "shield");
     // sword is hidden while the window shrinks to 640x480.
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 640, 480)
-    };
+    h.ui().set_form_size(form, 640, 480);
     h.paint();
     h.send(Msg::Document(DocumentMsg::Activate(sword.clone())));
     h.paint();
@@ -2973,10 +2967,7 @@ fn robustness_record_editor_layout_survives_hidden_resize_and_dock_changes() {
         editor.layout_violations(h.ui(), 4)
     );
     // Resize back up and toggle the Project dock while the editor is active.
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     h.paint();
     h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Project)));
     h.paint();
@@ -3168,11 +3159,7 @@ fn robustness_review_screenshots_at_review_sizes() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         wait_for_project_open(&mut h, &project_a, Duration::from_secs(30));
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
         let _doc = robust_open_item(&mut h, "sword");
         h.paint();
@@ -3254,11 +3241,7 @@ fn robustness_long_reference_caption_fits_field_width() {
         wait_for_project_open(&mut h, &project_dir, Duration::from_secs(30));
         let doc = robust_open_item(&mut h, "long_ref_item");
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
         h.paint();
         let editor = h

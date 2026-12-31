@@ -2426,10 +2426,7 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
     // the warp and chest forms no longer fit; every field must be reachable by
     // scrolling.
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1100, 300)
-    };
+    h.ui().set_form_size(main_form, 1100, 300);
     h.paint();
     h.paint();
 
@@ -6483,11 +6480,7 @@ fn r2_mb_shot_fixture(
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(form, width as i32, height as i32);
     h.paint();
     Some((temp, hooks, h, project))
 }
@@ -6880,10 +6873,7 @@ fn perf_map_paint_drag_segment_on_largest_map() {
     };
     let _ = base_map;
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     h.paint();
     let project = h.app().open.as_ref().expect("open project").project.clone();
     let schema = project.map_schema().expect("maps schema").clone();
@@ -8795,10 +8785,7 @@ fn r2_mappaint_walkability_legend_fills_full_width_after_resize() {
     };
     let before = check_background(&mut h, "initial");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1000, 680)
-    };
+    h.ui().set_form_size(form, 1000, 680);
     h.paint();
     h.paint();
     let after = check_background(&mut h, "after resize");
@@ -8911,11 +8898,7 @@ fn r2_mappaint_review_screenshots_at_1024_and_1920() {
         set_startup_path_for_test(Some(project_dir.clone()));
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         while h.app().open.is_none() {
             assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
         }
@@ -10421,10 +10404,7 @@ fn perf_map_fill_hover_on_largest_map() {
     };
     let _ = base_map;
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     h.paint();
     let project = h.app().open.as_ref().expect("open").project.clone();
     let schema = project.map_schema().expect("maps schema").clone();
@@ -13602,10 +13582,7 @@ fn perf_map_warp_hover_under_8ms_on_halls_and_castle() {
     };
     let _ = base_map;
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     h.paint();
     for (map_id, fallback_key) in [(47u32, "castle_maze"), (136u32, "hall_of_pain")] {
         let project = h.app().open.as_ref().expect("open").project.clone();

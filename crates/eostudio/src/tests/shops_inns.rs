@@ -66,10 +66,7 @@ fn shop_craft_slot_cells_edit_add_pick_undo_save_and_snapshot() {
         "project load did not deliver a message"
     );
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(main_form, 1920, 1080);
     h.paint();
     let doc = DocKey::Record {
         table: "shops".to_owned(),
@@ -254,10 +251,7 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
     h.paint();
     h.paint();
@@ -392,11 +386,7 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
         );
     }
     let wide_form = wide.app().form;
-    {
-        let __r = wide.ui().form_rect(wide_form).unwrap_or_default();
-        wide.ui()
-            .set_form_bounds(wide_form, __r.x, __r.y, 1920, 1080)
-    };
+    wide.ui().set_form_size(wide_form, 1920, 1080);
     wide.paint();
     let wide_doc = m47_v1_open_record(&mut wide, "shops", &shop_key);
     wide.paint();

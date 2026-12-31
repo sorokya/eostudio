@@ -1417,7 +1417,7 @@ impl App {
                         status::set_message(ui, self.status, "File chosen");
                         self.add_import_paths(ui, &[PathBuf::from(path)]);
                     }
-                    bevel::FileDialogResult::Cancelled => {
+                    bevel::FileDialogResult::Canceled => {
                         status::set_message(ui, self.status, "File picker canceled");
                     }
                     bevel::FileDialogResult::Save { .. }

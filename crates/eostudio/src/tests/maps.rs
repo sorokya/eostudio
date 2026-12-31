@@ -1653,10 +1653,7 @@ fn perf_castle_maze_pan_1920() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(main_form, 1920, 1080);
     h.paint();
 
     let key = Key::new("castle_maze").expect("castle_maze key");

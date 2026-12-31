@@ -658,11 +658,8 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         wait_project(&mut h, &project_dir);
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32 - 4, height as i32 - 4)
-        };
+        h.ui()
+            .set_form_size(form, width as i32 - 4, height as i32 - 4);
         h.paint();
         let project_panel = h.app().project_panel;
         let git_panel = h.app().git_panel;
@@ -1208,11 +1205,8 @@ fn w3_docs_split_pinned_screenshots_and_layout_at_1024_and_1920() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         wait_project(&mut h, &project_dir);
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32 - 4, height as i32 - 4)
-        };
+        h.ui()
+            .set_form_size(form, width as i32 - 4, height as i32 - 4);
         h.paint();
         let doc1 = m47_v1_open_record(&mut h, "items", &keys[0]);
         let doc2 = m47_v1_open_record(&mut h, "items", &keys[1]);
@@ -1729,12 +1723,7 @@ fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
     let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
     let mut large = Harness::<App>::new(1600, 900).expect("a GPU adapter");
     let large_form = large.app().form;
-    {
-        let __r = large.ui().form_rect(large_form).unwrap_or_default();
-        large
-            .ui()
-            .set_form_bounds(large_form, __r.x, __r.y, 1600, 900)
-    };
+    large.ui().set_form_size(large_form, 1600, 900);
     wait_project(&mut large, &project_dir);
     let host = large.app().dock;
     let mut layout = large.ui()[host].layout();
@@ -1750,12 +1739,7 @@ fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
     let small_form = small.app().form;
-    {
-        let __r = small.ui().form_rect(small_form).unwrap_or_default();
-        small
-            .ui()
-            .set_form_bounds(small_form, __r.x, __r.y, 900, 700)
-    };
+    small.ui().set_form_size(small_form, 900, 700);
     wait_project(&mut small, &project_dir);
     small.paint();
     small.paint();
@@ -2052,10 +2036,7 @@ fn r7_tab_menu_with_pinned_tab_screenshot_at_1024() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     wait_project(&mut h, &project_dir);
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1020, 764)
-    };
+    h.ui().set_form_size(form, 1020, 764);
     h.paint();
     let keys = m47_v1_sorted_keys(&project, "items");
     assert!(keys.len() >= 3, "three items for tabs");

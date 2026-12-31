@@ -28,10 +28,7 @@ fn open_r2_project(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(form, width, height);
     h.paint();
     h.paint();
     Some((h, temp, hooks))
@@ -653,10 +650,7 @@ fn r2_records_attached_tabs_always_show_and_first_edit_creates_record() {
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     let doc = DocKey::Record {
         table: "npcs".to_owned(),
         key: npc_key.clone(),
@@ -1100,10 +1094,7 @@ fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
         return;
     };
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 600)
-    };
+    h.ui().set_form_size(form, 1024, 600);
     settle(&mut h);
     let project = h.app().open.as_ref().unwrap().project.clone();
     let item_key = project
@@ -2519,10 +2510,7 @@ fn open_r5_typing_pause_project(label: &str) -> Option<R5TypingPauseFixture> {
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     Some((h, temp, hooks, npc_key, other_npc, shop_key, quest_key))
 }
@@ -3124,10 +3112,7 @@ fn r2_records_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         settle(&mut h);
 
         // 1. Reference picker with a Create row for a typed missing shop name.

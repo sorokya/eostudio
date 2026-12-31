@@ -90,11 +90,7 @@ fn ux_open_width(width: u32, height: u32, suffix: &str) -> Option<UxApp> {
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     wait_open(&mut h);
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(main_form, width as i32, height as i32);
     h.paint();
     Some(UxApp {
         _temp: temp,
@@ -380,10 +376,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
                 ux_shot(h, &format!("map-empty-{suffix}"));
                 // Resize the window down and up with the map open to check layout.
                 let form = h.app().form;
-                {
-                    let __r = h.ui().form_rect(form).unwrap_or_default();
-                    h.ui().set_form_bounds(form, __r.x, __r.y, 900, 620)
-                };
+                h.ui().set_form_size(form, 900, 620);
                 h.paint();
                 h.paint();
                 let resized = ux_map_doc(h, &new_doc).viewport_size;
@@ -391,11 +384,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
                     resized.0 > 100 && resized.1 > 100,
                     "map viewport resizes with the window: {resized:?}"
                 );
-                {
-                    let __r = h.ui().form_rect(form).unwrap_or_default();
-                    h.ui()
-                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-                };
+                h.ui().set_form_size(form, width as i32, height as i32);
                 h.paint();
                 h.paint();
                 ux_shot(h, &format!("map-resized-{suffix}"));
@@ -588,11 +577,7 @@ fn ux_map_diff_shot(width: u32, height: u32, suffix: &str) {
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     wait_open(&mut h);
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(main_form, width as i32, height as i32);
     h.paint();
     let diff_doc = DocKey::GitDiff {
         path: format!("maps/{}.toml", map_key.as_str()),

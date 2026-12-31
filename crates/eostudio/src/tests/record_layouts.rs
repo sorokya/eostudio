@@ -956,17 +956,11 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         h.paint();
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 900, 700)
-    };
+    h.ui().set_form_size(main_form, 900, 700);
     h.paint();
     h.paint();
     let _ = u1_assert_skill_master_layout(&mut h, &master_doc, "900x700");
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1100, 720)
-    };
+    h.ui().set_form_size(main_form, 1100, 720);
     h.paint();
     h.paint();
 
@@ -1193,10 +1187,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         "project load did not deliver a message"
     );
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
     let project = h.app().open.as_ref().expect("open project").project.clone();
@@ -1777,12 +1768,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         );
     }
     let small_form = small.app().form;
-    {
-        let __r = small.ui().form_rect(small_form).unwrap_or_default();
-        small
-            .ui()
-            .set_form_bounds(small_form, __r.x, __r.y, 900, 700)
-    };
+    small.ui().set_form_size(small_form, 900, 700);
     small.paint();
     small.paint();
     small.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));

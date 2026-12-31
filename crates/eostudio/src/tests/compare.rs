@@ -913,10 +913,7 @@ fn r5_compare_only_in_column_fits_the_disambiguated_names_at_1024() {
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     maximize_main_form(&mut h);
     h.paint();
     h.send(Msg::Document(DocumentMsg::Open(compare_key(
@@ -966,11 +963,7 @@ fn r6_compare_screenshots_both_sizes() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         maximize_main_form(&mut h);
         h.paint();
         h.send(Msg::Document(DocumentMsg::Open(compare_key(

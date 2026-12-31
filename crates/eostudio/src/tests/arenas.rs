@@ -124,10 +124,7 @@ fn open_arena_fixture(label: &str, width: i32, height: i32) -> Option<ArenaFixtu
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(form, width, height);
     h.paint();
     h.paint();
     let doc = m47_v1_open_record(&mut h, "arenas", &arena_key);
@@ -674,10 +671,7 @@ fn choose_menu_item(h: &mut Harness<App>, needle: &str) {
 
 fn capture_arena_page(f: &mut ArenaFixture, key: &Key, width: i32, height: i32, name: &str) {
     let form = f.h.app().form;
-    {
-        let __r = f.h.ui().form_rect(form).unwrap_or_default();
-        f.h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    f.h.ui().set_form_size(form, width, height);
     let doc = DocKey::Record {
         table: "arenas".to_owned(),
         key: key.clone(),
@@ -748,10 +742,7 @@ fn set_scheme(f: &mut ArenaFixture, dark: bool) {
 
 fn capture_map_overlay(f: &mut ArenaFixture, width: i32, height: i32, name: &str) {
     let form = f.h.app().form;
-    {
-        let __r = f.h.ui().form_rect(form).unwrap_or_default();
-        f.h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    f.h.ui().set_form_size(form, width, height);
     let map_doc = DocKey::Map(f.map_key.clone());
     f.h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
     f.h.paint();

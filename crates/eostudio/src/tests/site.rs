@@ -1430,11 +1430,7 @@ fn open_demo_prepared(
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(form, width as i32, height as i32);
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
     h.paint();
@@ -2922,10 +2918,7 @@ fn capture_git_map_diff(out: &Path) {
     h.use_virtual_clock();
     wait_app_project(&mut h, &repo);
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1280, 768)
-    };
+    h.ui().set_form_size(form, 1280, 768);
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
     wait_git_ready(&mut h);
@@ -3501,10 +3494,7 @@ fn capture_gui_try(out: &Path) {
     h.use_virtual_clock();
     wait_app_project(&mut h, &project_dir);
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
     h.paint();

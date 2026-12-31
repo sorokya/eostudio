@@ -51,11 +51,7 @@ fn launch(dir: std::path::PathBuf, width: i32, height: i32) -> (TestHooks, Harne
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(main_form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(main_form, width, height);
     h.paint();
     h.paint();
     (hooks, h)
@@ -1218,11 +1214,7 @@ fn r12_tables_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(main_form, width, height);
         h.paint();
         h.paint();
         let prefix = format!("r12-tables-{label}-{width}x{height}");

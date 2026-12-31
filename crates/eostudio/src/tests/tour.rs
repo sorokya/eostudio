@@ -1992,11 +1992,8 @@ fn m47_v1_screenshot_tour() {
             );
         }
         let main_form = sh.app().form;
-        {
-            let __r = sh.ui().form_rect(main_form).unwrap_or_default();
-            sh.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        sh.ui()
+            .set_form_size(main_form, width as i32, height as i32);
         sh.paint();
         sh.paint();
         for (name, table, key, primary_tab) in &size_editors {
@@ -3742,11 +3739,7 @@ fn ux_audit_tour() {
         seed_tour_settings();
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(main_form, width as i32, height as i32);
         maximize_main_form(&mut h);
         assert_main_window_fills(&h, width, height);
         ux_tour_settle(&mut h);
@@ -3865,11 +3858,7 @@ fn ux_audit_tour() {
         }
         m11_wait_until(&mut h, "project load", |app| app.open.is_some());
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(main_form, width as i32, height as i32);
         ux_tour_settle(&mut h);
         let project = h.app().open.as_ref().expect("project open").project.clone();
 

@@ -42,11 +42,7 @@ fn load_fixture_sized<T>(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(form, width as i32, height as i32);
     h.paint();
     let has_link_prompt = h.widgets::<Button<Msg>>().into_iter().any(|button| {
         h.ui().form_of(button).is_some_and(|form| {

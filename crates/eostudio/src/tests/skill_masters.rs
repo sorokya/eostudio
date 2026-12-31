@@ -38,11 +38,8 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
             );
         }
         let main_form = sh.app().form;
-        {
-            let __r = sh.ui().form_rect(main_form).unwrap_or_default();
-            sh.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        sh.ui()
+            .set_form_size(main_form, width as i32, height as i32);
         sh.paint();
         let master_doc = m47_v1_open_record(&mut sh, "skill_masters", &master_key);
         sh.paint();
@@ -392,10 +389,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
 
     // 1. Skill master: requirements panel title, no spell row, inline help,
@@ -713,12 +707,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         );
     }
     let small_form = small.app().form;
-    {
-        let __r = small.ui().form_rect(small_form).unwrap_or_default();
-        small
-            .ui()
-            .set_form_bounds(small_form, __r.x, __r.y, 900, 700)
-    };
+    small.ui().set_form_size(small_form, 900, 700);
     small.paint();
     let small_doc = m47_v1_open_record(&mut small, "skill_masters", &master_key);
     if let Some(grid) = small
@@ -856,10 +845,7 @@ fn m48_d_skill_master_references_and_screenshots() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -945,12 +931,7 @@ fn m48_d_skill_master_references_and_screenshots() {
         );
     }
     let small_form = small.app().form;
-    {
-        let __r = small.ui().form_rect(small_form).unwrap_or_default();
-        small
-            .ui()
-            .set_form_bounds(small_form, __r.x, __r.y, 900, 700)
-    };
+    small.ui().set_form_size(small_form, 900, 700);
     small.paint();
     small.paint();
     let small_doc = open_master(&mut small);
@@ -1144,10 +1125,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
     let grid = w2_editor(&h, &doc)
@@ -1342,11 +1320,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         );
     }
     let wide_form = wide.app().form;
-    {
-        let __r = wide.ui().form_rect(wide_form).unwrap_or_default();
-        wide.ui()
-            .set_form_bounds(wide_form, __r.x, __r.y, 1920, 1080)
-    };
+    wide.ui().set_form_size(wide_form, 1920, 1080);
     let wide_doc = m47_v1_open_record(&mut wide, "skill_masters", &master_key);
     let wide_grid = w2_editor(&wide, &wide_doc)
         .grids
@@ -1475,10 +1449,7 @@ fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
             );
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         h.paint();
         let doc = m47_v1_open_record(&mut h, "skill_masters", &empty_key);
         if let Some(grid) = h
@@ -1656,10 +1627,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
             );
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         h.paint();
         let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
         let grid = w2_editor(&h, &doc)

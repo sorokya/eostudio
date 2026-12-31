@@ -1781,11 +1781,7 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
 
         // Goat, with a stroke and the frame strip visible.
@@ -3211,10 +3207,7 @@ fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
     );
     // A window resize also keeps the user's splitter height.
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1100, 680)
-    };
+    h.ui().set_form_size(form, 1100, 680);
     h.paint();
     assert_eq!(
         h.widget_rect(paint_doc(&h, &goat).frame_strip)
@@ -3234,10 +3227,7 @@ fn r3_paint_frame_strip_default_height_is_capped_at_one_third_of_editor() {
         return;
     };
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 430)
-    };
+    h.ui().set_form_size(form, 1024, 430);
     h.paint();
     let key = open_paint(&mut h, "gfx021", 7);
     h.paint();
@@ -3565,10 +3555,7 @@ fn r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas() {
         return;
     };
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     let dock = h.app().dock;
     let mut layout = h.ui()[dock].layout();
     layout.sizes.left = 250;
@@ -4968,10 +4955,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
         return;
     };
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
         .into_iter()
@@ -6640,10 +6624,7 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
         .next()
         .expect("an NPC entry");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     let key = open_paint(&mut h, "gfx021", entry.id);
     h.paint();
     h.paint();
@@ -6672,10 +6653,7 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
         "the Client View toolbar starts at the left, above the picture: {rect:?} in {panel:?}"
     );
     // In a narrow view only the icon remains.
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 760, 600)
-    };
+    h.ui().set_form_size(form, 760, 600);
     h.paint();
     h.paint();
     let button = h

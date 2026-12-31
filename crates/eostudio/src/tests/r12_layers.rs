@@ -3049,10 +3049,7 @@ fn r12_odd_old_layer_and_tile_values_survive_editor_edits() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(main_form, 1024, 768);
     h.paint();
     h.paint();
     let doc = DocKey::Schema("maps".to_owned());

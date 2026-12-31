@@ -35,11 +35,7 @@ fn launch(dir: std::path::PathBuf, width: i32, height: i32) -> (TestHooks, Harne
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(main_form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(main_form, width, height);
     h.paint();
     h.paint();
     (hooks, h)
@@ -903,10 +899,7 @@ fn m5_c2_screenshots() {
         );
     }
     let form = small.app().form;
-    {
-        let __r = small.ui().form_rect(form).unwrap_or_default();
-        small.ui().set_form_bounds(form, __r.x, __r.y, 900, 700)
-    };
+    small.ui().set_form_size(form, 900, 700);
     small.paint();
     small.paint();
     let small_schema_doc = open_schema(&mut small);

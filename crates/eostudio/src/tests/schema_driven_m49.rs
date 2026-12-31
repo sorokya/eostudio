@@ -82,10 +82,7 @@ fn m49_e_npc_combat_flag_drives_editor() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -114,10 +111,7 @@ fn m49_e_npc_combat_flag_drives_editor() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -303,10 +297,7 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -773,10 +764,7 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -1271,10 +1259,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
     let shop_key = m49h_key("shop_a");
@@ -1561,11 +1546,7 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
             );
         }
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(main_form, width as i32, height as i32);
         h.paint();
         h.paint();
         let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
@@ -1632,10 +1613,7 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -1729,10 +1707,7 @@ fn m49_j_preset_game_ranges_show_narrowed_label_and_problem_warning() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -1867,10 +1842,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 

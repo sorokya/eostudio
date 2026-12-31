@@ -126,7 +126,7 @@ impl App {
                         status::set_message(ui, self.status, "Folder chosen");
                         self.apply_folder_choice(ui, pick.target, path);
                     }
-                    FolderDialogResult::Cancelled => {
+                    FolderDialogResult::Canceled => {
                         status::set_message(ui, self.status, "Folder picker canceled");
                     }
                     FolderDialogResult::Failed { .. } => {}

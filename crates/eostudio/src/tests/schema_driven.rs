@@ -56,10 +56,7 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
         "project load did not deliver a message"
     );
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -356,12 +353,7 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
         );
     }
     let small_form = small.app().form;
-    {
-        let __r = small.ui().form_rect(small_form).unwrap_or_default();
-        small
-            .ui()
-            .set_form_bounds(small_form, __r.x, __r.y, 900, 700)
-    };
+    small.ui().set_form_size(small_form, 900, 700);
     small.paint();
     small.paint();
     let all_docs = [
@@ -498,10 +490,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         "project load did not deliver a message"
     );
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
     let project = h.app().open.as_ref().expect("open project").project.clone();

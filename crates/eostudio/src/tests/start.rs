@@ -1422,10 +1422,7 @@ fn welcome_page_1920_is_centered_top_aligned_and_content_sized() {
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1920, 1080).expect("GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     settle(&mut h);
     let layout = h.app().welcome_layout.clone().expect("welcome layout");
     let start = h.widget_rect(layout.panel_start).expect("start panel");
@@ -1629,11 +1626,7 @@ fn r5_start_pictures() {
                     let _ = h.wait_for_message(Duration::from_millis(50));
                 }
                 let form = h.app().form;
-                {
-                    let __r = h.ui().form_rect(form).unwrap_or_default();
-                    h.ui()
-                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-                };
+                h.ui().set_form_size(form, width as i32, height as i32);
                 settle(&mut h);
                 h.send(Msg::Start(StartMsg::Tick));
                 settle(&mut h);
@@ -1656,11 +1649,7 @@ fn r5_start_pictures() {
                 }
                 wait_open(&mut h);
                 let form = h.app().form;
-                {
-                    let __r = h.ui().form_rect(form).unwrap_or_default();
-                    h.ui()
-                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-                };
+                h.ui().set_form_size(form, width as i32, height as i32);
                 settle(&mut h);
                 save_app_screenshot(&mut h, &format!("r5-start-empty-{size}{font_suffix}.png"));
             }
@@ -1675,11 +1664,7 @@ fn r5_start_pictures() {
                     h.ui().set_font(large_font());
                 }
                 let form = h.app().form;
-                {
-                    let __r = h.ui().form_rect(form).unwrap_or_default();
-                    h.ui()
-                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-                };
+                h.ui().set_form_size(form, width as i32, height as i32);
                 settle(&mut h);
                 save_app_screenshot(
                     &mut h,
@@ -1717,11 +1702,7 @@ fn r5_start_pictures() {
                     h.ui().set_font(large_font());
                 }
                 let form = h.app().form;
-                {
-                    let __r = h.ui().form_rect(form).unwrap_or_default();
-                    h.ui()
-                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-                };
+                h.ui().set_form_size(form, width as i32, height as i32);
                 settle(&mut h);
                 save_app_screenshot(
                     &mut h,

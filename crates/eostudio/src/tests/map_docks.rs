@@ -1764,10 +1764,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     wait_project_open(&mut h);
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
@@ -2151,10 +2148,7 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
     wait_project_open(&mut h);
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     h.paint();
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
@@ -3075,10 +3069,7 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
-    };
+    h.ui().set_form_size(form, 1920, 1080);
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);

@@ -741,10 +741,7 @@ fn seeded_project_app(
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     settle_review(&mut h);
     (h, hooks)
 }
@@ -1072,10 +1069,7 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
         return;
     };
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     settle(&mut h);
     // Open an item editor and a quest graph so the refresh touches custom drawings.
     if let Some(key) = m47_v1_sorted_keys(&project, "items").first().cloned() {
@@ -1222,10 +1216,7 @@ fn r12_import_dialog_other_files_screenshots() {
         let (mut h, _temp, _hooks) =
             seeded_app(&format!("r12-import-dialog-{label}"), theme, scheme);
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui().set_form_bounds(main_form, __r.x, __r.y, 1024, 768)
-        };
+        h.ui().set_form_size(main_form, 1024, 768);
         settle(&mut h);
         h.send(Msg::Menu(MenuMsg::ImportProject));
         settle(&mut h);

@@ -817,11 +817,7 @@ fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes()
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
         h.paint();
         h.press_key(InputKey::Char('f'), command_modifiers());

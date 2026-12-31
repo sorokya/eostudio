@@ -1543,10 +1543,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
     h.paint();
     assert!(h.app().gfx_picker.is_none());
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 640, 480)
-    };
+    h.ui().set_form_size(main_form, 640, 480);
     h.paint();
     h.send(Msg::Gfx(GfxMsg::OpenPicker {
         doc: item_doc.clone(),
@@ -1573,11 +1570,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
         "grid shrinks to stay the flexible area: {small_list_height}"
     );
     let picker_width = picker_rect.width;
-    {
-        let __r = h.ui().form_rect(small_picker_form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(small_picker_form, __r.x, __r.y, picker_width, 340)
-    };
+    h.ui().set_form_size(small_picker_form, picker_width, 340);
     h.paint();
     g2_assert_picker_buttons_inside(&h);
     let resized_list_height = {
@@ -1592,10 +1585,7 @@ fn m46_g2_usage_records_links_and_screenshots() {
     );
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
     h.paint();
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1100, 720)
-    };
+    h.ui().set_form_size(main_form, 1100, 720);
     h.paint();
 }
 
@@ -2499,10 +2489,7 @@ fn r6_missing_graphics_library_screenshots_both_sizes() {
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         maximize_main_form(&mut h);
         h.paint();
         let problems_panel = h.app().problems_panel;

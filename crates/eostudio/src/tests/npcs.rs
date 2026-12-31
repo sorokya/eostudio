@@ -1716,10 +1716,7 @@ order = 999
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1400, 900)
-    };
+    h.ui().set_form_size(main_form, 1400, 900);
     h.paint();
     h.paint();
 

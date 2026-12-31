@@ -1877,7 +1877,7 @@ fn r4_libraries_file_dialogs_remember_last_import_and_export_folder_per_project(
         );
     }
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
-        bevel::FileDialogResult::Cancelled,
+        bevel::FileDialogResult::Canceled,
     )));
     h.paint();
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
@@ -1939,7 +1939,7 @@ fn r4_libraries_file_dialogs_remember_last_import_and_export_folder_per_project(
         );
     }
     h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
-        bevel::FileDialogResult::Cancelled,
+        bevel::FileDialogResult::Canceled,
     )));
     h.paint();
 
@@ -3291,10 +3291,7 @@ fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
 
     // Help names both keys in Keyboard and Mouse.
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     let help_button = h.app().help_button;
     h.click_widget(help_button);

@@ -1656,11 +1656,7 @@ fn start_app_sized(
     let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(main_form, width as i32, height as i32);
     wait_project(&mut h, project_dir);
     (hooks, h)
 }

@@ -31,10 +31,7 @@ fn open_project(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(form, width, height);
     settle(&mut h);
     Some((h, temp, hooks))
 }
@@ -1385,11 +1382,7 @@ fn gui_editor_review_screenshots() {
                 let _ = h.wait_for_message(Duration::from_millis(100));
             }
             let form = h.app().form;
-            {
-                let __r = h.ui().form_rect(form).unwrap_or_default();
-                h.ui()
-                    .set_form_bounds(form, __r.x, __r.y, *width as i32, *height as i32)
-            };
+            h.ui().set_form_size(form, *width as i32, *height as i32);
             match shot {
                 Shot::Screen(screen) => {
                     let doc = DocKey::GuiScreen((*screen).to_owned());
@@ -1486,10 +1479,7 @@ fn open_0329_project(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(form, width, height);
     settle(&mut h);
     Some((h, temp, hooks))
 }
@@ -4628,10 +4618,7 @@ fn r11_deleting_an_own_screen_in_use_lists_the_action_and_asks() {
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1280, 900)
-    };
+    h.ui().set_form_size(form, 1280, 900);
     settle(&mut h);
     h.send(Msg::Menu(MenuMsg::NewScreen));
     settle(&mut h);
@@ -5885,10 +5872,7 @@ fn r11_create_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, 1280, 900)
-        };
+        h.ui().set_form_size(form, 1280, 900);
         settle(&mut h);
 
         let create_any_size_window = |h: &mut Harness<App>,
@@ -6120,11 +6104,7 @@ fn r11_create_review_screenshots() {
                 let _ = h.wait_for_message(Duration::from_millis(100));
             }
             let form = h.app().form;
-            {
-                let __r = h.ui().form_rect(form).unwrap_or_default();
-                h.ui()
-                    .set_form_bounds(form, __r.x, __r.y, *width as i32, *height as i32)
-            };
+            h.ui().set_form_size(form, *width as i32, *height as i32);
             match subject {
                 "showcase-window" => {
                     let doc = DocKey::GuiScreen("showcase-window".to_owned());
@@ -6255,11 +6235,7 @@ fn r12_dialogs_theme_swatch_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.send(Msg::Document(DocumentMsg::Open(DocKey::GuiTheme)));
         settle(&mut h);
         h.send(Msg::Gui(GuiMsg::ThemeSelectColor(0)));

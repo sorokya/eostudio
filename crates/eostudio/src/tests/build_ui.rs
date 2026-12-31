@@ -1315,10 +1315,7 @@ fn project_setup_dialog_screenshots() {
         let _hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         h.paint();
         h.paint();
 
@@ -1444,7 +1441,7 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
             "folder picker opens from Options"
         );
         h.send(Msg::Work(WorkMsg::FolderDialogResult(
-            bevel::FolderDialogResult::Cancelled,
+            bevel::FolderDialogResult::Canceled,
         )));
         h.paint();
         assert!(h.app().folder_pick.is_none());
@@ -1629,11 +1626,7 @@ fn import_flow_screenshots_empty_mixed_and_conflicts_both_sizes() {
         let _hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(main_form, width as i32, height as i32);
         h.paint();
         h.paint();
 
@@ -1975,11 +1968,7 @@ fn ux_dialogs_screenshot_tour() {
         let _hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(main_form, width as i32, height as i32);
         h.paint();
         h.paint();
 
@@ -2802,11 +2791,7 @@ fn w3_dialogs_screenshot_tour() {
         let _hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(main_form, width as i32, height as i32);
         h.paint();
         h.paint();
         let shot = |h: &mut Harness<App>, name: &str| {
@@ -3378,11 +3363,7 @@ fn r6_build_result_status_links_and_summary_both_sizes() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         wait_for_open(&mut h);
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         maximize_main_form(&mut h);
         h.paint();
 

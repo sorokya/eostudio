@@ -1328,10 +1328,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
-    };
+    h.ui().set_form_size(main_form, 1600, 900);
     h.paint();
     h.paint();
 
@@ -1668,10 +1665,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
         );
     }
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 900, 700)
-    };
+    h.ui().set_form_size(main_form, 900, 700);
     h.paint();
     h.paint();
     let list = h.app().problems_list;
@@ -3666,10 +3660,7 @@ fn ux_shell_review_layouts_and_screenshots() {
         let hooks = TestHooks::set(Some(config.clone()), None);
         let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         h.paint();
         save_app_screenshot(&mut h, &format!("ux-shell-welcome-{width}.png"));
         assert!(h.app().welcome_panel.is_some());
@@ -3690,10 +3681,7 @@ fn ux_shell_review_layouts_and_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         h.paint();
         h.paint();
         save_app_screenshot(&mut h, &format!("ux-shell-empty-{width}.png"));
@@ -4071,10 +4059,7 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
     let _hooks = TestHooks::set(Some(config.clone()), None);
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     assert!(h.app().welcome_panel.is_some());
 
@@ -5743,11 +5728,7 @@ fn w4_search_and_problems_screenshots_both_sizes() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         w4_wait_project(&mut h);
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
         h.paint();
 
@@ -6541,11 +6522,7 @@ fn r2_find_review_screenshots_both_sizes() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         w4_wait_project(&mut h);
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
         h.paint();
 
@@ -6953,11 +6930,7 @@ fn save_badge_project_sized(
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(form, width as i32, height as i32);
     wait_for_open(&mut h, Duration::from_secs(30));
     Some((h, temp, hooks))
 }
@@ -7202,10 +7175,7 @@ fn a_question_mark_button_and_f1_open_the_keyboard_and_mouse_help() {
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     h.paint();
     let help_button = h.app().help_button;
@@ -7262,10 +7232,7 @@ fn r5_help_lists_every_quest_editor_key_and_fits_the_dialog() {
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     h.paint();
     let help_button = h.app().help_button;
     h.click_widget(help_button);
@@ -7421,11 +7388,7 @@ fn full_badge_project(
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(form, width as i32, height as i32);
     wait_for_open(&mut h, Duration::from_secs(60));
     Some((h, temp, hooks))
 }

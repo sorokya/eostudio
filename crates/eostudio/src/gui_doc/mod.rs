@@ -573,7 +573,7 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
             .with_grid(None)
             .snap(true)
             .guides(true)
-            .form_bounds(640, 480)
+            .form_size(640, 480)
             .on_event(move |event| {
                 Msg::Gui(GuiMsg::Design {
                     doc: design_doc.clone(),
@@ -1246,7 +1246,7 @@ pub fn refresh_screen(
         let changed = doc.form_w != form_w || doc.form_h != form_h;
         doc.form_w = form_w;
         doc.form_h = form_h;
-        ui[doc.surface].set_form_bounds(form_w, form_h);
+        ui[doc.surface].set_form_size(form_w, form_h);
         if changed {
             doc.zoom_initialised = false;
             relayout = true;

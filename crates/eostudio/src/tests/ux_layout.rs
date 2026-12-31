@@ -38,10 +38,7 @@ fn open_project(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(form, width, height);
     settle(&mut h);
     Some((h, temp, hooks))
 }
@@ -92,10 +89,7 @@ fn capture_start_and_open_dialog(width: i32, height: i32) {
     let hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(form, width, height);
     settle(&mut h);
     shot(&mut h, &format!("{width}-start-page"));
     h.send(Msg::Menu(MenuMsg::OpenProject));
@@ -135,10 +129,7 @@ fn ux_layout_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         settle(&mut h);
         let project = h.app().open.as_ref().expect("project").project.clone();
 
@@ -755,10 +746,7 @@ fn ux_layout_open_project_empty_state_and_centered_start_page() {
         let hooks = TestHooks::set(Some(config), None);
         let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(form, width, height);
         settle(&mut h);
         h.send(Msg::View(crate::msg::ViewMsg::WelcomeResize {
             width: 0,
@@ -1433,10 +1421,7 @@ fn ux_layout_theme_screens_have_no_overlap_or_cut_captions() {
                 let _ = h.wait_for_message(Duration::from_millis(100));
             }
             let form = h.app().form;
-            {
-                let __r = h.ui().form_rect(form).unwrap_or_default();
-                h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-            };
+            h.ui().set_form_size(form, width, height);
             settle(&mut h);
             let prefix = format!("{theme} {scheme} {width}x{height}");
             audit_form_layout(&mut h, &format!("{prefix} start"), form, &mut failures);

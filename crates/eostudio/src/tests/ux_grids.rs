@@ -97,11 +97,7 @@ fn open_drops_grid_at(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui()
-            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-    };
+    h.ui().set_form_size(form, width as i32, height as i32);
     maximize_main_form(&mut h);
     let project = h.app().open.as_ref().unwrap().project.clone();
     let key = npc_with_drops(&project).expect("npc with drops");
@@ -1758,10 +1754,7 @@ fn ux_grids_paste_dialog_fits_screen_buttons_and_long_issue_list() {
         return;
     };
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
-    };
+    h.ui().set_form_size(form, 1024, 768);
     settle(&mut h);
     let grid = shop.grid;
     let clipboard = (0..300)

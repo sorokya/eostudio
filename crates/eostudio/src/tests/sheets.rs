@@ -795,11 +795,7 @@ fn fb5_sheetwords_screenshots_npc_character_effect_and_kinds_both_sizes() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
 
         for (file, id, name, select_caption) in &shots {
@@ -936,11 +932,7 @@ fn fb5_sheets_palette_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
         h.press_key(InputKey::Char('p'), command_modifiers());
         h.paint();

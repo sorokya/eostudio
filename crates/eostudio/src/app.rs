@@ -2699,7 +2699,7 @@ impl App {
                     {
                         ui.focus(ok);
                     }
-                } else if matches!(result, bevel::FileDialogResult::Cancelled) {
+                } else if matches!(result, bevel::FileDialogResult::Canceled) {
                     status::set_message(ui, self.status, "File picker canceled");
                 }
             }
@@ -6253,7 +6253,7 @@ impl App {
             let centre_groups: Vec<_> = current
                 .groups
                 .iter()
-                .filter(|group| group.side == DockSide::Centre)
+                .filter(|group| group.side == DockSide::Center)
                 .cloned()
                 .collect();
             let ids: std::collections::BTreeSet<String> =
@@ -6262,7 +6262,7 @@ impl App {
                 .panels
                 .retain(|panel| !panel.document || !ids.contains(&panel.id));
             layout.panels.extend(documents);
-            layout.groups.retain(|group| group.side != DockSide::Centre);
+            layout.groups.retain(|group| group.side != DockSide::Center);
             layout.groups.extend(centre_groups);
         }
         ui.apply_dock_layout(self.dock, &layout);
@@ -12166,7 +12166,7 @@ impl App {
         };
         let mut weights = [1, 1];
         for group in &layout.groups {
-            if group.side == DockSide::Centre {
+            if group.side == DockSide::Center {
                 let index = group.group as usize;
                 if index < 2 {
                     weights[index] = group.weight.max(1);
@@ -12238,7 +12238,7 @@ impl App {
         for panel in &mut layout.panels {
             if let Some((group, order, active)) = placements.get(&panel.id).copied() {
                 panel.document = true;
-                panel.side = DockSide::Centre;
+                panel.side = DockSide::Center;
                 panel.closed = false;
                 panel.active = active;
                 panel.group = group;
@@ -12250,10 +12250,10 @@ impl App {
                 });
             }
         }
-        layout.groups.retain(|group| group.side != DockSide::Centre);
+        layout.groups.retain(|group| group.side != DockSide::Center);
         for (group, weight) in weights.iter().enumerate() {
             layout.groups.push(DockGroupLayout {
-                side: DockSide::Centre,
+                side: DockSide::Center,
                 group: group as u32,
                 weight: *weight,
                 active: group == active_group,

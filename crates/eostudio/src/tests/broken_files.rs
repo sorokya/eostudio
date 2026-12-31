@@ -447,11 +447,7 @@ fn r2_recovery_review_screenshots() {
         let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
         let mut h = Harness::<App>::new(width, height).expect("GPU adapter");
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         wait_until(&mut h, "open", |app| app.open.is_some());
         h.paint();
         let tree = h.app().project_tree;
@@ -478,11 +474,7 @@ fn r2_recovery_review_screenshots() {
         let hooks2 = TestHooks::set(Some(config2), Some(bad_project));
         let mut h2 = Harness::<App>::new(width, height).expect("GPU adapter");
         let form = h2.app().form;
-        {
-            let __r = h2.ui().form_rect(form).unwrap_or_default();
-            h2.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h2.ui().set_form_size(form, width as i32, height as i32);
         wait_until(&mut h2, "open error", |app| app.open_error_form.is_some());
         h2.paint();
         save_app_screenshot(
@@ -502,11 +494,7 @@ fn r2_recovery_review_screenshots() {
         let hooks3 = TestHooks::set(Some(config3.clone()), Some(project3.clone()));
         let mut h3 = Harness::<App>::new(width, height).expect("GPU adapter");
         let form = h3.app().form;
-        {
-            let __r = h3.ui().form_rect(form).unwrap_or_default();
-            h3.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h3.ui().set_form_size(form, width as i32, height as i32);
         wait_until(&mut h3, "open", |app| app.open.is_some());
         let doc = DocKey::Record {
             table: "items".to_owned(),
@@ -529,11 +517,7 @@ fn r2_recovery_review_screenshots() {
         let hooks4 = TestHooks::set(Some(config3), Some(project3));
         let mut h4 = Harness::<App>::new(width, height).expect("GPU adapter");
         let form = h4.app().form;
-        {
-            let __r = h4.ui().form_rect(form).unwrap_or_default();
-            h4.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h4.ui().set_form_size(form, width as i32, height as i32);
         wait_until(&mut h4, "open restore offer", |app| app.open.is_some());
         h4.paint();
         // The project_opened dialog is shown synchronously after open.

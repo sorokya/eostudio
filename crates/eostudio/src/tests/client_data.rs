@@ -262,10 +262,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
     save_app_screenshot(&mut h, "m6-a2-edf-grid.png");
 
     let main_form = h.app().form;
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1500, 720)
-    };
+    h.ui().set_form_size(main_form, 1500, 720);
     h.paint();
     h.paint();
     let wide_text = text_column(&mut h);
@@ -282,10 +279,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         wide_text >= wide_grid - 58 - 24,
         "Text column ({wide_text}) fills the wider grid ({wide_grid})"
     );
-    {
-        let __r = h.ui().form_rect(main_form).unwrap_or_default();
-        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1100, 720)
-    };
+    h.ui().set_form_size(main_form, 1100, 720);
     h.paint();
     h.paint();
 
@@ -2003,11 +1997,7 @@ fn fb5_client_string_screenshots() {
             return;
         };
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(main_form, width as i32, height as i32);
         h.paint();
         h.paint();
 
@@ -3279,11 +3269,7 @@ fn r2_content_text_and_sheet_editor_screenshots() {
             return;
         };
         let form = h.app().form;
-        {
-            let __r = h.ui().form_rect(form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
-        };
+        h.ui().set_form_size(form, width as i32, height as i32);
         h.paint();
         h.paint();
         for (doc, name) in [
@@ -5148,11 +5134,7 @@ fn r4_help_review_source_fills_height_and_width_left_by_preview() {
             return;
         };
         let main_form = h.app().form;
-        {
-            let __r = h.ui().form_rect(main_form).unwrap_or_default();
-            h.ui()
-                .set_form_bounds(main_form, __r.x, __r.y, width, height)
-        };
+        h.ui().set_form_size(main_form, width, height);
         h.paint();
         let doc = DocKey::Text("help/index.txt".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));

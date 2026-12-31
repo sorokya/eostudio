@@ -2744,10 +2744,7 @@ pub(super) fn open_review_project(
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    {
-        let __r = h.ui().form_rect(form).unwrap_or_default();
-        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
-    };
+    h.ui().set_form_size(form, width, height);
     maximize_main_form(&mut h);
     h.paint();
     h.paint();
