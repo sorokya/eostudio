@@ -417,7 +417,7 @@ pub(crate) struct GridBinding {
     pub summary: Option<Handle<Label>>,
     /// Last view-only simulation run for a drop grid.
     pub simulated: RefCell<Option<SimulatedDrops>>,
-    /// Kept invalid cell input (typed text and reason) until corrected or cancelled.
+    /// Kept invalid cell input (typed text and reason) until corrected or canceled.
     pub errors: RefCell<BTreeMap<(usize, usize), CellError>>,
 }
 

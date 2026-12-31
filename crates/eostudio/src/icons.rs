@@ -2356,7 +2356,6 @@ fn kept_on_dark(icon: Icon) -> bool {
             | Icon::HelpPages
             | Icon::Schemas
             | Icon::Formulas
-            | Icon::Arena
             | Icon::Default
     )
 }

@@ -1,9 +1,10 @@
 use eostudio_core::edit::new_project_map;
 use eostudio_core::keys::Key;
-use eostudio_core::project::Project;
-use eostudio_core::record::Value;
+use eostudio_core::project::{Fs, MemoryFs, Project};
+use eostudio_core::record::{RefValue, Value};
 use eostudio_formats::arenas::{self, ArenaSpec, Place};
-use eostudio_formats::{eoserv, vanilla};
+use eostudio_formats::codec::{Header, encode};
+use eostudio_formats::{eoserv, reoserv, vanilla};
 
 fn add_map(project: &mut Project, key: &str, name: &str, id: u32, width: i32, height: i32) -> Key {
     let key = Key::new(key).expect("map key");
@@ -572,4 +573,419 @@ fn reoserv_export_reimports_to_the_same_project_content() {
     add_map(&mut second, "pvp_main_arena", "PvP Main Arena", 46, 40, 50);
     eostudio_formats::reoserv::import(&exported.files, &mut second).expect("reimport");
     assert_eq!(project.tables, second.tables);
+}
+
+fn empty_eaf_bytes(project: &Project) -> Vec<u8> {
+    let schema = project.schema("arenas").expect("arenas schema");
+    encode(
+        schema,
+        "vanilla",
+        &Header {
+            magic: Some("EAF".into()),
+            checksums: vec![0, 0],
+            record_count: None,
+            version: Some(1),
+        },
+        &[],
+    )
+    .expect("encode empty EAF")
+}
+
+fn add_arena_record(project: &mut Project, key: &str, spec: &ArenaSpec, map: Value) {
+    let schema = project.schema("arenas").expect("schema").clone();
+    let record = arenas::build_record(&schema, spec, map);
+    project.insert_record("arenas", Key::new(key).expect("key"), record);
+}
+
+#[test]
+fn eoserv_arenas_ini_is_written_only_for_arenas_or_an_imported_file() {
+    // A fresh project with no arenas must not overwrite an existing server's
+    // arenas.ini with an empty file.
+    let mut fresh = Project::from_preset("0.3.x", "Fresh").expect("preset");
+    let exported = eoserv::export(&mut fresh).expect("export");
+    assert!(
+        !exported.files.iter().any(|file| file.path == "arenas.ini"),
+        "no arena file for a project with no arenas"
+    );
+
+    // An imported empty file is kept in the output.
+    let mut imported = Project::from_preset("0.3.x", "Imported").expect("preset");
+    eoserv::import(
+        &[eoserv::EoservFile {
+            path: "arenas.ini".into(),
+            bytes: Vec::new(),
+        }],
+        &mut imported,
+    )
+    .expect("import empty arenas.ini");
+    assert!(imported.manifest.file_was_imported("arenas.ini"));
+    let exported = eoserv::export(&mut imported).expect("export imported");
+    let file = exported
+        .files
+        .iter()
+        .find(|file| file.path == "arenas.ini")
+        .expect("imported empty arenas.ini round-trips");
+    let text = String::from_utf8(file.bytes.clone()).expect("utf8");
+    assert!(
+        !text
+            .lines()
+            .any(|line| !line.starts_with('#') && line.contains('=')),
+        "no data lines: {text}"
+    );
+
+    // Removing the last arena keeps the file after it was imported.
+    let (mut project, _) = arena_project();
+    let files = eoserv::export(&mut project).expect("export one arena");
+    assert!(files.files.iter().any(|file| file.path == "arenas.ini"));
+    let mut reloaded = Project::from_preset("0.3.x", "Reloaded").expect("preset");
+    add_map(
+        &mut reloaded,
+        "pvp_main_arena",
+        "PvP Main Arena",
+        46,
+        40,
+        50,
+    );
+    eoserv::import(
+        &[eoserv::EoservFile {
+            path: "arenas.ini".into(),
+            bytes: files
+                .files
+                .iter()
+                .find(|file| file.path == "arenas.ini")
+                .expect("arenas.ini")
+                .bytes
+                .clone(),
+        }],
+        &mut reloaded,
+    )
+    .expect("import");
+    reloaded.tables.get_mut("arenas").expect("table").clear();
+    let exported = eoserv::export(&mut reloaded).expect("export after removal");
+    assert!(
+        exported.files.iter().any(|file| file.path == "arenas.ini"),
+        "the imported file stays after the last arena is removed"
+    );
+
+    // An arena that is disabled is still a project arena and keeps the file.
+    let mut disabled = Project::from_preset("0.3.x", "Disabled").expect("preset");
+    let map_key = add_map(
+        &mut disabled,
+        "pvp_main_arena",
+        "PvP Main Arena",
+        46,
+        40,
+        50,
+    );
+    add_arena_record(
+        &mut disabled,
+        "pvp_main_arena",
+        &ArenaSpec {
+            map_id: 46,
+            enabled: false,
+            time_ticks: 60 * 16,
+            fighters: 4,
+            places: Vec::new(),
+        },
+        Value::Ref(RefValue::Key(map_key)),
+    );
+    let exported = eoserv::export(&mut disabled).expect("export disabled");
+    let text = String::from_utf8(
+        exported
+            .files
+            .iter()
+            .find(|file| file.path == "arenas.ini")
+            .expect("disabled arena still writes arenas.ini")
+            .bytes
+            .clone(),
+    )
+    .expect("utf8");
+    assert!(text.contains("46.enabled = no"), "{text}");
+
+    // An arena left out of the target with a loss still counts.
+    let mut lost = Project::from_preset("0.3.x", "Lost").expect("preset");
+    add_arena_record(
+        &mut lost,
+        "arena_without_map",
+        &ArenaSpec {
+            map_id: 0,
+            enabled: true,
+            time_ticks: 60,
+            fighters: 1,
+            places: Vec::new(),
+        },
+        Value::Ref(RefValue::None),
+    );
+    let exported = eoserv::export(&mut lost).expect("export lost");
+    assert!(
+        exported
+            .losses
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "arena-no-map"),
+        "{}",
+        exported.losses.to_text()
+    );
+    let file = exported
+        .files
+        .iter()
+        .find(|file| file.path == "arenas.ini")
+        .expect("a dropped arena still writes the file");
+    assert!(
+        !String::from_utf8_lossy(&file.bytes)
+            .lines()
+            .any(|line| !line.starts_with('#') && line.contains('=')),
+        "no data lines"
+    );
+}
+
+#[test]
+fn reoserv_arenas_file_is_written_only_for_arenas_or_an_imported_file() {
+    let mut fresh = Project::from_preset("0.3.x", "Fresh").expect("preset");
+    let exported = reoserv::export(&mut fresh).expect("export");
+    assert!(
+        !exported
+            .files
+            .iter()
+            .any(|file| file.path == "config/Arenas.ron"),
+        "no arena file for a project with no arenas"
+    );
+
+    let mut imported = Project::from_preset("0.3.x", "Imported").expect("preset");
+    reoserv::import(
+        &[reoserv::ReoservFile {
+            path: "config/Arenas.ron".into(),
+            bytes: b"(\n  arenas: []\n)\n".to_vec(),
+        }],
+        &mut imported,
+    )
+    .expect("import empty Arenas.ron");
+    assert!(imported.manifest.file_was_imported("config/Arenas.ron"));
+    let exported = reoserv::export(&mut imported).expect("export imported");
+    let file = exported
+        .files
+        .iter()
+        .find(|file| file.path == "config/Arenas.ron")
+        .expect("imported empty Arenas.ron round-trips");
+    let text = String::from_utf8(file.bytes.clone()).expect("utf8");
+    assert!(text.contains("arenas: []"), "{text}");
+
+    // Removing the last arena keeps the file after it was imported.
+    let (mut project, _) = arena_project();
+    let files = reoserv::export(&mut project).expect("export one arena");
+    let mut reloaded = Project::from_preset("0.3.x", "Reloaded").expect("preset");
+    add_map(
+        &mut reloaded,
+        "pvp_main_arena",
+        "PvP Main Arena",
+        46,
+        40,
+        50,
+    );
+    reoserv::import(
+        &[reoserv::ReoservFile {
+            path: "config/Arenas.ron".into(),
+            bytes: files
+                .files
+                .iter()
+                .find(|file| file.path == "config/Arenas.ron")
+                .expect("Arenas.ron")
+                .bytes
+                .clone(),
+        }],
+        &mut reloaded,
+    )
+    .expect("import");
+    reloaded.tables.get_mut("arenas").expect("table").clear();
+    let exported = reoserv::export(&mut reloaded).expect("export after removal");
+    let file = exported
+        .files
+        .iter()
+        .find(|file| file.path == "config/Arenas.ron")
+        .expect("the imported file stays after the last arena is removed");
+    assert!(String::from_utf8_lossy(&file.bytes).contains("arenas: []"));
+
+    // A disabled arena (left out of REOSERV with a loss) still writes the file.
+    let mut disabled = Project::from_preset("0.3.x", "Disabled").expect("preset");
+    let map_key = add_map(
+        &mut disabled,
+        "pvp_main_arena",
+        "PvP Main Arena",
+        46,
+        40,
+        50,
+    );
+    add_arena_record(
+        &mut disabled,
+        "pvp_main_arena",
+        &ArenaSpec {
+            map_id: 46,
+            enabled: false,
+            time_ticks: 60 * 16,
+            fighters: 4,
+            places: Vec::new(),
+        },
+        Value::Ref(RefValue::Key(map_key)),
+    );
+    let exported = reoserv::export(&mut disabled).expect("export disabled");
+    assert!(
+        exported
+            .losses
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "disabled-arena-left-out"),
+        "{}",
+        exported.losses.to_text()
+    );
+    let file = exported
+        .files
+        .iter()
+        .find(|file| file.path == "config/Arenas.ron")
+        .expect("a disabled arena still writes the file");
+    assert!(String::from_utf8_lossy(&file.bytes).contains("arenas: []"));
+}
+
+#[test]
+fn vanilla_eaf_is_written_only_for_arenas_or_an_imported_file() {
+    let mut fresh = Project::from_preset("0.3.x", "Fresh").expect("preset");
+    let exported = vanilla::export(&mut fresh).expect("export");
+    assert!(
+        !exported.iter().any(|file| file.path == "pub/dta001.eaf"),
+        "no arena file for a project with no arenas"
+    );
+
+    // An empty imported EAF round-trips as an empty EAF.
+    let mut imported = Project::from_preset("0.3.x", "Imported").expect("preset");
+    let bytes = empty_eaf_bytes(&imported);
+    vanilla::import(
+        &[vanilla::VanillaFile {
+            path: "pub/dta001.eaf".into(),
+            bytes: bytes.clone(),
+        }],
+        &mut imported,
+    )
+    .expect("import empty EAF");
+    let exported = vanilla::export(&mut imported).expect("export imported");
+    let file = exported
+        .iter()
+        .find(|file| file.path == "pub/dta001.eaf")
+        .expect("imported empty EAF round-trips");
+    assert_eq!(file.bytes, bytes);
+
+    // Removing the last arena keeps the file after it was imported.
+    let (mut project, _) = arena_project();
+    let files = vanilla::export(&mut project).expect("export one arena");
+    let eaf = files
+        .iter()
+        .find(|file| file.path == "pub/dta001.eaf")
+        .expect("EAF")
+        .bytes
+        .clone();
+    let mut reloaded = Project::from_preset("0.3.x", "Reloaded").expect("preset");
+    add_map(
+        &mut reloaded,
+        "pvp_main_arena",
+        "PvP Main Arena",
+        46,
+        40,
+        50,
+    );
+    vanilla::import(
+        &[vanilla::VanillaFile {
+            path: "pub/dta001.eaf".into(),
+            bytes: eaf,
+        }],
+        &mut reloaded,
+    )
+    .expect("import");
+    reloaded.tables.get_mut("arenas").expect("table").clear();
+    let exported = vanilla::export(&mut reloaded).expect("export after removal");
+    assert!(
+        exported.iter().any(|file| file.path == "pub/dta001.eaf"),
+        "the imported file stays after the last arena is removed"
+    );
+
+    // A project with one (even disabled) arena writes the EAF.
+    let mut disabled = Project::from_preset("0.3.x", "Disabled").expect("preset");
+    let map_key = add_map(
+        &mut disabled,
+        "pvp_main_arena",
+        "PvP Main Arena",
+        46,
+        40,
+        50,
+    );
+    add_arena_record(
+        &mut disabled,
+        "pvp_main_arena",
+        &ArenaSpec {
+            map_id: 46,
+            enabled: false,
+            time_ticks: 60 * 16,
+            fighters: 4,
+            places: Vec::new(),
+        },
+        Value::Ref(RefValue::Key(map_key)),
+    );
+    let exported = vanilla::export(&mut disabled).expect("export disabled");
+    assert!(
+        exported.iter().any(|file| file.path == "pub/dta001.eaf"),
+        "a disabled arena still writes pub/dta001.eaf"
+    );
+}
+
+#[test]
+fn old_0_1_0_project_never_gets_an_empty_arena_file() {
+    let fs = MemoryFs::new();
+    let mut old = Project::from_preset("0.3.x", "Old Project").expect("preset");
+    // Release 0.1.0 had no arena table; an imported arena file lived only in
+    // the legacy passthrough folder.
+    old.schemas.shift_remove("arenas");
+    old.tables.shift_remove("arenas");
+    old.schema_files.shift_remove("arenas");
+    old.save(&fs, "old").expect("save old project");
+    for (path, bytes) in [
+        (
+            "old/passthrough/eoserv/arenas.ini",
+            b"46.enabled = yes\n".as_slice(),
+        ),
+        (
+            "old/passthrough/reoserv/config/Arenas.ron",
+            b"(\n  arenas: []\n)\n".as_slice(),
+        ),
+        ("old/passthrough/server/pub/dta001.eaf", b"EAF".as_slice()),
+        ("old/passthrough/server/marker.txt", b"marker".as_slice()),
+    ] {
+        fs.write(path, bytes).expect("write passthrough fixture");
+    }
+    let mut loaded = Project::load(&fs, "old").expect("0.1.0 project opens");
+    assert_eq!(loaded.tables["arenas"].len(), 0);
+    assert!(
+        !loaded.manifest.file_was_imported("arenas.ini")
+            && !loaded.manifest.file_was_imported("config/Arenas.ron"),
+        "a 0.1.0 manifest does not claim an arena file was imported"
+    );
+    let eoserv_export = eoserv::export(&mut loaded).expect("export eoserv");
+    assert!(
+        !eoserv_export
+            .files
+            .iter()
+            .any(|file| file.path == "arenas.ini"),
+        "an old project must not overwrite an EOSERV server's arenas.ini"
+    );
+    let reoserv_export = reoserv::export(&mut loaded).expect("export reoserv");
+    assert!(
+        !reoserv_export
+            .files
+            .iter()
+            .any(|file| file.path == "config/Arenas.ron"),
+        "an old project must not overwrite a REOSERV server's Arenas.ron"
+    );
+    let vanilla_export = vanilla::export(&mut loaded).expect("export vanilla");
+    assert!(
+        !vanilla_export
+            .iter()
+            .any(|file| file.path == "pub/dta001.eaf"),
+        "an old project must not overwrite an existing EAF with an empty one"
+    );
 }

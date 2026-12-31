@@ -439,6 +439,7 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
     {
         doc.selected_style = (!doc.style_keys.is_empty()).then_some(0);
     }
+    let border = ui.scheme().window_text;
     let mut color_images = ImageList::new(14, 14);
     let color_rows: Vec<ListItem> = data
         .theme
@@ -446,7 +447,7 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
         .iter()
         .map(|(key, hex)| {
             let uses = color_usage_targets(&data, key).len();
-            let index = color_images.push(swatch_image(hex_color(hex)));
+            let index = color_images.push(swatch_image(hex_color(hex), border));
             ListItem::new(prettify(key))
                 .subitem(hex.to_uppercase())
                 .subitem(if uses == 1 {
@@ -471,7 +472,10 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
             } else {
                 prettify(&style.color)
             };
-            let index = style_images.push(swatch_image(hex_color(&color_hex(&data, &style.color))));
+            let index = style_images.push(swatch_image(
+                hex_color(&color_hex(&data, &style.color)),
+                border,
+            ));
             ListItem::new(prettify(key))
                 .subitem(style.face.clone())
                 .subitem(style.size.to_string())
@@ -503,8 +507,8 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
     draw_theme_sample(ui, doc, &data, color_key.as_deref(), style_key.as_deref());
 }
 
-pub(crate) fn swatch_image(color: Color) -> Image {
-    Image::color_swatch(color, 14)
+pub(crate) fn swatch_image(color: Color, border: Color) -> Image {
+    Image::color_swatch(color, border, 14)
 }
 
 static SAMPLE_FONTS: OnceLock<(Option<Font>, Option<Font>)> = OnceLock::new();

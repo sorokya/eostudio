@@ -1874,7 +1874,7 @@ pub fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: ArenaMsg) {
             if arena.add_mode {
                 arena.add_mode = false;
                 arena.add_from = None;
-                status::set_message(ui, app.status, "Add Place cancelled");
+                status::set_message(ui, app.status, "Add Place canceled");
             } else {
                 arena.add_mode = true;
                 arena.add_from = None;
@@ -1927,7 +1927,7 @@ pub fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: ArenaMsg) {
             if arena.pick_row == Some(row) {
                 arena.pick_row = None;
                 arena.pick_from = None;
-                status::set_message(ui, app.status, "Pick cancelled");
+                status::set_message(ui, app.status, "Pick canceled");
             } else {
                 arena.pick_row = Some(row);
                 arena.pick_from = None;
@@ -1976,7 +1976,7 @@ pub fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: ArenaMsg) {
                         arena.drag_tile = None;
                         arena.hover_tile = None;
                         arena.pan = None;
-                        status::set_message(ui, app.status, "Cancelled");
+                        status::set_message(ui, app.status, "Canceled");
                         refresh_doc(app, ui, &doc);
                     }
                 }

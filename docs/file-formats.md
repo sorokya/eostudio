@@ -312,6 +312,7 @@ should not add up to more than 64,000.
 
 The original server has its five arenas in the program. The rebuilt server in eo-verity reads this
 file instead [if there is one](https://github.com/ExileStudios/eo-verity/blob/f781020f731387fd25d5b98a39f152e208ff060a/server/src/arenas/ArenaFile.h).
+Building writes it only when the project has arenas or the file was imported.
 
 | Field | Stored as | Meaning |
 |---|---|---|
@@ -341,7 +342,9 @@ server, with these differences:
 
 These are text files with one `key = value` on each line. Lines that start with `#` are comments.
 When you build, EO Studio writes the files anew, so comments in the imported files are not kept. The
-links lead to the files that come with etheos, with the full rules in their comments.
+links lead to the files that come with etheos, with the full rules in their comments. `arenas.ini` is
+written only when the project has at least one arena or the file was imported, so a project without
+arenas does not replace a server's arena file with an empty one.
 
 `Version = 2` at the top of `shops.ini`, `skills.ini` and `home.ini` means that the number of a shop,
 skill master or inn is the NPC's behavior id. With version 1, it is the NPC's own number.
@@ -371,7 +374,8 @@ Building for REOSERV writes a folder that you copy over your REOSERV folder:
 
 Each arena in `Arenas.ron` has a `map`, a `rate` (the time between rounds in seconds), a `block` (how many
 fighters a round waits for) and `spawns` with `from` and `to` tiles. EO Studio also imports
-`Arenas.local.ron` and the older `arenas.toml`. Building always writes a new `Arenas.ron`.
+`Arenas.local.ron` and the older `arenas.toml`. Building writes a new `Arenas.ron` only when the
+project has at least one arena (even if all are disabled and left out) or the file was imported.
 
 ## Maps
 

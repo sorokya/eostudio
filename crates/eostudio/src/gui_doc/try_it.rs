@@ -2324,9 +2324,9 @@ fn hair_color_names(project: &Project, data: &GuiData) -> Vec<String> {
         .collect()
 }
 
-fn hair_color_swatch(index: i64) -> Image {
+fn hair_color_swatch(index: i64, border: Color) -> Image {
     let rgb = HAIR_COLOR_RGB[index.clamp(0, 9) as usize];
-    crate::gui_doc::theme::swatch_image(Color::rgb(rgb))
+    crate::gui_doc::theme::swatch_image(Color::rgb(rgb), border)
 }
 
 fn skin_count(source: Option<&AppBitmapSource>) -> usize {
@@ -2336,7 +2336,7 @@ fn skin_count(source: Option<&AppBitmapSource>) -> usize {
         .clamp(1, 12) as usize
 }
 
-fn skin_swatch(source: Option<&AppBitmapSource>, skin: i64) -> Image {
+fn skin_swatch(source: Option<&AppBitmapSource>, skin: i64, border: Color) -> Image {
     let skin = skin.clamp(0, 11);
     let rgb = source
         .and_then(|source| source.pixels(BitmapRef::new(8, 101)))
@@ -2364,7 +2364,7 @@ fn skin_swatch(source: Option<&AppBitmapSource>, skin: i64) -> Image {
             })
         })
         .unwrap_or_else(|| SKIN_FALLBACK_RGB[skin as usize]);
-    crate::gui_doc::theme::swatch_image(Color::rgb(rgb))
+    crate::gui_doc::theme::swatch_image(Color::rgb(rgb), border)
 }
 
 fn contents_rows(
@@ -2390,6 +2390,7 @@ fn contents_rows(
             .image(record_picture_image(project, "items", key, source))
             .description(desc)
     };
+    let border = ui.scheme().window_text;
     let records = vec![
         row(
             ID_SHOP,
@@ -2453,7 +2454,7 @@ fn contents_rows(
             selection.look.hair_color.clamp(0, 9) as usize,
         )
         .id(ID_HAIR_COLOR)
-        .image(hair_color_swatch(selection.look.hair_color))
+        .image(hair_color_swatch(selection.look.hair_color, border))
         .description("The character's hair color on the map, paperdoll and first character."),
         PropertyRow::choice(
             "Skin",
@@ -2464,7 +2465,7 @@ fn contents_rows(
                 .clamp(0, skin_count(source).saturating_sub(1) as i64) as usize,
         )
         .id(ID_SKIN)
-        .image(skin_swatch(source, selection.look.skin))
+        .image(skin_swatch(source, selection.look.skin, border))
         .description("The character's skin tone on the map, paperdoll and first character."),
         item_row(
             ID_ARMOR,
@@ -2522,7 +2523,6 @@ fn contents_rows(
         "maps",
         "The real map drawn behind the game screen.",
     )];
-    let _ = ui;
     vec![
         PropertyRow::category("Records", records)
             .description("Project records whose names and data are shown in the game.")

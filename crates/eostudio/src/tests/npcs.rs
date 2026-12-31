@@ -518,7 +518,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         "changing a drop marks the NPC document dirty"
     );
 
-    // F2 opens the picker on the cell; cancelling returns focus to the grid; typing a
+    // F2 opens the picker on the cell; canceling returns focus to the grid; typing a
     // character opens it pre-filtered; Esc returns focus to the grid again.
     h.press_key(InputKey::F(2), Modifiers::NONE);
     assert!(

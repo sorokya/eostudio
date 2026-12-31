@@ -197,10 +197,16 @@ fn synthetic_all_builtin_exports_match_release_0_1_0_reference() {
         .save(&NativeFs, &project_dir.to_string_lossy())
         .expect("save synthetic project");
     let actual = export_all(&project_dir, &temp);
+    // Compared with the released 0.1.0 CLI on the same project:
+    // - vanilla, client and deep are byte-identical to 0.1.0 (same hashes).
+    // - EOSERV files are written fresh, so the six .ini files differ in
+    //   comments only; their sorted data lines match 0.1.0 exactly and every
+    //   other file is byte-identical. The project has no arenas, so
+    //   arenas.ini is no longer written (12 files, as in 0.1.0).
     let expected: BTreeMap<&str, (&str, usize)> = BTreeMap::from([
         ("vanilla", ("3131e5510f317b78", 11)),
         ("client", ("7dfe7303a9f2ef19", 4)),
-        ("eoserv", ("d8d75088563395bc", 12)),
+        ("eoserv", ("3639067b7348686d", 12)),
         ("deep", ("b2ece40ccc55b048", 11)),
     ]);
     assert_eq!(actual.len(), expected.len());
@@ -229,10 +235,21 @@ fn real_server_exports_match_release_0_1_0_reference() {
     ]);
     assert_success(&output, "import vanilla server data");
     let actual = export_all(&project_dir, &temp);
+    // Compared with the released 0.1.0 CLI on the same server data:
+    // - vanilla: 0.1.0 exported 337 files because its importer copied 10
+    //   unparsed passthrough files (7 maps, pub/dbb001.ebf, pub/dvf001.evf and
+    //   quests/tobeusedinhauntedhouse.txt2). The current importer only keeps
+    //   parsed data, so the export has 327 files; every remaining file is
+    //   byte-identical to 0.1.0.
+    // - client and deep are byte-identical to 0.1.0.
+    // - EOSERV: the six .ini files differ in comments only (written fresh by
+    //   design); their sorted data lines match 0.1.0 exactly and every other
+    //   file is byte-identical. The project has no arenas, so arenas.ini is no
+    //   longer written (328 files, matching 0.1.0).
     let expected: BTreeMap<&str, (&str, usize)> = BTreeMap::from([
-        ("vanilla", ("72de215413b05cd5", 337)),
+        ("vanilla", ("b1955758672a1289", 327)),
         ("client", ("a207c9d32f880216", 4)),
-        ("eoserv", ("58d22bbf37e6f53d", 328)),
+        ("eoserv", ("b07c227a0b5924f5", 328)),
         ("deep", ("7de76a72462bd23b", 327)),
     ]);
     assert_eq!(actual.len(), expected.len());

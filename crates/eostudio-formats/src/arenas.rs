@@ -34,6 +34,19 @@ pub const MAX_TICKS: i64 = EAF_MAX_SPAWN_TIME * TICKS_PER_EAF_SECOND;
 /// Largest number of places an arena file holds.
 pub const MAX_PLACES: usize = 252;
 
+/// Whether a format-owned arena file (`file` is its output path) should be
+/// written: the project has at least one arena (even if every one is disabled
+/// or dropped by the target), or that file was imported and must round-trip
+/// even when empty. Without this, a project with no arenas built into an
+/// existing server folder would overwrite its arena file with an empty one.
+pub fn should_write_file(project: &Project, file: &str) -> bool {
+    project
+        .tables
+        .get(TABLE)
+        .is_some_and(|records| !records.is_empty())
+        || project.manifest.file_was_imported(file)
+}
+
 /// One waiting tile and its arena tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {

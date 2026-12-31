@@ -100,7 +100,7 @@ pub enum BuildJobFail {
         /// The target whose validation failed, when it is one of several.
         failed: Option<String>,
     },
-    /// The user cancelled the export/build.
+    /// The user canceled the export/build.
     Cancelled,
     /// Any other build/export error.
     Error {

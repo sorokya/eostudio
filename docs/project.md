@@ -101,6 +101,13 @@ order = ["iron_sword", "wooden_sword"]
   from (`0.3.x` or `0.0.28`). From then on `schema/` is authoritative. The
   preset also determines the export game version; there is no
   separate `target_game_version` field.
+- `imported_files` is an optional sorted list of target files whose source file
+  was imported even though the target writes it fresh (for example
+  `"arenas.ini"` or `"config/Arenas.ron"`). Such a file stays in the build even
+  when empty or after the last arena is removed. Without arenas and without
+  this entry the arena files (`arenas.ini`, `config/Arenas.ron` and
+  `pub/dta001.eaf`) are not written, so a project built into an existing server
+  folder never replaces its arena file with an empty one.
 - `[targets]` holds the project's build/export targets, one
   `[targets.<name>]` table each (`name` is a lowercase key):
   ```toml

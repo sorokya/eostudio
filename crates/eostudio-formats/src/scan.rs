@@ -297,7 +297,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
         }
     }
 
-    fn cancelled(&mut self) -> bool {
+    fn canceled(&mut self) -> bool {
         if self.stopped() {
             return true;
         }
@@ -309,7 +309,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
     }
 
     fn scan_root(&mut self, root: &str) {
-        if self.cancelled() {
+        if self.canceled() {
             return;
         }
         let label = path_basename(root);
@@ -348,7 +348,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
     }
 
     fn scan_dir(&mut self, root: &str, dir: &str, prefix: &str, label: &str) {
-        if self.cancelled() {
+        if self.canceled() {
             return;
         }
         let mut entries = match self.fs.list_dir(dir) {
@@ -362,7 +362,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
         };
         entries.sort_by(|left, right| left.name.cmp(&right.name));
         for entry in entries {
-            if self.cancelled() {
+            if self.canceled() {
                 return;
             }
             let name = entry.name;
@@ -413,7 +413,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
         metadata: Option<FileMetadata>,
         label: &str,
     ) {
-        if self.cancelled() {
+        if self.canceled() {
             return;
         }
         self.result.all_paths.push(relative.to_owned());

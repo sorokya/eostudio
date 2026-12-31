@@ -438,7 +438,7 @@ fn import_arenas(
     project: &mut Project,
     report: &mut ReoservImportReport,
     policy: crate::ConflictPolicy,
-) -> Result<usize, ReoservError> {
+) -> Result<Option<usize>, ReoservError> {
     enum Chosen {
         Ron {
             path: String,
@@ -479,7 +479,7 @@ fn import_arenas(
     } else {
         None
     }) else {
-        return Ok(0);
+        return Ok(None);
     };
 
     let (source_path, specs) = match &chosen {
@@ -520,7 +520,7 @@ fn import_arenas(
         &source_path,
         &mut report.losses,
     );
-    Ok(count)
+    Ok(Some(count))
 }
 
 /// Checks a REOSERV arena config file (`Arenas.ron`, `Arenas.local.ron`,
@@ -637,8 +637,10 @@ pub(crate) fn import_with_policy_mode(
         let count = eoserv::quests::import(&quest_files, project, policy, &mut report.conflicts)?;
         report.counts.insert("quests".to_owned(), count);
     }
-    if !arena_files.is_empty() {
-        let count = import_arenas(&arena_files, project, &mut report, policy)?;
+    if !arena_files.is_empty()
+        && let Some(count) = import_arenas(&arena_files, project, &mut report, policy)?
+    {
+        project.manifest.mark_file_imported(arenas::REOSERV_FILE);
         report.counts.insert(arenas::TABLE.to_owned(), count);
     }
     project.mark_manifest_dirty();
@@ -883,10 +885,12 @@ pub fn export(project: &mut Project) -> Result<ReoservExport, ReoservError> {
             bytes,
         });
     }
-    out.push(ReoservFile {
-        path: arenas::REOSERV_FILE.to_owned(),
-        bytes: export_arenas(project, &mut losses),
-    });
+    if arenas::should_write_file(project, arenas::REOSERV_FILE) {
+        out.push(ReoservFile {
+            path: arenas::REOSERV_FILE.to_owned(),
+            bytes: export_arenas(project, &mut losses),
+        });
+    }
 
     out.sort_by(|left, right| left.path.cmp(&right.path));
     let mut seen = BTreeSet::new();

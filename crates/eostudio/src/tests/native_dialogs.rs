@@ -167,7 +167,7 @@ fn system_picker_carries_options_for_every_place() {
     late_cancel(&mut h, &fake, &mut clock);
     assert!(
         h.app().open_dialog,
-        "cancelling Browse keeps Open Project open"
+        "canceling Browse keeps Open Project open"
     );
     assert!(h.app().open_file_dialog.is_none());
     h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -411,7 +411,7 @@ fn unavailable_system_picker_falls_back_to_bevel_dialog() {
     assert!(h.app().open_file_dialog.is_none());
     assert!(
         h.app().open_dialog,
-        "cancelling Browse keeps Open Project open"
+        "canceling Browse keeps Open Project open"
     );
 }
 

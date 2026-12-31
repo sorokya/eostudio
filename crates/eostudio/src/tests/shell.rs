@@ -214,6 +214,7 @@ fn project_tree_expands_filters_and_opens_record() {
             "table:shops",
             "table:inns",
             "table:skill_masters",
+            "table:arenas",
             "table:maps",
             "table:quests",
             "table:graphics",
