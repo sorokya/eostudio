@@ -23,7 +23,7 @@ use eostudio_render::types::{BitmapRef, BitmapSource, CaptchaSheets, Rgba8};
 use serde_json::Value;
 
 const SANS_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
-const ARIAL_FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-arial-metric.bvf");
+const ARIAL_FONT: &[u8] = bevel_fonts::ARIAL_METRIC;
 
 fn parse_bool(value: Option<&Value>) -> bool {
     value.and_then(Value::as_bool).unwrap_or(false)

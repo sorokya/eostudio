@@ -20,6 +20,7 @@ eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf", optional = true }
 
 [dev-dependencies]
+bevel-fonts = { workspace = true, features = ["arial-metric"] }
 eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf" }
 eostudio-formats = { path = "../eostudio-formats" }

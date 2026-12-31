@@ -94,10 +94,10 @@ struct LastEdit {
     ch: char,
 }
 
-const MONO_FONT: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/bevel-mono.bvf");
+const MONO_FONT: &[u8] = bevel_fonts::MONO;
 /// WGL4 sans face for the graph hint: the Classic UI face is Windows-1252 only and lacks
 /// U+2212 MINUS SIGN, which the hint must show as a real character.
-const HINT_FONT: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/bevel-xp-sans.bvf");
+const HINT_FONT: &[u8] = bevel_fonts::XP_SANS;
 
 /// The completion item that opens the M5 coordinate picker for a coordinate argument.
 pub const PICK_ON_MAP_LABEL: &str = "Pick on Map\u{2026}";
