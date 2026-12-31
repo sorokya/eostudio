@@ -483,7 +483,7 @@ fn animated_ground_and_wall_frames_follow_clock_and_thresholds() {
 #[test]
 fn fill_tile_prefill_and_explicit_ground_zero_hole() {
     let mut map = empty_map(2, 0, 7);
-    // Explicit ground zero overwrites the fill tile and shows the clear colour.
+    // Explicit ground zero overwrites the fill tile and shows the clear color.
     set_tiles(&mut map, LAYER_GROUND, 0, &[(0, 0)]);
     let mut source = MemoryBitmapSource::new();
     source.insert(key(3, 107), solid(64, 32, [200, 0, 0, 255]));
@@ -2025,7 +2025,7 @@ fn old_odd_map_schema_values_draw_with_fallbacks_without_panicking() {
     let schema = Schema::parse("schema/maps.toml", &source, presets::TABLE_NAMES)
         .expect("odd old map schema loads");
     let style = crate::map::spec_style(&schema, 0);
-    assert_eq!(style.color, [140, 140, 140], "fallback colour");
+    assert_eq!(style.color, [140, 140, 140], "fallback color");
     assert_eq!(style.glyph, crate::map::SpecGlyph::Reserved);
     let bitmap = crate::map::spec_bitmap(&schema, 0);
     assert_eq!((bitmap.width, bitmap.height), (64, 32));

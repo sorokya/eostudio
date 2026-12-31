@@ -869,17 +869,24 @@ fn colors_and_text_styles_document_lists_usage_and_edits_with_undo() {
 }
 
 #[test]
-fn theme_swatches_are_plain_squares_with_a_contrasting_border() {
-    let black = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0x000000));
+fn theme_swatches_are_plain_squares_with_a_border_in_the_text_color() {
+    let dark_text = bevel::Color::rgb(0x000000);
+    let light_text = bevel::Color::rgb(0xe6e6e6);
+    let black = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0x000000), dark_text);
     assert_eq!((black.width(), black.height()), (14, 14));
-    assert_eq!(black.pixel(0, 0), bevel::Color::rgb(0xffffff));
+    assert_eq!(black.pixel(0, 0), dark_text);
     assert_eq!(black.pixel(1, 1), bevel::Color::rgb(0x000000));
     assert_eq!(black.pixel(12, 12), bevel::Color::rgb(0x000000));
-    let white = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0xffffff));
-    assert_eq!(white.pixel(0, 0), bevel::Color::rgb(0x000000));
+    let white = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0xffffff), dark_text);
+    assert_eq!(white.pixel(0, 0), dark_text);
     assert_eq!(white.pixel(1, 1), bevel::Color::rgb(0xffffff));
-    let near_background = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0x2a2a2a));
-    assert_eq!(near_background.pixel(0, 0), bevel::Color::rgb(0xffffff));
+    let red = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0xff0000), dark_text);
+    assert_eq!(red.pixel(0, 0), dark_text);
+    assert_eq!(red.pixel(1, 1), bevel::Color::rgb(0xff0000));
+    let near_background =
+        crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0x2a2a2a), light_text);
+    assert_eq!(near_background.pixel(0, 0), light_text);
+    assert_eq!(near_background.pixel(1, 1), bevel::Color::rgb(0x2a2a2a));
 }
 
 #[test]

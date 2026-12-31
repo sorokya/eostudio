@@ -289,7 +289,7 @@ impl SearchJob {
         }
     }
 
-    /// Whether the job has no more work (finished or cancelled).
+    /// Whether the job has no more work (finished or canceled).
     pub fn is_done(&self) -> bool {
         self.cancelled || self.tasks.is_empty()
     }
@@ -306,7 +306,7 @@ impl SearchJob {
     }
 
     /// Advances one task and returns its matches (`Some` even when empty).
-    /// Returns `None` when the job is done or cancelled.
+    /// Returns `None` when the job is done or canceled.
     pub fn step(&mut self, project: &Project) -> Option<Vec<SearchMatch>> {
         if self.cancelled {
             return None;

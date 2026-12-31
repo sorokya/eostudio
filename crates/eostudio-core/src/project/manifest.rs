@@ -5,7 +5,7 @@
 //! and one entry per exported binary pub file carrying the source header
 //! values and a content hash. See `docs/project.md`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -258,6 +258,11 @@ pub struct Manifest {
     pub gfx_names: BTreeMap<u32, String>,
     /// Per binary pub file source path (for example `pub/dat001.eif`).
     pub files: BTreeMap<String, BinaryFileMeta>,
+    /// Target-format files that were imported into the project even when the
+    /// target writes them freshly (for example `arenas.ini`). Keeping the
+    /// source path lets an empty imported file round-trip and stay in the
+    /// build after the last record is removed.
+    pub imported_files: BTreeSet<String>,
 }
 
 impl Manifest {
@@ -270,7 +275,19 @@ impl Manifest {
             targets: default_targets(),
             gfx_names: BTreeMap::new(),
             files: BTreeMap::new(),
+            imported_files: BTreeSet::new(),
         }
+    }
+
+    /// Marks a target-format file as imported, so an empty file is written
+    /// back for the format that owns it.
+    pub fn mark_file_imported(&mut self, path: impl Into<String>) {
+        self.imported_files.insert(path.into());
+    }
+
+    /// Whether `path` was imported into the project.
+    pub fn file_was_imported(&self, path: &str) -> bool {
+        self.imported_files.contains(path)
     }
 
     /// The project's export game version, derived from its schema preset
@@ -463,6 +480,7 @@ impl Manifest {
             targets,
             gfx_names,
             files,
+            imported_files: raw.imported_files,
         })
     }
 
@@ -480,6 +498,16 @@ impl Manifest {
         out.push_str("preset = ");
         emit_string(&mut out, &self.preset);
         out.push('\n');
+        if !self.imported_files.is_empty() {
+            out.push_str("imported_files = [");
+            for (index, path) in self.imported_files.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                emit_string(&mut out, path);
+            }
+            out.push_str("]\n");
+        }
         out.push('\n');
         out.push_str("[targets]\n");
         for (name, target) in &self.targets {
@@ -628,6 +656,8 @@ struct RawManifest {
     gfx: Option<RawGfx>,
     #[serde(default)]
     files: BTreeMap<String, RawFileMeta>,
+    #[serde(default)]
+    imported_files: BTreeSet<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -731,7 +761,12 @@ mod tests {
                 eof: None,
             },
         );
+        manifest.mark_file_imported("arenas.ini");
         let text = manifest.to_toml();
+        assert!(
+            text.contains("imported_files = [\"arenas.ini\"]\n"),
+            "{text}"
+        );
         assert!(text.contains("[targets]\n"), "{text}");
         assert!(text.contains("[targets.client]\n"), "{text}");
         assert!(text.contains("[targets.vanilla]\n"), "{text}");

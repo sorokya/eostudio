@@ -1238,7 +1238,7 @@ impl AppBitmapSource {
         self.invalidate_bitmap_in_cache(r);
     }
 
-    /// Removes the paint draft for one bitmap (cancelled or finished stroke).
+    /// Removes the paint draft for one bitmap (canceled or finished stroke).
     pub fn clear_draft_image(&self, gfx_file: &str, resource_id: u32) {
         let Some(number) = eostudio_core::gfx_lib::library_number(gfx_file) else {
             return;

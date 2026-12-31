@@ -237,8 +237,8 @@ fn build_outcomes(
         .collect()
 }
 
-/// Filesystem passed to the background build: refuses writes once cancelled
-/// and remembers what it overwrote so a cancelled export leaves no partial
+/// Filesystem passed to the background build: refuses writes once canceled
+/// and remembers what it overwrote so a canceled export leaves no partial
 /// output behind.
 struct JobFs {
     inner: NativeFs,
@@ -652,7 +652,7 @@ fn build_error_failure(
     }
 }
 
-/// Whether a finished background job was really cancelled. A late Cancel
+/// Whether a finished background job was really canceled. A late Cancel
 /// after the job already produced an Ok result must not discard the export
 /// (or delete output that replaced an earlier export).
 fn outcome_cancelled(result: &Result<BuildJobOk, BuildJobFail>) -> bool {

@@ -2123,7 +2123,7 @@ pub enum PreviewMsg {
         doc: DocKey,
         row: usize,
     },
-    /// The Preview Outfit dialog's piece picker was cancelled.
+    /// The Preview Outfit dialog's piece picker was canceled.
     ItemOutfitPickCancelled {
         doc: DocKey,
     },
@@ -2874,7 +2874,7 @@ pub enum EditorMsg {
         path: FieldPath,
         text: String,
     },
-    /// Esc cancelled an invalid field edit, restoring its stored value.
+    /// Esc canceled an invalid field edit, restoring its stored value.
     CancelField { doc: DocKey, path: FieldPath },
     /// A string edit changed value; `coalesce` merges a typing burst.
     Str {

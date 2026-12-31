@@ -2512,7 +2512,7 @@ fn read_import_source_with_limit(
             bail!("{}", eostudio_formats::scan::TOO_MANY_FILES_MESSAGE);
         }
         Some(eostudio_formats::scan::ImportScanStop::Cancelled) => {
-            bail!("the import folder scan was cancelled");
+            bail!("the import folder scan was canceled");
         }
         None => {}
     }

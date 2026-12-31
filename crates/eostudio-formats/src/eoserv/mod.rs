@@ -310,6 +310,11 @@ pub(crate) fn import_with_policy_mode(
             "arenas.ini" => arenas::import(&doc, project, &mut report, policy)?,
             _ => {}
         }
+        if *name == crate::arenas::EOSERV_FILE {
+            project
+                .manifest
+                .mark_file_imported(crate::arenas::EOSERV_FILE);
+        }
     }
 
     let quest_count = quests::import(&quest_files, project, policy, &mut report.conflicts)?;
@@ -495,6 +500,11 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
     out.extend(pubs::export(project, &ids, &mut losses)?);
 
     for name in EOSERV_INI_FILES {
+        if *name == crate::arenas::EOSERV_FILE
+            && !crate::arenas::should_write_file(project, crate::arenas::EOSERV_FILE)
+        {
+            continue;
+        }
         let bytes = match *name {
             "shops.ini" => shops::export(project, &ids, &mut losses)?,
             "skills.ini" => skills::export(project, &ids, &mut losses)?,

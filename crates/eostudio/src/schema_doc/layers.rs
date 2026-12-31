@@ -282,6 +282,7 @@ pub(crate) fn build(
     schema: Option<&Schema>,
     bitmaps: Option<&AppBitmapSource>,
 ) -> LayersState {
+    let button_text = ui.scheme().button_text;
     let list = ui.add(
         scroll,
         Grid::new()
@@ -806,7 +807,7 @@ pub(crate) fn build(
         Button::new("")
             .accessible_name("Marker color")
             .hint("Choose the map marker color")
-            .image(swatch_for_hex("#e0a030"))
+            .image(swatch_for_hex("#e0a030", button_text))
             .bounds(342, 98, 54, 21)
             .on_click(Msg::Schema(SchemaMsg::LayerColorPick {
                 doc: doc_key.clone(),
@@ -819,7 +820,7 @@ pub(crate) fn build(
         Button::new("")
             .accessible_name("Marker symbol")
             .hint("Choose the map marker symbol")
-            .image(swatch_for_hex("#e0a030"))
+            .image(swatch_for_hex("#e0a030", button_text))
             .bounds(500, 98, 68, 21)
             .on_click(Msg::Schema(SchemaMsg::LayerSymbolPick {
                 doc: doc_key.clone(),
@@ -1533,9 +1534,14 @@ fn refresh_objects(
         .marker_color
         .clone()
         .unwrap_or_else(|| "#e0a030".to_owned());
-    ui[state.obj_marker_color_btn].set_image(Some(swatch_for_hex(&color)));
+    let button_text = ui.scheme().button_text;
+    ui[state.obj_marker_color_btn].set_image(Some(swatch_for_hex(&color, button_text)));
     let glyph = entity_marker_symbol(layer);
-    ui[state.obj_marker_glyph_btn].set_image(Some(object_marker_image(&color, &glyph)));
+    ui[state.obj_marker_glyph_btn].set_image(Some(object_marker_image(
+        &color,
+        &glyph,
+        button_text,
+    )));
     if ui[state.obj_key_edit].text() != layer.key && !ui.has_focus(state.obj_key_edit) {
         ui[state.obj_key_edit].set_text(layer.key.clone());
     }
@@ -1688,8 +1694,9 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, schema: &Schema, _pr
         ]);
     }
     ui[state.tile_grid].set_cells(cells);
+    let window_text = ui.scheme().window_text;
     for (row, color) in colors.iter().enumerate() {
-        ui[state.tile_grid].set_cell_image(row, 2, Some(swatch_for_hex(color)));
+        ui[state.tile_grid].set_cell_image(row, 2, Some(swatch_for_hex(color, window_text)));
         ui[state.tile_grid].set_cell_hint(
             row,
             2,
@@ -2018,7 +2025,8 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, 
             }
         }
         LayerMsg::SymbolLetter { text } => {
-            let update = schemadoc_symbol_letter(app, doc_key, &text);
+            let border = ui.scheme().window_text;
+            let update = schemadoc_symbol_letter(app, doc_key, &text, border);
             if let Some((list, index, image)) = update {
                 ui[list].set_image(index, image);
             }
@@ -2033,13 +2041,14 @@ fn schemadoc_symbol_letter(
     app: &mut App,
     doc_key: &DocKey,
     text: &str,
+    border: Color,
 ) -> Option<(Handle<ListView<Msg>>, usize, Image)> {
     let dialog = schema_doc_mut(app, doc_key)
         .and_then(|state| state.layers.as_mut())
         .and_then(|layers| layers.symbol_dialog.as_mut())?;
     dialog.letter = text.to_owned();
     let image = if dialog.object_mode {
-        object_marker_image(&dialog.color, text)
+        object_marker_image(&dialog.color, text, border)
     } else {
         tile_symbol_image(&dialog.color, text)
     };
@@ -2154,6 +2163,7 @@ pub(crate) fn open_symbol_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocK
     };
     let width = 360;
     let height = if object_mode { 380 } else { 400 };
+    let border = ui.scheme().window_text;
     let doc = doc_key.clone();
     let mut form = ui
         .form()
@@ -2174,7 +2184,7 @@ pub(crate) fn open_symbol_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocK
     let mut items = Vec::new();
     for (key, label) in eostudio_render::map::BUILTIN_SYMBOLS {
         let image = if object_mode {
-            object_marker_image(&color, key)
+            object_marker_image(&color, key, border)
         } else {
             tile_symbol_image(&color, key)
         };
@@ -2182,7 +2192,7 @@ pub(crate) fn open_symbol_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocK
         items.push(ListItem::new(*label).image(index).hint(*key));
     }
     let letter_image = if object_mode {
-        object_marker_image(&color, &letter)
+        object_marker_image(&color, &letter, border)
     } else {
         tile_symbol_image(&color, &letter)
     };
@@ -2573,8 +2583,11 @@ fn color_hex(color: Color) -> String {
     format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
 }
 
-fn swatch_for_hex(text: &str) -> Image {
-    swatch_image(parse_color_hex(text).unwrap_or(Color::new(0x8a, 0x8f, 0x98, 255)))
+fn swatch_for_hex(text: &str, border: Color) -> Image {
+    swatch_image(
+        parse_color_hex(text).unwrap_or(Color::new(0x8a, 0x8f, 0x98, 255)),
+        border,
+    )
 }
 
 fn color_rgb(text: &str) -> [u8; 3] {
@@ -2591,8 +2604,9 @@ fn keyed_preview_image(mut bitmap: eostudio_render::Rgba8) -> Option<Image> {
     Image::from_rgba(bitmap.width, bitmap.height, bitmap.pixels).ok()
 }
 
-fn object_marker_image(color: &str, glyph: &str) -> Image {
-    crate::bitmap_source::entity_marker_image(color, glyph).unwrap_or_else(|| swatch_for_hex(color))
+fn object_marker_image(color: &str, glyph: &str, border: Color) -> Image {
+    crate::bitmap_source::entity_marker_image(color, glyph)
+        .unwrap_or_else(|| swatch_for_hex(color, border))
 }
 
 fn tile_symbol_image(color: &str, symbol: &str) -> Image {
@@ -3341,6 +3355,7 @@ fn tile_cell(
 // ---------------------------------------------------------------------------
 
 fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKind) {
+    let button_text = ui.scheme().button_text;
     let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
         return;
     };
@@ -3483,7 +3498,7 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
             Button::new("")
                 .accessible_name("Tile color")
                 .hint("Choose the tile marker color")
-                .image(swatch_for_hex(&color))
+                .image(swatch_for_hex(&color, button_text))
                 .bounds(120, 84, 60, 21)
                 .on_click(Msg::Schema(SchemaMsg::LayerColorPick {
                     doc: doc_key.clone(),
@@ -3573,7 +3588,8 @@ fn refresh_dialog(ui: &mut Ui<Msg>, dialog: &LayerDialog, schema: &Schema, proje
         }
     }
     if let Some(button) = dialog.color_btn {
-        ui[button].set_image(Some(swatch_for_hex(&dialog.color)));
+        let button_text = ui.scheme().button_text;
+        ui[button].set_image(Some(swatch_for_hex(&dialog.color, button_text)));
     }
     if let Some(button) = dialog.symbol_btn {
         ui[button].set_image(Some(tile_symbol_image(&dialog.color, &dialog.symbol)));

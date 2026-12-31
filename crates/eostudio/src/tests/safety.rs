@@ -55,6 +55,13 @@ fn dialog_text(h: &mut Harness<App>) -> String {
 
 fn empty_project(dir: &Path, targets: &[(&str, &str)]) {
     let mut project = Project::from_preset("0.3.x", "Safety Test").expect("preset");
+    let item_schema = project.schema("items").expect("items schema").clone();
+    let mut item = eostudio_core::record::default_record(&item_schema);
+    item.insert(
+        "name".into(),
+        eostudio_core::record::Value::Str("Safety Item".into()),
+    );
+    project.insert_record("items", Key::new("safety_item").expect("item key"), item);
     if !targets.is_empty() {
         let keep: BTreeSet<&str> = targets.iter().map(|(name, _)| *name).collect();
         project
@@ -172,9 +179,9 @@ fn build_outside_consent_is_remembered_and_changed_folder_asks_again() {
                 .iter()
                 .any(|line| line.contains("Built Vanilla Server:"))
     });
-    assert_eq!(
-        fs::read(outside.join("marker.txt")).expect("outside output"),
-        b"marker"
+    assert!(
+        outside.join("pub/dat001.eif").is_file(),
+        "the build wrote a real exported file"
     );
 
     let root = project.to_string_lossy().into_owned();
@@ -268,13 +275,13 @@ fn build_all_asks_once_for_all_outside_folders() {
                 >= 2
     });
     assert!(dialog_button(&mut h, "Build There").is_none());
-    assert_eq!(
-        fs::read(temp.path.join("outside-a/marker.txt")).expect("first output"),
-        b"marker"
+    assert!(
+        temp.path.join("outside-a/pub/dat001.eif").is_file(),
+        "the first build wrote a real exported file"
     );
-    assert_eq!(
-        fs::read(temp.path.join("outside-b/marker.txt")).expect("second output"),
-        b"marker"
+    assert!(
+        temp.path.join("outside-b/pub/dat001.eif").is_file(),
+        "the second build wrote a real exported file"
     );
     drop(h);
     drop(hooks);
@@ -327,9 +334,9 @@ fn choosing_outside_folder_in_build_targets_counts_as_consent() {
                 .iter()
                 .any(|line| line.contains("Built Vanilla Server:"))
     });
-    assert_eq!(
-        fs::read(output.join("marker.txt")).expect("output in chosen folder"),
-        b"marker"
+    assert!(
+        output.join("pub/dat001.eif").is_file(),
+        "the build wrote a real exported file into the chosen folder"
     );
     drop(h);
     drop(hooks);
@@ -667,7 +674,7 @@ fn build_targets_only_consents_to_changed_outside_targets() {
                 .iter()
                 .any(|line| line.contains("Built Vanilla Server:"))
     });
-    assert!(temp.path.join("outside-c/marker.txt").is_file());
+    assert!(temp.path.join("outside-c/pub/dat001.eif").is_file());
 
     h.send(Msg::Menu(MenuMsg::BuildTarget("second".to_owned())));
     h.paint();
