@@ -466,7 +466,9 @@ fn eoserv_copies_outside_pub_are_not_imported_and_pub_with_root_conflicts() {
             "{copy_path}: {out}"
         );
         assert!(
-            out.lines().any(|line| line == format!("  {copy_path}")),
+            // Windows and macOS put `PUB/old` into the existing `pub` folder.
+            out.lines()
+                .any(|line| line.eq_ignore_ascii_case(&format!("  {copy_path}"))),
             "{copy_path}: copy listed: {out}"
         );
         assert!(
@@ -693,7 +695,10 @@ fn import_with_no_recognized_data_writes_nothing_and_suggests_what_to_do() {
     assert_eq!(output.status.code(), Some(1));
     let message = stderr(&output);
     assert!(message.contains("Found EOSERV data in"), "{message}");
-    assert!(message.contains("etheos/data"), "{message}");
+    assert!(
+        message.replace('\\', "/").contains("etheos/data"),
+        "{message}"
+    );
     assert!(message.contains("import that folder instead"), "{message}");
     assert!(!project.exists());
 
@@ -711,7 +716,10 @@ fn import_with_no_recognized_data_writes_nothing_and_suggests_what_to_do() {
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     let message = stderr(&output);
     assert!(message.contains("Found EOSERV data in"), "{message}");
-    assert!(message.contains("eoserv-tree/data"), "{message}");
+    assert!(
+        message.replace('\\', "/").contains("eoserv-tree/data"),
+        "{message}"
+    );
     assert!(!project.exists());
 
     let deep_nested = temp.path.join("deep-tree");
@@ -727,7 +735,10 @@ fn import_with_no_recognized_data_writes_nothing_and_suggests_what_to_do() {
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     let message = stderr(&output);
     assert!(message.contains("Found Deep data in"), "{message}");
-    assert!(message.contains("deep-tree/data"), "{message}");
+    assert!(
+        message.replace('\\', "/").contains("deep-tree/data"),
+        "{message}"
+    );
     assert!(!project.exists());
 
     // Data of another format is suggested by name.

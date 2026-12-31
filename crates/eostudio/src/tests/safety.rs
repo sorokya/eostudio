@@ -100,6 +100,14 @@ fn open_app(temp: &TempDir, label: &str, project: &Path) -> (Harness<App>, TestH
     (h, hooks)
 }
 
+/// `name` inside `temp` the way the app shows it: with links and Windows short names
+/// (`RUNNER~1`) resolved, because the question names the real folder.
+fn shown_path(temp: &TempDir, name: &str) -> String {
+    let real = fs::canonicalize(&temp.path).expect("real temp folder");
+    let text = real.join(name).to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+}
+
 #[test]
 fn build_outside_cancel_writes_nothing() {
     let temp = TempDir::new("r12-outside-cancel");
@@ -155,20 +163,18 @@ fn build_outside_consent_is_remembered_and_changed_folder_asks_again() {
     h.send(Msg::Menu(MenuMsg::BuildTarget("vanilla".to_owned())));
     h.paint();
     let outside = temp.path.join("outside");
-    let outside_text = outside.to_string_lossy();
+    let outside_text = shown_path(&temp, "outside");
     let build_there = wait_for_button(&mut h, "Build There");
     let text = dialog_text(&mut h);
     assert!(
-        text.contains(&*outside_text)
+        text.contains(&outside_text)
             && text.contains("outside the project folder:")
             && text.contains("EO Studio asks once for each folder."),
         "question names the full folder and asks plainly:\n{text}"
     );
     let lines: Vec<&str> = text.lines().collect();
     assert!(
-        lines
-            .iter()
-            .any(|line| line.trim() == outside_text.as_ref()),
+        lines.iter().any(|line| line.trim() == outside_text),
         "the folder sits on its own line:\n{text}"
     );
     h.click_widget(build_there);
@@ -234,7 +240,7 @@ fn build_outside_consent_is_remembered_and_changed_folder_asks_again() {
     );
     let text = dialog_text(&mut h);
     assert!(
-        text.contains(&*temp.path.join("other").to_string_lossy()),
+        text.contains(&shown_path(&temp, "other")),
         "the new folder is shown:\n{text}"
     );
     let cancel = dialog_button(&mut h, "Cancel").expect("cancel");
@@ -260,8 +266,8 @@ fn build_all_asks_once_for_all_outside_folders() {
     let build_there = wait_for_button(&mut h, "Build There");
     let text = dialog_text(&mut h);
     assert!(
-        text.contains(&*temp.path.join("outside-a").to_string_lossy())
-            && text.contains(&*temp.path.join("outside-b").to_string_lossy()),
+        text.contains(&shown_path(&temp, "outside-a"))
+            && text.contains(&shown_path(&temp, "outside-b")),
         "the one question lists both folders:\n{text}"
     );
     h.click_widget(build_there);

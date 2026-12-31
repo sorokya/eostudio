@@ -158,10 +158,12 @@ fn build_refuses_output_outside_project_without_allow_outside() {
         None,
         "nothing may be written outside the project without consent"
     );
-    let outside = temp.path.join("outside");
-    let shown = outside.to_string_lossy();
+    // The message names the real folder: links and Windows short names are resolved.
+    let real = fs::canonicalize(&temp.path).expect("real temp folder");
+    let shown = real.join("outside").to_string_lossy().into_owned();
+    let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
     assert!(
-        stderr.contains(&*shown),
+        stderr.contains(shown),
         "error names the outside folder:\n{stderr}"
     );
     assert!(
