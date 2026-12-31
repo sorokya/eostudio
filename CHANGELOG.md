@@ -2,7 +2,7 @@
 
 The section of a version is copied onto its release page.
 
-## 0.2.0 - 2026-12-30
+## 0.2.0 - 2026-12-31
 
 You can now change everything about your server's data in the schema editor, including map layers and completely new kinds of records. Arenas have a page of their own. This version also fixes a security problem and two bugs that could damage or block a project, so please update.
 
@@ -27,6 +27,7 @@ You can now change everything about your server's data in the schema editor, inc
 - After adding a field to items, NPCs, spells or classes of an imported project, the project could no longer be built. Projects that already have this problem build again.
 - On Linux with Wayland, a dialog could disappear behind the main window, and the program seemed frozen. Dialogs now stay in front.
 - Dropdowns could not be changed with the mouse while an animation played, for example the target of an effect preview.
+- Line numbers in the quest editor could be one line off for a moment while scrolling with the keyboard.
 - New Project suggests your Documents folder.
 - Frame names and previews of equipment, NPCs and effects now match the game, and frames the game never draws are marked.
 - Tooltips and previews in lists appear next to the mouse pointer.
