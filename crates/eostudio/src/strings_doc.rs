@@ -592,7 +592,7 @@ fn translation_counts(doc: &StringsDoc) -> (usize, usize) {
 
 fn set_combo(ui: &mut Ui<Msg>, combo: Handle<ComboBox<Msg>>, items: &[String], selected: usize) {
     ui[combo].set_items(items.iter().cloned());
-    ui[combo].select(Some(selected));
+    ui[combo].set_selected(Some(selected));
 }
 
 fn visible_language_indices_for(
@@ -671,8 +671,8 @@ fn group_grid_columns(
 ) -> Vec<GridColumn> {
     let mut out = vec![
         GridColumn::new("No.")
-            .width(LINE_COL_WIDTH)
-            .alignment(Alignment::Right)
+            .with_width(LINE_COL_WIDTH)
+            .with_alignment(Alignment::Right)
             .read_only(),
     ];
     for index in languages {
@@ -680,10 +680,10 @@ fn group_grid_columns(
             continue;
         };
         if layout == StringGroupLayout::Pairs {
-            out.push(GridColumn::new(format!("{language} Title")).width(LANGUAGE_COL_WIDTH));
-            out.push(GridColumn::new(format!("{language} Message")).width(LANGUAGE_COL_WIDTH));
+            out.push(GridColumn::new(format!("{language} Title")).with_width(LANGUAGE_COL_WIDTH));
+            out.push(GridColumn::new(format!("{language} Message")).with_width(LANGUAGE_COL_WIDTH));
         } else {
-            out.push(GridColumn::new(language.clone()).width(LANGUAGE_COL_WIDTH));
+            out.push(GridColumn::new(language.clone()).with_width(LANGUAGE_COL_WIDTH));
         }
     }
     out
@@ -1106,9 +1106,9 @@ pub fn build_strings_document(
     let search = ui.add(
         toolbar,
         Edit::new("")
-            .placeholder("Filter\u{2026}")
-            .accessible_name("Filter")
-            .hint("Filter by text or line number")
+            .with_placeholder("Filter\u{2026}")
+            .with_accessible_name("Filter")
+            .with_hint("Filter by text or line number")
             .bounds(8, 7, 188, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -1129,7 +1129,7 @@ pub fn build_strings_document(
     );
     let button = |caption: &str, hint: &str, x: i32, width: i32, msg: StringsMsg| {
         Button::new(caption)
-            .hint(hint)
+            .with_hint(hint)
             .bounds(x, 6, width, 23)
             .on_click(Msg::Strings(msg))
     };
@@ -1335,8 +1335,8 @@ pub fn build_strings_document(
             page,
             Edit::new(initial_value)
                 .read_only(true)
-                .accessible_name("Credits check value")
-                .hint("Current value written to the game file when you export")
+                .with_accessible_name("Credits check value")
+                .with_hint("Current value written to the game file when you export")
                 .anchors(Anchors::LEFT | Anchors::TOP)
                 .bounds(20, 106, 360, 23),
         );
@@ -1345,7 +1345,7 @@ pub fn build_strings_document(
         let link = ui.add(
             page,
             LinkLabel::new(link_label)
-                .hint(format!("Open {source_title}"))
+                .with_hint(format!("Open {source_title}"))
                 .anchors(Anchors::LEFT | Anchors::TOP)
                 .bounds(20, 140, 180, 18)
                 .on_click(Msg::Document(DocumentMsg::Open(DocKey::Text(source_file)))),
@@ -1395,9 +1395,9 @@ pub fn build_strings_document(
     let source_combo = ui.add(
         detail_group,
         ComboBox::new()
-            .accessible_name("Source language")
+            .with_accessible_name("Source language")
             .style(ComboStyle::DropDownList)
-            .hint("Language shown on the source side")
+            .with_hint("Language shown on the source side")
             .bounds(56, 4, 130, 21)
             .visible(false)
             .on_change({
@@ -1420,9 +1420,9 @@ pub fn build_strings_document(
     let target_combo = ui.add(
         detail_group,
         ComboBox::new()
-            .accessible_name("Translation language")
+            .with_accessible_name("Translation language")
             .style(ComboStyle::DropDownList)
-            .hint("Language shown on the translation side")
+            .with_hint("Language shown on the translation side")
             .bounds(268, 4, 130, 21)
             .visible(false)
             .on_change({
@@ -1438,8 +1438,8 @@ pub fn build_strings_document(
     let untranslated_check = ui.add(
         detail_group,
         CheckBox::new("Untranslated (0)")
-            .accessible_name("Untranslated")
-            .hint("Show only rows with a missing translation")
+            .with_accessible_name("Untranslated")
+            .with_hint("Show only rows with a missing translation")
             .bounds(6, 30, 150, 18)
             .visible(false)
             .on_change({
@@ -1455,8 +1455,8 @@ pub fn build_strings_document(
     let all_languages_check = ui.add(
         detail_group,
         CheckBox::new("All Languages")
-            .accessible_name("All Languages")
-            .hint("Show every language column in the table")
+            .with_accessible_name("All Languages")
+            .with_hint("Show every language column in the table")
             .bounds(190, 30, 110, 18)
             .visible(false)
             .on_change({
@@ -1507,7 +1507,7 @@ pub fn build_strings_document(
     let source_title_editor = ui.add(
         detail_group,
         Edit::new("")
-            .accessible_name("Source title")
+            .with_accessible_name("Source title")
             .read_only(true)
             .tab_stop(false)
             .bounds(6, 30, 250, 22)
@@ -1516,11 +1516,11 @@ pub fn build_strings_document(
     let target_title_editor = ui.add(
         detail_group,
         Memo::new("")
-            .accessible_name("Translation title")
-            .hint("Dialog title in the translation language")
+            .with_accessible_name("Translation title")
+            .with_hint("Dialog title in the translation language")
             .word_wrap(false)
             .want_return(false)
-            .scroll_bars(ScrollBars::None)
+            .with_scroll_bars(ScrollBars::None)
             .tab_stop(true)
             .bounds(300, 30, 250, 22)
             .visible(false)
@@ -1552,21 +1552,21 @@ pub fn build_strings_document(
     let source_editor = ui.add(
         detail_group,
         Memo::new("")
-            .accessible_name("Source message")
+            .with_accessible_name("Source message")
             .read_only(true)
             .tab_stop(false)
             .word_wrap(true)
-            .scroll_bars(ScrollBars::Vertical)
+            .with_scroll_bars(ScrollBars::Vertical)
             .bounds(6, 54, 250, 118)
             .visible(false),
     );
     let detail_editor = ui.add(
         detail_group,
         Memo::new("")
-            .accessible_name("Translation text")
+            .with_accessible_name("Translation text")
             .word_wrap(true)
             .want_return(false)
-            .scroll_bars(ScrollBars::Vertical)
+            .with_scroll_bars(ScrollBars::Vertical)
             .bounds(8, 28, 400, 140)
             .on_key({
                 let doc = doc_key.clone();
@@ -1602,11 +1602,11 @@ pub fn build_strings_document(
             }),
     );
     let mut grid_builder = Grid::new()
-        .accessible_name("Client strings")
+        .with_accessible_name("Client strings")
         .align(Align::Client)
         .header(true)
         .indicator(false)
-        .row_height(GRID_ROW_HEIGHT)
+        .with_row_height(GRID_ROW_HEIGHT)
         .row_select(true)
         .row_resize(false)
         .visible(!is_derived)
@@ -1628,31 +1628,31 @@ pub fn build_strings_document(
             grid_builder = grid_builder
                 .column(
                     GridColumn::new("No.")
-                        .width(LINE_COL_WIDTH)
-                        .alignment(Alignment::Right)
+                        .with_width(LINE_COL_WIDTH)
+                        .with_alignment(Alignment::Right)
                         .read_only(),
                 )
-                .column(GridColumn::new("Word").width(520));
+                .column(GridColumn::new("Word").with_width(520));
         }
         StringsMode::Derived { .. } => {
             grid_builder = grid_builder
                 .column(
                     GridColumn::new("No.")
-                        .width(LINE_COL_WIDTH)
-                        .alignment(Alignment::Right)
+                        .with_width(LINE_COL_WIDTH)
+                        .with_alignment(Alignment::Right)
                         .read_only(),
                 )
-                .column(GridColumn::new("Text").width(520).read_only());
+                .column(GridColumn::new("Text").with_width(520).read_only());
         }
         StringsMode::Lines => {
             grid_builder = grid_builder
                 .column(
                     GridColumn::new("No.")
-                        .width(LINE_COL_WIDTH)
-                        .alignment(Alignment::Right)
+                        .with_width(LINE_COL_WIDTH)
+                        .with_alignment(Alignment::Right)
                         .read_only(),
                 )
-                .column(GridColumn::new("Text").width(520));
+                .column(GridColumn::new("Text").with_width(520));
         }
     }
     let grid = ui.add(
@@ -2142,9 +2142,9 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
             _ => col.min(column_count - 1),
         };
         let grid_col = grid_col.min(column_count.saturating_sub(1));
-        ui[doc.grid].select(Some((row, grid_col)));
+        ui[doc.grid].set_selected(Some((row, grid_col)));
     } else {
-        ui[doc.grid].select(None);
+        ui[doc.grid].set_selected(None);
     }
     update_strings_hint(ui, doc);
     refresh_detail(ui, doc);
@@ -2375,7 +2375,7 @@ pub fn focus_strings_cell(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, line: u
     doc.selected = Some(actual);
     doc.selected_col = col;
     if let Some(row) = doc.visible.iter().position(|index| *index == actual) {
-        ui[doc.grid].select(Some((row, grid_col)));
+        ui[doc.grid].set_selected(Some((row, grid_col)));
         ui[doc.grid].ensure_visible((row, grid_col));
         ui.focus(doc.grid);
     }
@@ -2636,7 +2636,7 @@ impl App {
                         let grid_col = clicked_grid_col
                             .or_else(|| grid_col_for_canonical(strings, strings.selected_col))
                             .unwrap_or(1);
-                        ui[strings.grid].select(Some((grid_row, grid_col)));
+                        ui[strings.grid].set_selected(Some((grid_row, grid_col)));
                     }
                     ui.focus(strings.grid);
                     clear_strings_error(ui, strings);
@@ -3241,7 +3241,7 @@ impl App {
                                 },
                         )
                         .unwrap_or(1);
-                        ui[strings.grid].select(Some((visible_row, grid_col)));
+                        ui[strings.grid].set_selected(Some((visible_row, grid_col)));
                         ui[strings.grid].ensure_visible((visible_row, grid_col));
                     }
                     refresh_strings_doc(ui, strings, &project);
@@ -3994,7 +3994,7 @@ impl App {
                     col
                 };
                 let grid_col = grid_col.min(columns.saturating_sub(1).max(1));
-                ui[strings.grid].select(Some((row, grid_col)));
+                ui[strings.grid].set_selected(Some((row, grid_col)));
                 ui[strings.grid].ensure_visible((row, grid_col));
                 ui.focus(strings.grid);
                 update_strings_hint(ui, strings);

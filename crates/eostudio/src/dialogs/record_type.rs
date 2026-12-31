@@ -260,8 +260,8 @@ pub fn show_new_record_type_dialog(
     );
     let name_edit = form.add(
         Edit::new("")
-            .accessible_name("Record type name")
-            .hint("Shown in the project tree, for example Pets")
+            .with_accessible_name("Record type name")
+            .with_hint("Shown in the project tree, for example Pets")
             .bounds(148, 10, 390, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewRecordTypeName(text))),
     );
@@ -272,8 +272,8 @@ pub fn show_new_record_type_dialog(
     );
     let singular_edit = form.add(
         Edit::new("")
-            .accessible_name("One of them")
-            .hint("Name of one record, for example Pet")
+            .with_accessible_name("One of them")
+            .with_hint("Name of one record, for example Pet")
             .bounds(148, 40, 220, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewRecordTypeSingular(text))),
     );
@@ -291,12 +291,12 @@ pub fn show_new_record_type_dialog(
         .to_owned();
     let icon_combo = form.add(
         ComboBox::new()
-            .accessible_name("Icon")
+            .with_accessible_name("Icon")
             .style(ComboStyle::DropDownList)
-            .hint("Picture shown in the project tree")
+            .with_hint("Picture shown in the project tree")
             .items(icons.iter().map(|name| icon_display_name(name)))
             .row_images(icon_images(&icons))
-            .selected(default_icon)
+            .with_selected(default_icon)
             .bounds(148, 70, 220, 21)
             .on_change(|row| Msg::Tree(TreeMsg::NewRecordTypeIcon(row.unwrap_or(0)))),
     );
@@ -316,11 +316,11 @@ pub fn show_new_record_type_dialog(
     }
     let start_combo = form.add(
         ComboBox::new()
-            .accessible_name("Start from")
+            .with_accessible_name("Start from")
             .style(ComboStyle::DropDownList)
-            .hint("Start with empty fields or copy the fields of an existing table")
+            .with_hint("Start with empty fields or copy the fields of an existing table")
             .items(start_names)
-            .selected(0)
+            .with_selected(0)
             .bounds(148, 100, 220, 21)
             .on_change(|row| Msg::Tree(TreeMsg::NewRecordTypeStart(row.unwrap_or(0)))),
     );
@@ -331,8 +331,8 @@ pub fn show_new_record_type_dialog(
     );
     let file_edit = form.add(
         Edit::new("")
-            .accessible_name("File name")
-            .hint("Project-relative file path, for example pub/pets001.epf")
+            .with_accessible_name("File name")
+            .with_hint("Project-relative file path, for example pub/pets001.epf")
             .bounds(148, 130, 390, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewRecordTypeFile(text))),
     );
@@ -348,7 +348,7 @@ pub fn show_new_record_type_dialog(
     {
         let check = form.add(
             CheckBox::new(title)
-                .accessible_name(title)
+                .with_accessible_name(title)
                 .checked(true)
                 .bounds(148 + index as i32 * 98, 164, 94, 17)
                 .on_change(move |on| Msg::Tree(TreeMsg::NewRecordTypeBuild(index, on))),
@@ -364,11 +364,11 @@ pub fn show_new_record_type_dialog(
     );
     let numbering_combo = form.add(
         ComboBox::new()
-            .accessible_name("Numbering")
+            .with_accessible_name("Numbering")
             .style(ComboStyle::DropDownList)
-            .hint("How records are numbered in the file")
+            .with_hint("How records are numbered in the file")
             .items(["By position in the file", "Number stored in each record"])
-            .selected(0)
+            .with_selected(0)
             .bounds(148, 194, 250, 21)
             .on_change(|row| Msg::Tree(TreeMsg::NewRecordTypeNumbering(row.unwrap_or(0)))),
     );

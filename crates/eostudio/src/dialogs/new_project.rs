@@ -60,8 +60,8 @@ pub fn show_new_project_dialog(
     form.add(Label::new("&Folder:").bounds(14, 52, 72, 14));
     let folder_edit = form.add(
         Edit::new(initial_folder)
-            .accessible_name("Folder")
-            .hint(initial_folder)
+            .with_accessible_name("Folder")
+            .with_hint(initial_folder)
             .bounds(90, 48, width - 90 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectFolder(text))),
     );
@@ -75,27 +75,27 @@ pub fn show_new_project_dialog(
     form.add(Label::new("&Name:").bounds(14, 84, 72, 14));
     let name_edit = form.add(
         Edit::new("")
-            .accessible_name("Name")
+            .with_accessible_name("Name")
             .bounds(90, 80, width - 90 - 14, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectName(text))),
     );
     form.add(Label::new("Game &Version:").bounds(14, 116, 80, 14));
     let preset_combo = form.add(
         ComboBox::new()
-            .accessible_name("Game version")
+            .with_accessible_name("Game version")
             .style(ComboStyle::DropDownList)
             .items(
                 presets
                     .iter()
                     .map(|preset| crate::display::game_version_label(preset)),
             )
-            .selected(preset_index)
+            .with_selected(preset_index)
             .bounds(90, 112, 240, 21)
             .on_change(|row| Msg::Work(WorkMsg::NewProjectPreset(row.unwrap_or(0)))),
     );
     let git_check = form.add(
         CheckBox::new("Track Changes with Git")
-            .hint("Creates a Git repository, so you can see and undo changes.")
+            .with_hint("Creates a Git repository, so you can see and undo changes.")
             .checked(true)
             .bounds(90, 144, 520, 17)
             .on_change(|checked| Msg::Work(WorkMsg::NewProjectGitInit(checked))),
@@ -129,7 +129,7 @@ pub fn show_new_project_dialog(
     }
     // Show the start of the folder path rather than its tail, and start on the
     // name (selected) when a folder is already filled in.
-    form.ui()[folder_edit].select(0, 0);
+    form.ui()[folder_edit].set_selection(0, 0);
     if initial_folder.trim().is_empty() {
         form.ui().focus(folder_edit);
     } else {
@@ -384,7 +384,7 @@ impl App {
             let detail = format!("Could not create project in {}: {error}", folder.display());
             self.log_output(ui, detail);
             status::set_message(ui, self.status, "New project failed");
-            ui.message_box(
+            ui.message_dialog(
                 self.form,
                 "Could not create the project folder.\n\nCheck that the folder is writable, then try again.",
                 "New Project",

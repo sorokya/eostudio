@@ -2348,7 +2348,7 @@ fn sync_client_toolbar(ui: &mut Ui<Msg>, doc: &mut GfxPaintDocument, project: &P
         if hint.len() > 80 {
             hint.truncate(80);
         }
-        if ui[doc.client_toolbar.layer].hint_text() != hint {
+        if ui[doc.client_toolbar.layer].hint() != hint {
             ui[doc.client_toolbar.layer].set_hint(hint);
         }
     }
@@ -2497,7 +2497,7 @@ fn update_paint_labels(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
         ui[doc.brush_label].set_visible(visible);
         ui[doc.brush_spin].set_visible(visible);
     }
-    if ui[doc.brush_spin].get_value() != i32::from(doc.brush_size) {
+    if ui[doc.brush_spin].value() != i32::from(doc.brush_size) {
         ui[doc.brush_spin].set_value(i32::from(doc.brush_size));
     }
 }
@@ -2540,11 +2540,11 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
         ui[body.show].set_checked(doc.body_show);
     }
     let strength = i32::from(doc.body_strength.clamp(10, 100));
-    if ui[body.strength].get_position() != strength {
+    if ui[body.strength].position() != strength {
         ui[body.strength].set_position(strength);
     }
     let hint = format!("Reference body strength {strength}%");
-    if ui[body.strength].hint_text() != hint {
+    if ui[body.strength].hint() != hint {
         ui[body.strength].set_hint(hint);
     }
     let percent = format!("{strength}%");
@@ -2553,15 +2553,15 @@ fn update_paint_buttons(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     }
     let rows = crate::gfx_preview::body_skins(&doc.bitmap_source).max(1) as usize;
     let skin_row = (doc.body_skin.max(0) as usize).min(rows.saturating_sub(1));
-    if ui[body.skin].selection() != Some(skin_row) {
-        ui[body.skin].select(Some(skin_row));
+    if ui[body.skin].selected() != Some(skin_row) {
+        ui[body.skin].set_selected(Some(skin_row));
     }
     let gender_row = match body_gender(doc, &doc.file) {
         Gender::Female => 0,
         Gender::Male => 1,
     };
-    if ui[body.gender].selection() != Some(gender_row) {
-        ui[body.gender].select(Some(gender_row));
+    if ui[body.gender].selected() != Some(gender_row) {
+        ui[body.gender].set_selected(Some(gender_row));
     }
     let len = doc.layers.len();
     ui[doc.buttons.layer_add].set_enabled(has_layer);
@@ -2612,7 +2612,7 @@ fn scroll_to_current_frame(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let hscroll = content_w > view.width - 4 - if vscroll { 17 } else { 0 };
     let visible_w = (view.width - 4 - if vscroll { 17 } else { 0 }).max(40);
     let visible_h = (view.height - 4 - if hscroll { 17 } else { 0 }).max(40);
-    let pos = ui[doc.frame_scroll].position();
+    let pos = ui[doc.frame_scroll].scroll_position();
     // Keep the column header (at the top) visible whenever the cell can be
     // shown without hiding it.
     let mut nx = pos.x;
@@ -2632,7 +2632,7 @@ fn scroll_to_current_frame(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
         ny = y;
     }
     if nx != pos.x || ny != pos.y {
-        ui[doc.frame_scroll].scroll_to(Point::new(nx.max(0), ny.max(0)));
+        ui[doc.frame_scroll].set_scroll_position(Point::new(nx.max(0), ny.max(0)));
     }
 }
 
@@ -2648,7 +2648,7 @@ fn scroll_to_current_layer(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
     let visual_row = len.saturating_sub(1 + doc.selected) as i32;
     let row_top = visual_row * LAYER_ROW;
     let row_bottom = row_top + LAYER_ROW;
-    let pos = ui[doc.layers_scroll].position();
+    let pos = ui[doc.layers_scroll].scroll_position();
     let mut y = pos.y;
     if row_top < pos.y {
         y = row_top;
@@ -2656,7 +2656,7 @@ fn scroll_to_current_layer(ui: &mut Ui<Msg>, doc: &GfxPaintDocument) {
         y = (row_bottom - visible_h).max(0);
     }
     if y != pos.y {
-        ui[doc.layers_scroll].scroll_to(Point::new(0, y));
+        ui[doc.layers_scroll].set_scroll_position(Point::new(0, y));
     }
 }
 
@@ -3466,7 +3466,7 @@ pub fn build_gfx_paint_document(
         dock,
         DockPanel::new(title.as_str())
             .id(doc_key.panel_id())
-            .hint(format!("File {file} \u{00b7} graphic {entry_id}")),
+            .with_hint(format!("File {file} \u{00b7} graphic {entry_id}")),
         content,
     );
     let options = ui.add(
@@ -3486,9 +3486,9 @@ pub fn build_gfx_paint_document(
         options,
         SpinEdit::new()
             .range(1, MAX_BRUSH)
-            .value(1)
+            .with_value(1)
             .step(1)
-            .accessible_name("Brush Size")
+            .with_accessible_name("Brush Size")
             .bounds(40, 4, 46, 22)
             .on_change({
                 let doc = doc_key.clone();
@@ -3504,8 +3504,8 @@ pub fn build_gfx_paint_document(
         options,
         Button::new("")
             .image(icons::image(Icon::ZoomOut))
-            .accessible_name("Zoom Out")
-            .hint("Zoom out (-)")
+            .with_accessible_name("Zoom Out")
+            .with_hint("Zoom out (-)")
             .bounds(94, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
@@ -3515,8 +3515,8 @@ pub fn build_gfx_paint_document(
     let zoom_label = ui.add(
         options,
         Button::new("100%")
-            .accessible_name("Zoom Level")
-            .hint("Choose zoom level")
+            .with_accessible_name("Zoom Level")
+            .with_hint("Choose zoom level")
             .bounds(118, 4, 54, 22)
             .on_click(Msg::Paint(PaintMsg::ZoomMenu {
                 doc: doc_key.clone(),
@@ -3526,8 +3526,8 @@ pub fn build_gfx_paint_document(
         options,
         Button::new("")
             .image(icons::image(Icon::ZoomIn))
-            .accessible_name("Zoom In")
-            .hint("Zoom in (+)")
+            .with_accessible_name("Zoom In")
+            .with_hint("Zoom in (+)")
             .bounds(172, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
@@ -3538,8 +3538,8 @@ pub fn build_gfx_paint_document(
         options,
         Button::new("")
             .image(icons::image(Icon::Fit))
-            .accessible_name("Fit Frame")
-            .hint("Fit frame to the canvas")
+            .with_accessible_name("Fit Frame")
+            .with_hint("Fit frame to the canvas")
             .bounds(200, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
@@ -3550,8 +3550,8 @@ pub fn build_gfx_paint_document(
         options,
         Button::new("")
             .image(icons::image(Icon::FlipHorizontal))
-            .accessible_name("Flip Horizontal")
-            .hint("Flip horizontal")
+            .with_accessible_name("Flip Horizontal")
+            .with_hint("Flip horizontal")
             .bounds(232, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
@@ -3562,8 +3562,8 @@ pub fn build_gfx_paint_document(
         options,
         Button::new("")
             .image(icons::image(Icon::FlipVertical))
-            .accessible_name("Flip Vertical")
-            .hint("Flip vertical")
+            .with_accessible_name("Flip Vertical")
+            .with_hint("Flip vertical")
             .bounds(258, 4, 24, 22)
             .on_click(Msg::Paint(PaintMsg::Action {
                 doc: doc_key.clone(),
@@ -3574,7 +3574,7 @@ pub fn build_gfx_paint_document(
         options,
         CheckBox::new("Onion Skin")
             .checked(false)
-            .accessible_name("Onion Skin")
+            .with_accessible_name("Onion Skin")
             .bounds(292, 5, 96, 20)
             .on_change({
                 let doc = doc_key.clone();
@@ -3591,8 +3591,8 @@ pub fn build_gfx_paint_document(
         Button::new("Client View")
             .toggle(true)
             .checked(client_init.visible)
-            .accessible_name("Client View")
-            .hint("Show or hide the live client view")
+            .with_accessible_name("Client View")
+            .with_hint("Show or hide the live client view")
             .bounds(396, 4, 88, 22)
             .on_toggle(|visible| Msg::Paint(PaintMsg::ClientView { visible })),
     );
@@ -3609,8 +3609,8 @@ pub fn build_gfx_paint_document(
         CheckBox::new("Show Body")
             .checked(client_init.show_body)
             .visible(body_worn)
-            .accessible_name("Show Body")
-            .hint("Show or hide the reference body")
+            .with_accessible_name("Show Body")
+            .with_hint("Show or hide the reference body")
             .bounds(490, 5, 82, 20)
             .on_change({
                 let doc = doc_key.clone();
@@ -3625,15 +3625,15 @@ pub fn build_gfx_paint_document(
     let body_strength_control = ui.add(
         options,
         TrackBar::horizontal()
-            .range(10, 100)
-            .position(i32::from(body_strength))
+            .with_range(10, 100)
+            .with_position(i32::from(body_strength))
             .line_size(5)
             .page_size(10)
             .tick_marks(TickMarks::None)
             .wide_channel(false)
             .visible(body_worn)
-            .accessible_name("Body Strength")
-            .hint(format!("Reference body strength {body_strength}%"))
+            .with_accessible_name("Body Strength")
+            .with_hint(format!("Reference body strength {body_strength}%"))
             .bounds(574, 4, 52, 22)
             .on_change({
                 let doc = doc_key.clone();
@@ -3656,10 +3656,10 @@ pub fn build_gfx_paint_document(
         options,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Body Gender")
-            .hint("Reference body gender")
+            .with_accessible_name("Body Gender")
+            .with_hint("Reference body gender")
             .items(["Female", "Male"])
-            .selected(usize::from(body_male))
+            .with_selected(usize::from(body_male))
             .visible(body_worn)
             .bounds(658, 4, 50, 22)
             .on_change({
@@ -3679,10 +3679,10 @@ pub fn build_gfx_paint_document(
         options,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Body Skin")
-            .hint("Reference body skin")
+            .with_accessible_name("Body Skin")
+            .with_hint("Reference body skin")
             .items(body_skin_items)
-            .selected(body_skin_selected)
+            .with_selected(body_skin_selected)
             .visible(body_worn)
             .bounds(710, 4, 50, 22)
             .on_change({
@@ -3735,7 +3735,7 @@ pub fn build_gfx_paint_document(
                 Some(bevel::Tooltip::new(text.clone()))
             })
             .focusable(true)
-            .accessible_name("Frames")
+            .with_accessible_name("Frames")
             .bounds(0, 0, 400, FRAME_HEADER_H + FRAME_ROW_H + 4)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) | MouseKind::Move | MouseKind::Leave => {
@@ -3821,8 +3821,8 @@ pub fn build_gfx_paint_document(
                 .image(icons::image(tool_icon(tool)))
                 .toggle(true)
                 .checked(tool == PaintTool::Pencil)
-                .accessible_name(tool.caption())
-                .hint(format!("{} ({})", tool.caption(), tool.shortcut_label()))
+                .with_accessible_name(tool.caption())
+                .with_hint(format!("{} ({})", tool.caption(), tool.shortcut_label()))
                 .bounds(4 + col * 28, 6 + row * 28, TOOL_BUTTON, TOOL_BUTTON)
                 .on_click(Msg::Paint(PaintMsg::Tool {
                     doc: doc_key.clone(),
@@ -3835,7 +3835,7 @@ pub fn build_gfx_paint_document(
     let current_swatch = ui.add(
         tool_strip,
         Canvas::new()
-            .accessible_name("Current Color")
+            .with_accessible_name("Current Color")
             .bounds(12, 154, 36, 36),
     );
 
@@ -3858,7 +3858,7 @@ pub fn build_gfx_paint_document(
         layers_scroll,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Layers of This Frame")
+            .with_accessible_name("Layers of This Frame")
             .bounds(0, 0, 196, LAYER_ROW)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left)
@@ -3956,8 +3956,8 @@ pub fn build_gfx_paint_document(
             layers_buttons_panel,
             Button::new("")
                 .image(icons::image(icon))
-                .accessible_name(caption)
-                .hint(hint)
+                .with_accessible_name(caption)
+                .with_hint(hint)
                 .bounds(layer_button_x[index], 1, 24, 22)
                 .on_click(Msg::Paint(PaintMsg::LayerAction {
                     doc: doc_key.clone(),
@@ -3978,7 +3978,7 @@ pub fn build_gfx_paint_document(
         side_panel,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Color Palette")
+            .with_accessible_name("Color Palette")
             .bounds(8, 286, 212, 54)
             .on_mouse(move |event| match event.kind {
                 MouseKind::Down(MouseButton::Left) => Some(Msg::Paint(PaintMsg::PaletteMouse {
@@ -4019,8 +4019,8 @@ pub fn build_gfx_paint_document(
         side_panel,
         Edit::new("#ff0000")
             .max_length(7)
-            .placeholder("#rrggbb")
-            .accessible_name("Hex Color")
+            .with_placeholder("#rrggbb")
+            .with_accessible_name("Hex Color")
             .bounds(34, 344, 70, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -4035,8 +4035,8 @@ pub fn build_gfx_paint_document(
     let more_button = ui.add(
         side_panel,
         Button::new("More Colors\u{2026}")
-            .accessible_name("More Colors")
-            .hint("Choose any color")
+            .with_accessible_name("More Colors")
+            .with_hint("Choose any color")
             .bounds(108, 344, 112, 22)
             .on_click(Msg::Paint(PaintMsg::MoreColours {
                 doc: doc_key.clone(),
@@ -4056,7 +4056,7 @@ pub fn build_gfx_paint_document(
         Canvas::new()
             .focusable(true)
             .cursor_shape(Cursor::Crosshair)
-            .accessible_name("Paint Canvas")
+            .with_accessible_name("Paint Canvas")
             .bounds(0, 0, 320, 400)
             .on_mouse(move |event| {
                 Some(Msg::Paint(PaintMsg::Mouse {
@@ -4096,7 +4096,7 @@ pub fn build_gfx_paint_document(
         body,
         Canvas::new()
             .cursor_shape(Cursor::ResizeHorizontal)
-            .accessible_name("Canvas Divider")
+            .with_accessible_name("Canvas Divider")
             .bounds(380, 0, CLIENT_DIVIDER_WIDTH, 400)
             .on_mouse({
                 let doc = doc_key.clone();
@@ -4439,7 +4439,7 @@ impl App {
         let edit = form.add(
             Edit::new(current.as_str())
                 .max_length(48)
-                .accessible_name("Layer Name")
+                .with_accessible_name("Layer Name")
                 .bounds(12, 34, width - 24, 22)
                 .on_change(move |text| {
                     Msg::Paint(PaintMsg::RenameText {
@@ -7145,6 +7145,7 @@ impl App {
                             refresh_client_view(ui, paint, &project, &source);
                         }
                         ScrollZoomAction::None => {}
+                        _ => {}
                     }
                 }
                 _ => {}

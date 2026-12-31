@@ -120,7 +120,7 @@ pub(crate) fn reload_project_from_disk(app: &mut App, ui: &mut Ui<Msg>) -> bool 
         document.gui_save_point = document.gui_history.save_point();
         document.dirty = false;
         let panel = document.panel;
-        ui.set_panel_dirty(panel, false);
+        ui.set_dirty(panel, false);
     }
 
     // Close project documents whose item no longer exists on this branch/disk.

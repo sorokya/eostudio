@@ -381,8 +381,8 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
         Canvas::new()
             .align(bevel::Align::Client)
             .color(Color::rgb(0x181c20))
-            .accessible_name(MINIMAP_ACCESSIBLE_NAME)
-            .accessible_description(MINIMAP_HINT)
+            .with_accessible_name(MINIMAP_ACCESSIBLE_NAME)
+            .with_accessible_description(MINIMAP_HINT)
             .on_mouse(|event| Some(Msg::Map(MapMsg::MinimapMouse { event })))
             .on_resize(|size| Msg::Map(MapMsg::MinimapResize { size })),
     );

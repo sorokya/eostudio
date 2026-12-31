@@ -295,7 +295,7 @@ fn git_panel_groups_changes_stages_and_commits() {
     let list = h.app().git.widgets.list;
     let list_groups = h.ui()[list].group_list().to_vec();
     assert_eq!(list_groups.len(), 4, "{list_groups:?}");
-    assert_eq!(list_groups[0].title(), "Items (2)");
+    assert_eq!(list_groups[0].caption(), "Items (2)");
     assert_eq!(
         row_for(h.app(), "items/wooden_sword.toml").status_text,
         "Modified (unstaged)"
@@ -403,7 +403,7 @@ fn git_branch_switch_refusal_and_dialogs() {
     );
     assert_eq!(h.app().git.branches.current.as_deref(), Some("main"));
     let combo = h.app().git.widgets.branch_combo;
-    let selected = h.ui()[combo].selection();
+    let selected = h.ui()[combo].selected();
     let expected = h
         .app()
         .git
@@ -490,7 +490,7 @@ fn git_history_and_semantic_diff_documents() {
         let widths: Vec<i32> = h.ui()[list]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         let border = h.ui().theme_metrics().field_border.max(0) * 2;
         let total: i32 = widths.iter().sum();
@@ -768,9 +768,9 @@ fn git_panel_hidden_without_repo_and_initialize_repository() {
     assert!(!h.ui()[commit].is_enabled());
     assert!(!h.ui()[stage].is_enabled());
     assert!(
-        h.ui()[commit].hint_text().contains("No Git repository"),
+        h.ui()[commit].hint().contains("No Git repository"),
         "disabled button explains itself: {}",
-        h.ui()[commit].hint_text()
+        h.ui()[commit].hint()
     );
 
     // Git menu offers Initialize Repository and disables repository commands.
@@ -1628,7 +1628,7 @@ fn w5_git_history_list_columns_fill_both_sizes() {
         let widths: Vec<i32> = h.ui()[list]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         let border = h.ui().theme_metrics().field_border.max(0) * 2;
         let total: i32 = widths.iter().sum();
@@ -1719,16 +1719,13 @@ fn git_panel_states_explain_and_disable_actions() {
         "clean repository with no remote says so: {caption}"
     );
     assert!(!h.ui()[commit].is_enabled());
-    assert_eq!(h.ui()[commit].hint_text(), "Nothing to commit.");
+    assert_eq!(h.ui()[commit].hint(), "Nothing to commit.");
     assert!(!h.ui()[stage].is_enabled());
-    assert_eq!(h.ui()[stage].hint_text(), "No unstaged changes.");
+    assert_eq!(h.ui()[stage].hint(), "No unstaged changes.");
     assert!(!h.ui()[unstage].is_enabled());
-    assert_eq!(h.ui()[unstage].hint_text(), "No staged changes.");
+    assert_eq!(h.ui()[unstage].hint(), "No staged changes.");
     assert!(!h.ui()[pull].is_enabled());
-    assert_eq!(
-        h.ui()[pull].hint_text(),
-        "No remote repository is configured."
-    );
+    assert_eq!(h.ui()[pull].hint(), "No remote repository is configured.");
     assert!(!h.ui()[push].is_enabled());
     assert!(!h.ui()[fetch].is_enabled());
     assert!(!h.ui()[details].is_visible());
@@ -1741,17 +1738,14 @@ fn git_panel_states_explain_and_disable_actions() {
     let caption = h.ui()[notice].caption().to_owned();
     assert!(caption.contains("stage changes to commit"), "{caption}");
     assert!(!h.ui()[commit].is_enabled());
-    assert_eq!(
-        h.ui()[commit].hint_text(),
-        "Stage changes before committing."
-    );
+    assert_eq!(h.ui()[commit].hint(), "Stage changes before committing.");
     h.send(Msg::Git(GitMsg::StageAll));
     wait_until(&mut h, "all staged", |app| {
         app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.staged.is_some())
     });
     assert!(h.ui()[unstage].is_enabled());
     assert!(!h.ui()[commit].is_enabled());
-    assert_eq!(h.ui()[commit].hint_text(), "Enter a commit message.");
+    assert_eq!(h.ui()[commit].hint(), "Enter a commit message.");
     h.send(Msg::Git(GitMsg::CommitMessage("All changes".to_owned())));
     assert!(h.ui()[commit].is_enabled());
     h.send(Msg::Git(GitMsg::UnstageAll));
@@ -1759,7 +1753,7 @@ fn git_panel_states_explain_and_disable_actions() {
         app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.staged.is_none())
     });
     assert!(!h.ui()[unstage].is_enabled());
-    assert_eq!(h.ui()[unstage].hint_text(), "No staged changes.");
+    assert_eq!(h.ui()[unstage].hint(), "No staged changes.");
 
     // Network operations without a remote give a plain reason and Output details link.
     h.send(Msg::Git(GitMsg::Push));
@@ -1782,7 +1776,7 @@ fn git_panel_states_explain_and_disable_actions() {
     );
     assert!(!h.ui()[pull].is_enabled());
     assert_eq!(
-        h.ui()[pull].hint_text(),
+        h.ui()[pull].hint(),
         "Git is not installed; pull, push and fetch are unavailable."
     );
 }
@@ -1854,11 +1848,9 @@ fn ux_dialogs_git_state_screens() {
         let commit = h.app().git.widgets.commit_button;
         assert!(!h.ui()[commit].is_enabled());
         assert!(
-            h.ui()[commit]
-                .hint_text()
-                .contains("Resolve merge conflicts"),
+            h.ui()[commit].hint().contains("Resolve merge conflicts"),
             "{}",
-            h.ui()[commit].hint_text()
+            h.ui()[commit].hint()
         );
         save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-conflict.png"));
     }
@@ -1889,7 +1881,7 @@ fn w3_branch_dialogs_have_guidance_before_typing_and_disable_empty_switch() {
         )
     };
     assert!(!h.ui()[combo].is_enabled(), "empty combo is disabled");
-    assert_eq!(h.ui()[combo].selection(), None);
+    assert_eq!(h.ui()[combo].selected(), None);
     assert_eq!(
         h.ui()[validation].caption(),
         "There is no other local branch to switch to."
@@ -2354,14 +2346,10 @@ fn git_merge_conflicts_ui_actions_and_two_parent_commit() {
     );
     let commit = h.app().git.widgets.commit_button;
     assert!(!h.ui()[commit].is_enabled());
-    assert!(
-        h.ui()[commit]
-            .hint_text()
-            .contains("Resolve merge conflicts")
-    );
+    assert!(h.ui()[commit].hint().contains("Resolve merge conflicts"));
     let list = h.app().git.widgets.list;
     let groups = h.ui()[list].group_list().to_vec();
-    assert_eq!(groups[0].title(), "Merge Conflicts (5)", "{groups:?}");
+    assert_eq!(groups[0].caption(), "Merge Conflicts (5)", "{groups:?}");
     assert_eq!(
         row_for(h.app(), "client/help/faq.txt").status_text,
         "Both modified"
@@ -2649,11 +2637,9 @@ fn git_rebase_and_cherry_pick_are_explained_and_block_commit_in_panel() {
     let commit = h.app().git.widgets.commit_button;
     assert!(!h.ui()[commit].is_enabled());
     assert!(
-        h.ui()[commit]
-            .hint_text()
-            .contains("Finish the cherry-pick"),
+        h.ui()[commit].hint().contains("Finish the cherry-pick"),
         "{}",
-        h.ui()[commit].hint_text()
+        h.ui()[commit].hint()
     );
     h.send(Msg::Git(GitMsg::CommitMessage(
         "Should not commit".to_owned(),
@@ -2822,7 +2808,7 @@ fn git_conflict_actions_work_from_keyboard_alone() {
         .iter()
         .position(|row| row.path == "client/help/faq.txt")
         .expect("faq row");
-    h.ui()[list].select(Some(row_index));
+    h.ui()[list].set_selected(Some(row_index));
     h.focus_widget(list);
     h.press_key(InputKey::ContextMenu, Modifiers::NONE);
     h.paint();

@@ -315,9 +315,9 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
     {
         let spec1_button = plate_editor.gfx_picker_buttons[&FieldPath::new("spec1")];
         assert!(
-            h.ui()[spec1_button].hint_text().contains("Female Armor"),
+            h.ui()[spec1_button].hint().contains("Female Armor"),
             "Plate female thumbnail: {}",
-            h.ui()[spec1_button].hint_text()
+            h.ui()[spec1_button].hint()
         );
         let RecordPreview::Item(preview) = plate_editor.preview.as_ref().expect("item preview")
         else {
@@ -368,9 +368,9 @@ fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
     {
         let spec1_button = plate_editor.gfx_picker_buttons[&FieldPath::new("spec1")];
         assert!(
-            h.ui()[spec1_button].hint_text().contains("Male Armor"),
+            h.ui()[spec1_button].hint().contains("Male Armor"),
             "Plate male thumbnail: {}",
-            h.ui()[spec1_button].hint_text()
+            h.ui()[spec1_button].hint()
         );
         let RecordPreview::Item(preview) = plate_editor.preview.as_ref().expect("item preview")
         else {
@@ -818,12 +818,12 @@ fn m49_h_every_table_extra_fields_appear_edit_undo_and_save() {
             .range_label(&FieldPath::new("extra_int"))
             .unwrap_or_else(|| panic!("{table}: extra_int range label"));
         assert_eq!(h.ui()[int_range].caption(), "0\u{2013}123");
-        assert!(h.ui()[int_range].hint_text().contains("Range 0\u{2013}123"));
+        assert!(h.ui()[int_range].hint().contains("Range 0\u{2013}123"));
         let str_range = editor
             .range_label(&FieldPath::new("extra_str"))
             .unwrap_or_else(|| panic!("{table}: extra_str max-length label"));
         assert_eq!(h.ui()[str_range].caption(), "max 12");
-        assert!(h.ui()[str_range].hint_text().contains("Max length 12"));
+        assert!(h.ui()[str_range].hint().contains("Max length 12"));
 
         // Edit, undo and redo the added record fields through the generic form.
         let int_path = FieldPath::new("extra_int");
@@ -1375,10 +1375,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         .iter()
         .position(|entry| *entry == heal_entry)
         .expect("Heal row in the spell list");
-    assert_eq!(
-        h.ui()[modal.filter].placeholder_text(),
-        "Filter spells\u{2026}"
-    );
+    assert_eq!(h.ui()[modal.filter].placeholder(), "Filter spells\u{2026}");
     h.send(Msg::Editor(EditorMsg::RefListFilter {
         doc: master_doc.clone(),
         text: "Heal".into(),
@@ -1562,7 +1559,7 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
             .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
             .map(|grid| grid.grid)
         {
-            h.ui()[grid].select(Some((master_row, 0)));
+            h.ui()[grid].set_selected(Some((master_row, 0)));
         }
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: doc.clone(),
@@ -1651,7 +1648,7 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
         .map(|(_, grid)| grid.grid)
         .expect("drops grid with extra fields");
     if h.ui()[drops_grid].rows() > 0 {
-        h.ui()[drops_grid].select(Some((0, 0)));
+        h.ui()[drops_grid].set_selected(Some((0, 0)));
     }
     h.paint();
     h.paint();
@@ -1737,7 +1734,7 @@ fn m49_j_preset_game_ranges_show_narrowed_label_and_problem_warning() {
         .range_label(&FieldPath::new("talk[0].rate"))
         .expect("talk rate range label");
     assert_eq!(h.ui()[rate_range].caption(), "0\u{2013}100");
-    assert_eq!(h.ui()[rate_range].hint_text(), "Range 0\u{2013}100");
+    assert_eq!(h.ui()[rate_range].hint(), "Range 0\u{2013}100");
 
     let view = h.app().problem_state.view.clone();
     let warning = view
@@ -1901,13 +1898,13 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
             .range_label(&rate_path)
             .expect("talk rate range label");
         assert_eq!(h.ui()[rate_range].caption(), "0\u{2013}100");
-        assert_eq!(h.ui()[rate_range].hint_text(), "Range 0\u{2013}100");
+        assert_eq!(h.ui()[rate_range].hint(), "Range 0\u{2013}100");
         *widget
     };
-    assert_eq!(h.ui()[rate_spin].get_value(), 150);
+    assert_eq!(h.ui()[rate_spin].value(), 150);
     assert_eq!((h.ui()[rate_spin].min(), h.ui()[rate_spin].max()), (0, 252));
     let talk_tooltip = "150 is outside the usual range 0\u{2013}100. The game may not handle it.";
-    assert_eq!(h.ui()[rate_spin].hint_text(), talk_tooltip);
+    assert_eq!(h.ui()[rate_spin].hint(), talk_tooltip);
 
     // Drop rate 64005 in the Drops grid displays as stored and is marked in
     // the error colour like a broken reference cell, with the warning tooltip.
@@ -1938,7 +1935,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
         "out-of-range grid cell is marked"
     );
     assert_eq!(
-        h.ui()[drops_grid].hint_text(),
+        h.ui()[drops_grid].hint(),
         "64005 is outside the usual range 0\u{2013}64,000. The game may not handle it."
     );
 
@@ -2019,15 +2016,15 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
         h.has_focus(focused_spin),
         "Problems click focuses the out-of-range field"
     );
-    assert_eq!(h.ui()[focused_spin].get_value(), 150);
+    assert_eq!(h.ui()[focused_spin].value(), 150);
 
     // Spinning from the out-of-range value moves one step from the stored value.
     h.press_key(InputKey::Up, Modifiers::NONE);
     h.paint();
     assert_eq!(value(&h, "talk[0].rate"), Value::Int(151));
-    assert_eq!(h.ui()[focused_spin].get_value(), 151);
+    assert_eq!(h.ui()[focused_spin].value(), 151);
     assert_eq!(
-        h.ui()[focused_spin].hint_text(),
+        h.ui()[focused_spin].hint(),
         "151 is outside the usual range 0\u{2013}100. The game may not handle it."
     );
 
@@ -2042,9 +2039,9 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     h.press_key(InputKey::Enter, Modifiers::NONE);
     h.paint();
     assert_eq!(value(&h, "talk[0].rate"), Value::Int(180));
-    assert_eq!(h.ui()[focused_spin].get_value(), 180);
+    assert_eq!(h.ui()[focused_spin].value(), 180);
     assert_eq!(
-        h.ui()[focused_spin].hint_text(),
+        h.ui()[focused_spin].hint(),
         "180 is outside the usual range 0\u{2013}100. The game may not handle it."
     );
     wait_for_problems(&mut h, Duration::from_secs(10), |h| {
@@ -2081,7 +2078,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
             .expect("drops rate column");
         (drops.grid, rate_col)
     };
-    h.ui()[drops_grid].select(Some((0, rate_col)));
+    h.ui()[drops_grid].set_selected(Some((0, rate_col)));
     h.focus_widget(drops_grid);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     h.type_text("64009");

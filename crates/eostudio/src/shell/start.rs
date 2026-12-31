@@ -646,13 +646,13 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
     let recent_list = ui.add(
         panel_recent,
         ListView::new()
-            .accessible_name("Recent Documents")
+            .with_accessible_name("Recent Documents")
             .row_select(true)
             .show_header(true)
             .hide_selection(false)
-            .images(icons::image_list())
-            .column(Column::new("Name").width(220))
-            .column(Column::new("Kind").width(110))
+            .with_images(icons::image_list())
+            .column(Column::new("Name").with_width(220))
+            .column(Column::new("Kind").with_width(110))
             .bounds(0, 0, 100, 100)
             .on_activate(|row| Msg::Start(StartMsg::OpenRecentDocument(row))),
     );
@@ -684,7 +684,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         LinkLabel::new("Errors (0)")
             .auto_size(false)
             .image(icons::image(Icon::Error))
-            .hint("Show errors in the Problems panel")
+            .with_hint("Show errors in the Problems panel")
             .bounds(0, 0, 120, 18)
             .on_click(Msg::Start(StartMsg::ShowProblemsSeverity(0))),
     );
@@ -693,7 +693,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         LinkLabel::new("Warnings (0)")
             .auto_size(false)
             .image(icons::image(Icon::Warning))
-            .hint("Show warnings in the Problems panel")
+            .with_hint("Show warnings in the Problems panel")
             .bounds(0, 0, 120, 18)
             .on_click(Msg::Start(StartMsg::ShowProblemsSeverity(1))),
     );
@@ -702,7 +702,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         LinkLabel::new("Info (0)")
             .auto_size(false)
             .image(icons::image(Icon::Info))
-            .hint("Show info items in the Problems panel")
+            .with_hint("Show info items in the Problems panel")
             .bounds(0, 0, 120, 18)
             .on_click(Msg::Start(StartMsg::ShowProblemsSeverity(2))),
     );
@@ -714,7 +714,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
                 LinkLabel::new("Problem")
                     .auto_size(false)
                     .image(icons::image(Icon::Error))
-                    .hint("Go to this problem")
+                    .with_hint("Go to this problem")
                     .bounds(0, 0, 200, 18)
                     .on_click(Msg::Start(StartMsg::OpenProblem(index))),
             ),
@@ -734,7 +734,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         LinkLabel::new("Branch: main")
             .auto_size(false)
             .image(icons::image(Icon::GitBranch))
-            .hint("Open the Git panel")
+            .with_hint("Open the Git panel")
             .bounds(0, 0, 200, 18)
             .on_click(Msg::Start(StartMsg::OpenGitPanel)),
     );
@@ -743,7 +743,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         LinkLabel::new("No changed files")
             .auto_size(false)
             .image(icons::image(Icon::GitCommit))
-            .hint("Open the Git panel")
+            .with_hint("Open the Git panel")
             .bounds(0, 0, 200, 18)
             .on_click(Msg::Start(StartMsg::OpenGitPanel)),
     );
@@ -752,7 +752,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         LinkLabel::new("Create Repository\u{2026}")
             .auto_size(false)
             .image(icons::image(Icon::GitInit))
-            .hint("Create a Git repository in this project folder")
+            .with_hint("Create a Git repository in this project folder")
             .bounds(0, 0, 200, 18)
             .on_click(Msg::Git(crate::msg::GitMsg::InitRepository)),
     );
@@ -769,13 +769,13 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
     let build_list = ui.add(
         panel_build,
         ListView::new()
-            .accessible_name("Build Targets")
+            .with_accessible_name("Build Targets")
             .row_select(true)
             .show_header(true)
             .hide_selection(false)
-            .column(Column::new("Target").width(120))
-            .column(Column::new("Last Built").width(90))
-            .column(Column::new("Result").width(130))
+            .column(Column::new("Target").with_width(120))
+            .column(Column::new("Last Built").with_width(90))
+            .column(Column::new("Result").with_width(130))
             .bounds(0, 0, 200, 100)
             .on_activate(|row| Msg::Start(StartMsg::BuildTargetRow(row))),
     );
@@ -792,7 +792,7 @@ pub fn create(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>, title: &str, id: &s
         panel_build,
         Button::new("Build")
             .bounds(0, 0, 84, 25)
-            .hint("Build the selected target")
+            .with_hint("Build the selected target")
             .on_click(Msg::Start(StartMsg::BuildSelected)),
     );
 
@@ -1405,8 +1405,8 @@ pub fn apply_model(ui: &mut Ui<Msg>, page: &StartPage, model: &StartModel, geom:
         .collect();
     let has_targets = !build_items.is_empty();
     ui[page.build_list].set_items(build_items);
-    if has_targets && ui[page.build_list].selection().is_none() {
-        ui[page.build_list].select(Some(0));
+    if has_targets && ui[page.build_list].selected().is_none() {
+        ui[page.build_list].set_selected(Some(0));
     }
     ui[page.build_list].set_visible(has_targets);
     ui[page.build_list].set_tab_stop(has_targets);

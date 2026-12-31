@@ -60,7 +60,7 @@ impl CommandSpec {
             item = item.image(icon);
         }
         if let Some(shortcut) = self.shortcut {
-            item = item.shortcut(shortcut);
+            item = item.with_shortcut(shortcut);
         }
         if let Some(checked) = self.checked {
             item = item.checked(checked);

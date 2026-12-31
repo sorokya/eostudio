@@ -714,7 +714,7 @@ fn scroll_preview_to_line(ui: &mut Ui<Msg>, doc: &HelpDoc, line: usize) {
         return;
     };
     let target = (row as i32 * HELP_LINE_HEIGHT - HELP_LINE_HEIGHT).max(0);
-    ui[doc.scroll].scroll_to(Point::new(0, target));
+    ui[doc.scroll].set_scroll_position(Point::new(0, target));
 }
 
 /// Scrolls the rendered preview so the source line at the caret is visible.
@@ -781,7 +781,7 @@ pub fn build_help_document(
     let link_button = ui.add(
         source_toolbar,
         Button::new("Insert &Link")
-            .hint("Insert a link to another help page")
+            .with_hint("Insert a link to another help page")
             .bounds(8, 10, 88, 23)
             .on_click(Msg::HelpDoc(HelpDocMsg::OpenLinkPicker {
                 doc: doc_key.clone(),
@@ -790,7 +790,7 @@ pub fn build_help_document(
     let title_button = ui.add(
         source_toolbar,
         Button::new("&Title")
-            .hint("Make this line the page title")
+            .with_hint("Make this line the page title")
             .bounds(100, 10, 62, 23)
             .on_click(Msg::HelpDoc(HelpDocMsg::InsertTag {
                 doc: doc_key.clone(),
@@ -800,7 +800,7 @@ pub fn build_help_document(
     let bold_button = ui.add(
         source_toolbar,
         Button::new("&Bold")
-            .hint("Make this line a bold heading")
+            .with_hint("Make this line a bold heading")
             .bounds(166, 10, 62, 23)
             .on_click(Msg::HelpDoc(HelpDocMsg::InsertTag {
                 doc: doc_key.clone(),
@@ -824,10 +824,10 @@ pub fn build_help_document(
     let memo = ui.add(
         source_group,
         Memo::new(source_text)
-            .accessible_name("Help page source")
+            .with_accessible_name("Help page source")
             .word_wrap(false)
             .line_numbers(true)
-            .scroll_bars(ScrollBars::Both)
+            .with_scroll_bars(ScrollBars::Both)
             .completion_style(CompletionStyle::IntelliSense)
             .completion_source(help_completion_source(completion_pages))
             .auto_completion(true)
@@ -886,8 +886,8 @@ pub fn build_help_document(
     let link_picker = ui.add(
         root,
         PickList::new()
-            .accessible_name("Choose help page")
-            .placeholder("Filter pages\u{2026}")
+            .with_accessible_name("Choose help page")
+            .with_placeholder("Filter pages\u{2026}")
             .visible_rows(10)
             .width(320)
             .on_pick(move |row| {

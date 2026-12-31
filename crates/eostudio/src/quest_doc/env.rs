@@ -201,7 +201,7 @@ impl QuestEnvData {
             .get(&cache_key)
         {
             return Some(match cached {
-                Some(image) => tooltip.image(image.clone()),
+                Some(image) => tooltip.with_image(image.clone()),
                 None => tooltip,
             });
         }
@@ -213,7 +213,7 @@ impl QuestEnvData {
             .unwrap_or_else(|error| error.into_inner())
             .insert(cache_key, image);
         Some(match result {
-            Some(image) => tooltip.image(image),
+            Some(image) => tooltip.with_image(image),
             None => tooltip,
         })
     }

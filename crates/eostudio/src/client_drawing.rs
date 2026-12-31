@@ -273,8 +273,8 @@ pub fn build_panel<P: bevel::Container>(
     let reset_all = ui.add(
         group,
         Button::new("Reset All")
-            .hint("Reset every value to the client default")
-            .accessible_name("Reset all values to the client default")
+            .with_hint("Reset every value to the client default")
+            .with_accessible_name("Reset all values to the client default")
             .bounds(232, 15, 78, 21)
             .on_click(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
                 doc: doc.clone(),
@@ -294,7 +294,7 @@ pub fn build_panel<P: bevel::Container>(
             group,
             SpinEdit::new()
                 .range(-512, 512)
-                .value(0)
+                .with_value(0)
                 .bounds(0, 0, 54, 21)
                 .on_change({
                     let doc = doc.clone();
@@ -343,7 +343,7 @@ pub fn build_panel<P: bevel::Container>(
         let reset = ui.add(
             group,
             Button::new("Reset")
-                .hint("Reset to client default")
+                .with_hint("Reset to client default")
                 .bounds(0, 0, 46, 21)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::ResetField {
                     doc: doc.clone(),
@@ -353,7 +353,7 @@ pub fn build_panel<P: bevel::Container>(
         let graphic = ui.add(
             group,
             Button::new("")
-                .hint("Choose a graphic")
+                .with_hint("Choose a graphic")
                 .bounds(0, 0, 48, 20)
                 .visible(false)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenGraphicPicker {
@@ -364,7 +364,7 @@ pub fn build_panel<P: bevel::Container>(
         let picture_choice = ui.add(
             group,
             Button::new("")
-                .hint("Choose a picture")
+                .with_hint("Choose a picture")
                 .bounds(0, 0, 56, 20)
                 .visible(false)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenPictureChoice {
@@ -378,7 +378,7 @@ pub fn build_panel<P: bevel::Container>(
                 .image_size(32)
                 .visible_rows(7)
                 .width(200)
-                .placeholder("Filter pictures")
+                .with_placeholder("Filter pictures")
                 .on_pick({
                     let doc = doc.clone();
                     move |choice| {
@@ -410,11 +410,11 @@ pub fn build_panel<P: bevel::Container>(
     }
     let grid = with_grid.then(|| {
         let mut builder = Grid::new()
-            .accessible_name("Effect frame positions")
+            .with_accessible_name("Effect frame positions")
             .header(true)
             .row_select(false)
             .indicator(false)
-            .row_height(16)
+            .with_row_height(16)
             .bounds(0, 0, if grid_wide { 388 } else { 252 }, 100)
             .on_edit({
                 let doc = doc.clone();
@@ -433,14 +433,14 @@ pub fn build_panel<P: bevel::Container>(
                     }
                 }
             });
-        builder = builder.column(GridColumn::new("Frame").width(44).read_only());
+        builder = builder.column(GridColumn::new("Frame").with_width(44).read_only());
         if grid_wide {
             for title in &EFFECT_GRID_COLUMNS[1..] {
-                builder = builder.column(GridColumn::new(*title).width(84));
+                builder = builder.column(GridColumn::new(*title).with_width(84));
             }
         } else {
             for title in &EFFECT_GRID_COLUMNS_NARROW[1..] {
-                builder = builder.column(GridColumn::new(*title).width(51));
+                builder = builder.column(GridColumn::new(*title).with_width(51));
             }
         }
         ui.add(group, builder)
@@ -478,8 +478,8 @@ pub fn build_document_panel<P: bevel::Container>(
     let reset_all = ui.add(
         group,
         Button::new("Reset All")
-            .hint("Reset every value to the client default")
-            .accessible_name("Reset all values to the client default")
+            .with_hint("Reset every value to the client default")
+            .with_accessible_name("Reset all values to the client default")
             .bounds(220, 14, 72, 20)
             .on_click(Msg::ClientDrawing(ClientDrawingMsg::ResetDocumentAll {
                 doc: doc.clone(),
@@ -499,7 +499,7 @@ pub fn build_document_panel<P: bevel::Container>(
             group,
             LinkLabel::new("")
                 .auto_size(false)
-                .accessible_name("Pick row")
+                .with_accessible_name("Pick row")
                 .bounds(0, 0, 100, 14)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::SelectDocumentRow {
                     doc: doc.clone(),
@@ -524,7 +524,7 @@ pub fn build_document_panel<P: bevel::Container>(
             group,
             SpinEdit::new()
                 .range(-512, 512)
-                .value(0)
+                .with_value(0)
                 .bounds(0, 0, 48, 21)
                 .on_change({
                     let doc = doc.clone();
@@ -542,7 +542,7 @@ pub fn build_document_panel<P: bevel::Container>(
             group,
             SpinEdit::new()
                 .range(-512, 512)
-                .value(0)
+                .with_value(0)
                 .bounds(0, 0, 48, 21)
                 .on_change({
                     let doc = doc.clone();
@@ -594,7 +594,7 @@ pub fn build_document_panel<P: bevel::Container>(
         let reset = ui.add(
             group,
             Button::new("Reset")
-                .hint("Reset to client default")
+                .with_hint("Reset to client default")
                 .bounds(0, 0, 42, 21)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::ResetDocumentRow {
                     doc: doc.clone(),
@@ -604,7 +604,7 @@ pub fn build_document_panel<P: bevel::Container>(
         let graphic = ui.add(
             group,
             Button::new("")
-                .hint("Choose a graphic")
+                .with_hint("Choose a graphic")
                 .bounds(0, 0, 48, 20)
                 .visible(false)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenGraphicPicker {
@@ -615,7 +615,7 @@ pub fn build_document_panel<P: bevel::Container>(
         let picture_choice = ui.add(
             group,
             Button::new("")
-                .hint("Choose a picture")
+                .with_hint("Choose a picture")
                 .bounds(0, 0, 56, 20)
                 .visible(false)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::OpenPictureChoice {
@@ -629,7 +629,7 @@ pub fn build_document_panel<P: bevel::Container>(
                 .image_size(32)
                 .visible_rows(7)
                 .width(200)
-                .placeholder("Filter pictures")
+                .with_placeholder("Filter pictures")
                 .on_pick({
                     let doc = doc.clone();
                     move |choice| {
@@ -1147,7 +1147,7 @@ fn refresh_document_panel(
         ui[row.reset].set_visible(true);
         ui[row.reset].set_enabled(changed);
         let name = format!("{} Reset", def.label);
-        if ui[row.reset].accessible_name_text() != Some(name.as_str()) {
+        if ui[row.reset].accessible_name() != Some(name.as_str()) {
             ui[row.reset].set_accessible_name(name);
         }
         let target_name = target_name(project, &Target::new(def.x.group, def.x.key.clone()));
@@ -1194,11 +1194,11 @@ fn refresh_document_panel(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0)
                 .clamp(i64::from(min), i64::from(max)) as i32;
-            if ui[row.spin].get_value() != value_x {
+            if ui[row.spin].value() != value_x {
                 ui[row.spin].set_value(value_x);
             }
             let name_x = format!("{} X {target_name}", def.label);
-            if ui[row.spin].accessible_name_text() != Some(name_x.as_str()) {
+            if ui[row.spin].accessible_name() != Some(name_x.as_str()) {
                 ui[row.spin].set_accessible_name(name_x);
             }
             if let Some(spin_y) = row.spin_y {
@@ -1215,11 +1215,11 @@ fn refresh_document_panel(
                     .and_then(|v| v.as_i64())
                     .unwrap_or(0)
                     .clamp(i64::from(min), i64::from(max)) as i32;
-                if ui[spin_y].get_value() != value_y {
+                if ui[spin_y].value() != value_y {
                     ui[spin_y].set_value(value_y);
                 }
                 let name_y = format!("{} Y {target_name}", def.label);
-                if ui[spin_y].accessible_name_text() != Some(name_y.as_str()) {
+                if ui[spin_y].accessible_name() != Some(name_y.as_str()) {
                     ui[spin_y].set_accessible_name(name_y);
                 }
             }
@@ -1275,10 +1275,10 @@ fn refresh_document_panel(
                         .unwrap_or(0)
                         .clamp(i64::from(*min), i64::from(*max))
                         as i32;
-                    if ui[row.spin].get_value() != number {
+                    if ui[row.spin].value() != number {
                         ui[row.spin].set_value(number);
                     }
-                    if ui[row.spin].accessible_name_text() != Some(spin_name.as_str()) {
+                    if ui[row.spin].accessible_name() != Some(spin_name.as_str()) {
                         ui[row.spin].set_accessible_name(spin_name);
                     }
                 }
@@ -1292,7 +1292,7 @@ fn refresh_document_panel(
                         ui[row.check].set_checked(checked);
                     }
                     let name = format!("{} {target_name}", def.label);
-                    if ui[row.check].accessible_name_text() != Some(name.as_str()) {
+                    if ui[row.check].accessible_name() != Some(name.as_str()) {
                         ui[row.check].set_accessible_name(name);
                     }
                 }
@@ -1309,11 +1309,11 @@ fn refresh_document_panel(
                         .unwrap_or(0)
                         .clamp(0, labels.len().saturating_sub(1) as i64)
                         as usize;
-                    if ui[row.combo].selection() != Some(choice) {
-                        ui[row.combo].select(Some(choice));
+                    if ui[row.combo].selected() != Some(choice) {
+                        ui[row.combo].set_selected(Some(choice));
                     }
                     let name = format!("{} {target_name}", def.label);
-                    if ui[row.combo].accessible_name_text() != Some(name.as_str()) {
+                    if ui[row.combo].accessible_name() != Some(name.as_str()) {
                         ui[row.combo].set_accessible_name(name);
                     }
                 }
@@ -1328,14 +1328,14 @@ fn refresh_document_panel(
                     if let Some(graphic) = row.graphic {
                         ui[graphic].set_visible(true);
                         ui[graphic].set_bounds(control_x, ry + 1, 56, 40);
-                        if ui[graphic].accessible_name_text() != Some(def.label.as_str()) {
+                        if ui[graphic].accessible_name() != Some(def.label.as_str()) {
                             ui[graphic].set_accessible_name(def.label.clone());
                         }
                         let hint = format!(
                             "{} graphic - click to choose a graphic",
                             project.gfx_display_name(file)
                         );
-                        if ui[graphic].hint_text() != hint {
+                        if ui[graphic].hint() != hint {
                             ui[graphic].set_hint(hint);
                         }
                         let stored = value.and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1351,12 +1351,12 @@ fn refresh_document_panel(
                         ui[button].set_visible(true);
                         ui[button].set_bounds(control_x, ry + 1, 56, 40);
                         let name = format!("{} {target_name}", def.label);
-                        if ui[button].accessible_name_text() != Some(name.as_str()) {
+                        if ui[button].accessible_name() != Some(name.as_str()) {
                             ui[button].set_accessible_name(name);
                         }
                         let choice = picture_choice_value(*kind, value);
                         let hint = picture_choice_hint(*kind, choice);
-                        if ui[button].hint_text() != hint {
+                        if ui[button].hint() != hint {
                             ui[button].set_hint(hint);
                         }
                         let image = swing_effect_choice_image(source, project, choice, 36);
@@ -1512,7 +1512,7 @@ pub fn refresh_panel(
         } else {
             ""
         };
-        if ui[row.label].hint_text() != label_hint {
+        if ui[row.label].hint() != label_hint {
             ui[row.label].set_hint(label_hint);
         }
         let reset_w = 46;
@@ -1552,7 +1552,7 @@ pub fn refresh_panel(
         ui[row.reset].set_enabled(changed);
         let value = tables.field_value(target.group, &target.key, &def.field);
         let reset_name = format!("Reset {}", def.label);
-        if ui[row.reset].accessible_name_text() != Some(reset_name.as_str()) {
+        if ui[row.reset].accessible_name() != Some(reset_name.as_str()) {
             ui[row.reset].set_accessible_name(reset_name);
         }
         match &def.kind {
@@ -1568,11 +1568,11 @@ pub fn refresh_panel(
                     .unwrap_or(0)
                     .clamp(i64::from(*min), i64::from(*max)) as i32;
                 ui[row.spin].set_bounds(rx + control_x, control_y, 54, control_h);
-                if ui[row.spin].get_value() != number {
+                if ui[row.spin].value() != number {
                     ui[row.spin].set_value(number);
                 }
                 let name = format!("{} {}", def.label, target_name(project, target));
-                if ui[row.spin].accessible_name_text() != Some(name.as_str()) {
+                if ui[row.spin].accessible_name() != Some(name.as_str()) {
                     ui[row.spin].set_accessible_name(name);
                 }
             }
@@ -1591,7 +1591,7 @@ pub fn refresh_panel(
                     ui[row.check].set_checked(checked);
                 }
                 let name = format!("{} {}", def.label, target_name(project, target));
-                if ui[row.check].accessible_name_text() != Some(name.as_str()) {
+                if ui[row.check].accessible_name() != Some(name.as_str()) {
                     ui[row.check].set_accessible_name(name);
                 }
             }
@@ -1608,11 +1608,11 @@ pub fn refresh_panel(
                     .unwrap_or(0)
                     .clamp(0, labels.len().saturating_sub(1) as i64)
                     as usize;
-                if ui[row.combo].selection() != Some(choice) {
-                    ui[row.combo].select(Some(choice));
+                if ui[row.combo].selected() != Some(choice) {
+                    ui[row.combo].set_selected(Some(choice));
                 }
                 let name = format!("{} {}", def.label, target_name(project, target));
-                if ui[row.combo].accessible_name_text() != Some(name.as_str()) {
+                if ui[row.combo].accessible_name() != Some(name.as_str()) {
                     ui[row.combo].set_accessible_name(name);
                 }
             }
@@ -1623,7 +1623,7 @@ pub fn refresh_panel(
                 if let Some(graphic) = row.graphic {
                     ui[graphic].set_visible(true);
                     ui[graphic].set_bounds(rx + control_x, ry + 1, 48, control_h);
-                    if ui[graphic].accessible_name_text() != Some(def.label.as_str()) {
+                    if ui[graphic].accessible_name() != Some(def.label.as_str()) {
                         ui[graphic].set_accessible_name(def.label.clone());
                     }
                 }
@@ -1643,12 +1643,12 @@ pub fn refresh_panel(
                     ui[button].set_visible(true);
                     ui[button].set_bounds(rx + control_x, button_y, 56, button_h);
                     let name = format!("{} {}", def.label, target_name(project, target));
-                    if ui[button].accessible_name_text() != Some(name.as_str()) {
+                    if ui[button].accessible_name() != Some(name.as_str()) {
                         ui[button].set_accessible_name(name);
                     }
                     let choice = picture_choice_value(*kind, value);
                     let hint = picture_choice_hint(*kind, choice);
-                    if ui[button].hint_text() != hint {
+                    if ui[button].hint() != hint {
                         ui[button].set_hint(hint);
                     }
                     let image = swing_effect_choice_image(source, project, choice, image_h);
@@ -1962,7 +1962,7 @@ pub fn build_document(
         root,
         PageControl::new()
             .ctrl_tab_pages(false)
-            .accessible_name("Client Drawing tabs")
+            .with_accessible_name("Client Drawing tabs")
             .bounds(4, 4, 650, 540)
             .on_change({
                 let doc = doc_key.clone();
@@ -2122,13 +2122,13 @@ pub fn build_document(
         let list = ui.add(
             sheet,
             ListBox::new()
-                .accessible_name(format!("{} rows", title))
+                .with_accessible_name(format!("{} rows", title))
                 .items(captions)
                 .headings(headings)
                 .row_indents(indents)
                 .row_height(if tab == 2 { 24 } else { 13 })
                 .picture_column(if tab == 2 { 40 } else { 0 })
-                .selected(0)
+                .with_selected(0)
                 .bounds(8, 8, 300, 150)
                 .on_change({
                     let doc = doc_key.clone();
@@ -2144,7 +2144,7 @@ pub fn build_document(
         let export = ui.add(
             sheet,
             Button::new("Export Client Drawing\u{2026}")
-                .hint("Export these drawing values for a client build")
+                .with_hint("Export these drawing values for a client build")
                 .bounds(8, 162, 190, 23)
                 .on_click(Msg::ClientDrawing(ClientDrawingMsg::ExportOpen)),
         );
@@ -2159,10 +2159,10 @@ pub fn build_document(
             let side_combo = ui.add(
                 sheet,
                 ComboBox::new()
-                    .accessible_name("Pose Side")
+                    .with_accessible_name("Pose Side")
                     .style(ComboStyle::DropDownList)
                     .items(["Front", "Back"])
-                    .selected(0)
+                    .with_selected(0)
                     .bounds(72, 196, 120, 21)
                     .on_change(move |row| {
                         Msg::ClientDrawing(ClientDrawingMsg::PoseSide {
@@ -2181,10 +2181,10 @@ pub fn build_document(
             let gender_combo = ui.add(
                 sheet,
                 ComboBox::new()
-                    .accessible_name("Pose Gender")
+                    .with_accessible_name("Pose Gender")
                     .style(ComboStyle::DropDownList)
                     .items(["Female", "Male"])
-                    .selected(0)
+                    .with_selected(0)
                     .bounds(72, 224, 120, 21)
                     .on_change(move |row| {
                         Msg::ClientDrawing(ClientDrawingMsg::PoseGender {
@@ -2209,10 +2209,10 @@ pub fn build_document(
             let pose_combo = ui.add(
                 sheet,
                 ComboBox::new()
-                    .accessible_name("Position Pose")
+                    .with_accessible_name("Position Pose")
                     .style(ComboStyle::DropDownList)
                     .items(["Standing", "Floor", "Chair"])
-                    .selected(0)
+                    .with_selected(0)
                     .bounds(72, 269, 150, 21)
                     .on_change(move |row| {
                         Msg::ClientDrawing(ClientDrawingMsg::PositionPose {
@@ -2395,8 +2395,8 @@ pub fn refresh_document(
     let width = doc.width.get().max(480);
     let left_w = 336.min((width - 350).max(290));
     let tab = doc.active_tab.get().min(2);
-    if ui[doc.pages].active_page() != tab {
-        ui[doc.pages].set_active_page(tab);
+    if ui[doc.pages].selected_index() != tab {
+        ui[doc.pages].set_selected_index(tab);
     }
     if doc.export_button != doc.export_buttons[tab] {
         doc.export_button = doc.export_buttons[tab];
@@ -2406,8 +2406,8 @@ pub fn refresh_document(
             PoseSide::Front => 0,
             PoseSide::Back => 1,
         };
-        if ui[combo].selection() != Some(selected) {
-            ui[combo].select(Some(selected));
+        if ui[combo].selected() != Some(selected) {
+            ui[combo].set_selected(Some(selected));
         }
     }
     if let Some(combo) = doc.pose_gender_combo {
@@ -2415,8 +2415,8 @@ pub fn refresh_document(
             PoseGender::Female => 0,
             PoseGender::Male => 1,
         };
-        if ui[combo].selection() != Some(selected) {
-            ui[combo].select(Some(selected));
+        if ui[combo].selected() != Some(selected) {
+            ui[combo].set_selected(Some(selected));
         }
     }
     let show_position_pose = if tab == 1 {
@@ -2440,8 +2440,8 @@ pub fn refresh_document(
             HealthBarPose::Floor => 1,
             HealthBarPose::Chair => 2,
         };
-        if ui[combo].selection() != Some(selected) {
-            ui[combo].select(Some(selected));
+        if ui[combo].selected() != Some(selected) {
+            ui[combo].set_selected(Some(selected));
         }
     }
     if doc.revision.get() != project.client_tables_generation() {
@@ -2455,8 +2455,8 @@ pub fn refresh_document(
             .borrow()
             .get(tab_index)
             .is_some_and(|rows| selected < rows.len());
-        if has_row && ui[doc.lists[tab_index]].selection() != Some(selected) && tab_index == tab {
-            ui[doc.lists[tab_index]].select(Some(selected));
+        if has_row && ui[doc.lists[tab_index]].selected() != Some(selected) && tab_index == tab {
+            ui[doc.lists[tab_index]].set_selected(Some(selected));
         }
         let defs = document_rows(doc, project, tab_index);
         refresh_document_panel(
@@ -3200,7 +3200,7 @@ impl App {
             .collect();
         ui[pick].set_rows(rows);
         ui.open_pick_list_below(pick, button);
-        ui[pick].select(Some(current));
+        ui[pick].set_selected(Some(current));
     }
 
     fn pick_client_drawing_picture_choice(

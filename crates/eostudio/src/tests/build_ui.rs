@@ -30,7 +30,7 @@ fn set_edit_text(h: &mut Harness<App>, handle: Handle<Edit<Msg>>, text: &str) {
 }
 
 fn set_combo(h: &mut Harness<App>, handle: Handle<ComboBox<Msg>>, row: usize) {
-    h.ui()[handle].select(Some(row));
+    h.ui()[handle].set_selected(Some(row));
 }
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -104,7 +104,7 @@ fn import_row_index(h: &Harness<App>, label: &str) -> usize {
 
 fn select_import_row(h: &mut Harness<App>, row: usize) {
     let list = h.app().import_dialog.as_ref().expect("Import open").list;
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
     h.paint();
 }
@@ -165,7 +165,7 @@ fn export_via_dialog(
     h.send(Msg::Work(WorkMsg::ExportOutput(
         out_dir.to_string_lossy().into_owned(),
     )));
-    h.ui()[output_edit].select(0, 0);
+    h.ui()[output_edit].set_selection(0, 0);
     h.paint();
     if let Some(name) = screenshot {
         save_app_screenshot(h, name);
@@ -568,7 +568,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         let total: i32 = h.ui()[list]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .sum();
         let border = h.ui().theme_metrics().field_border.max(0) * 2;
         assert!(
@@ -642,18 +642,18 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         let groups = h.ui()[list].group_list().to_vec();
         assert!(!groups.is_empty(), "loss entries use native group headings");
         assert!(
-            groups.iter().all(|group| group.title().contains(" (")),
+            groups.iter().all(|group| group.caption().contains(" (")),
             "group headings carry entry counts: {groups:?}"
         );
         assert!(
             groups
                 .iter()
-                .all(|group| !group.title().contains(".ini") && !group.title().contains('-')),
+                .all(|group| !group.caption().contains(".ini") && !group.caption().contains('-')),
             "group headings name plain categories, not files or codes: {groups:?}"
         );
         let titles: Vec<String> = groups
             .iter()
-            .map(|group| group.title().to_owned())
+            .map(|group| group.caption().to_owned())
             .collect();
         for category in &open_loss_doc(&h).categories {
             assert!(
@@ -700,7 +700,7 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
             .find(|document| document.key == DocKey::LossReport)
             .map(|document| document.panel)
             .expect("loss report document");
-        assert_eq!(h.ui()[panel].title(), "Export Report");
+        assert_eq!(h.ui()[panel].caption(), "Export Report");
     }
 
     // Sorting and link activation on the loss tab.
@@ -937,7 +937,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
         let row = dialog.names.iter().position(|name| name == "deep").unwrap();
         (row, dialog.list)
     };
-    h.ui()[list].select(Some(select_row));
+    h.ui()[list].set_selected(Some(select_row));
     h.send(Msg::Work(WorkMsg::TargetsSelect(select_row)));
     h.paint();
     save_app_screenshot(&mut h, "m11-b-targets.png");
@@ -1441,7 +1441,7 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
             "folder picker opens from Options"
         );
         h.send(Msg::Work(WorkMsg::FolderDialogResult(
-            bevel::FolderDialogResult::Cancelled,
+            bevel::FolderDialogResult::Canceled,
         )));
         h.paint();
         assert!(h.app().folder_pick.is_none());
@@ -1578,7 +1578,7 @@ fn import_flow_real_server_and_client_conflicts_and_choosing_source() {
         "choosing another source updates the row"
     );
     assert_eq!(
-        h.ui()[source_combo].selection(),
+        h.ui()[source_combo].selected(),
         Some(other),
         "source combo follows the choice"
     );
@@ -2003,7 +2003,7 @@ fn ux_dialogs_screenshot_tour() {
             h.send(Msg::Work(WorkMsg::ImportProjectFolder(
                 target.to_string_lossy().into_owned(),
             )));
-            h.ui()[target_edit].select(0, 0);
+            h.ui()[target_edit].set_selection(0, 0);
             h.paint();
         }
         shot(&mut h, "import");
@@ -2135,7 +2135,7 @@ fn ux_dialogs_screenshot_tour() {
             .and_then(|document| document.loss.as_ref())
             .map(|loss| loss.list)
         {
-            h.ui()[list].select(Some(0));
+            h.ui()[list].set_selected(Some(0));
             h.send(Msg::Work(WorkMsg::LossSelect(0)));
         }
         h.paint();
@@ -2590,7 +2590,7 @@ fn r5_build_and_targets_dialogs_show_all_targets_without_scrolling() {
         let widths: Vec<i32> = h.ui()[list]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         assert!(
             widths.iter().sum::<i32>() <= rect.width - 4,
@@ -2760,7 +2760,7 @@ fn w3_new_project_uses_game_version_and_plain_git_caption() {
         "Track Changes with Git"
     );
     assert_eq!(
-        h.ui()[git_check].hint_text(),
+        h.ui()[git_check].hint(),
         "Creates a Git repository, so you can see and undo changes.",
         "the Git tooltip is one plain line"
     );
@@ -2921,7 +2921,7 @@ fn w3_dialogs_screenshot_tour() {
             .and_then(|document| document.loss.as_ref())
             .map(|loss| loss.list)
         {
-            h.ui()[list].select(Some(0));
+            h.ui()[list].set_selected(Some(0));
             h.send(Msg::Work(WorkMsg::LossSelect(0)));
         }
         h.paint();

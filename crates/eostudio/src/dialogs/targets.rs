@@ -120,13 +120,13 @@ pub fn show_targets_dialog(
         targets_group,
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Targets")
+            .with_accessible_name("Targets")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Target").width(110))
-            .column(Column::new("Output").width(output_width))
-            .column(Column::new("File IDs").width(200))
-            .column(Column::new("Migrations").width(245))
+            .column(Column::new("Target").with_width(110))
+            .column(Column::new("Output").with_width(output_width))
+            .column(Column::new("File IDs").with_width(200))
+            .column(Column::new("Migrations").with_width(245))
             .bounds(12, 22, list_width, list_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .on_change(|row| Msg::Work(WorkMsg::TargetsSelect(row.unwrap_or(usize::MAX)))),
@@ -164,7 +164,7 @@ pub fn show_targets_dialog(
     let output_edit = form.add_to(
         settings,
         Edit::new("")
-            .accessible_name("Output folder")
+            .with_accessible_name("Output folder")
             .bounds(84, 56, browse_x - 8 - 84, 21)
             .on_change(|text| Msg::Work(WorkMsg::TargetsOutput(text))),
     );
@@ -178,10 +178,10 @@ pub fn show_targets_dialog(
     let id_policy_combo = form.add_to(
         settings,
         ComboBox::new()
-            .accessible_name("File IDs")
+            .with_accessible_name("File IDs")
             .style(ComboStyle::DropDownList)
             .items(ID_POLICY_LABELS)
-            .selected(0)
+            .with_selected(0)
             .bounds(84, 88, 220, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsIdPolicy(row.unwrap_or(0)))),
     );
@@ -192,7 +192,7 @@ pub fn show_targets_dialog(
     let server_schema_combo = form.add_to(
         settings,
         ComboBox::new()
-            .accessible_name("SQL migrations")
+            .with_accessible_name("SQL migrations")
             .style(ComboStyle::DropDownList)
             .items([
                 "(none)",
@@ -200,7 +200,7 @@ pub fn show_targets_dialog(
                 crate::display::server_schema_label(ServerSchema::Eoserv),
                 crate::display::server_schema_label(ServerSchema::Reoserv),
             ])
-            .selected(0)
+            .with_selected(0)
             .bounds(426, 88, 220, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsServerSchema(row.unwrap_or(0)))),
     );
@@ -418,9 +418,9 @@ fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
     if let Some(selected) = dialog.selected.as_ref()
         && let Some(row) = dialog.names.iter().position(|name| name == selected)
     {
-        ui[dialog.list].select(Some(row));
+        ui[dialog.list].set_selected(Some(row));
     } else {
-        ui[dialog.list].select(None);
+        ui[dialog.list].set_selected(None);
     }
 }
 
@@ -452,9 +452,9 @@ fn load_target(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog, name: &str) {
     ui[dialog.target_label].set_caption(crate::display::target_name(target.format));
     ui[dialog.output_edit].set_text(dialog.output.clone());
     ui[dialog.output_edit].set_hint(dialog.output.clone());
-    ui[dialog.output_edit].select(0, 0);
-    ui[dialog.id_policy_combo].select(Some(dialog.id_policy_index));
-    ui[dialog.server_schema_combo].select(Some(dialog.server_schema_index));
+    ui[dialog.output_edit].set_selection(0, 0);
+    ui[dialog.id_policy_combo].set_selected(Some(dialog.id_policy_index));
+    ui[dialog.server_schema_combo].set_selected(Some(dialog.server_schema_index));
     ui[dialog.sqlite_check].set_checked(dialog.sqlite);
     ui[dialog.mysql_check].set_checked(dialog.mysql);
     ui[dialog.server_schema_combo].set_enabled(!is_client);
@@ -478,8 +478,8 @@ fn clear_fields(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
     ui[dialog.target_label].set_caption("No target selected");
     ui[dialog.output_edit].set_text("");
     ui[dialog.output_edit].set_hint("");
-    ui[dialog.id_policy_combo].select(Some(0));
-    ui[dialog.server_schema_combo].select(Some(0));
+    ui[dialog.id_policy_combo].set_selected(Some(0));
+    ui[dialog.server_schema_combo].set_selected(Some(0));
     ui[dialog.sqlite_check].set_checked(false);
     ui[dialog.mysql_check].set_checked(false);
     ui[dialog.server_schema_combo].set_enabled(false);

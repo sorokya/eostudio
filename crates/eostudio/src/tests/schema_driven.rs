@@ -124,9 +124,9 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
             panic!("item name is a string edit");
         };
         assert!(
-            h.ui()[*widget].hint_text().contains("Max length 252"),
+            h.ui()[*widget].hint().contains("Max length 252"),
             "name tooltip has max length: {}",
-            h.ui()[*widget].hint_text()
+            h.ui()[*widget].hint()
         );
         assert!(
             editor.range_label(&FieldPath::new("graphic_id")).is_none(),
@@ -138,11 +138,9 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
             panic!("item graphic is a spin edit");
         };
         assert!(
-            h.ui()[*widget]
-                .hint_text()
-                .contains("Range 0\u{2013}64,008"),
+            h.ui()[*widget].hint().contains("Range 0\u{2013}64,008"),
             "graphic tooltip has the range: {}",
-            h.ui()[*widget].hint_text()
+            h.ui()[*widget].hint()
         );
         assert!(
             editor.range_label(&FieldPath::new("spec1")).is_none(),
@@ -153,11 +151,9 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
             panic!("item spec1 is a spin edit");
         };
         assert!(
-            h.ui()[*widget]
-                .hint_text()
-                .contains("Range 0\u{2013}16,194,276"),
+            h.ui()[*widget].hint().contains("Range 0\u{2013}16,194,276"),
             "spec1 tooltip keeps the full range: {}",
-            h.ui()[*widget].hint_text()
+            h.ui()[*widget].hint()
         );
         let level_range = editor
             .range_label(&FieldPath::new("level_requirement"))
@@ -169,9 +165,9 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
             panic!("level requirement spin edit");
         };
         assert!(
-            h.ui()[*widget].hint_text().contains("Range 0\u{2013}253"),
+            h.ui()[*widget].hint().contains("Range 0\u{2013}253"),
             "level requirement tooltip has the range: {}",
-            h.ui()[*widget].hint_text()
+            h.ui()[*widget].hint()
         );
         assert!(!editor.references.links.is_empty(), "item has references");
         let list_rect = h
@@ -328,13 +324,13 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     };
     assert!(reference_count > 4, "list has more than four references");
     save_app_screenshot(&mut h, "m48-b-many-references.png");
-    h.ui()[references_scroll].scroll_to(Point::new(0, 1000));
+    h.ui()[references_scroll].set_scroll_position(Point::new(0, 1000));
     h.paint();
     assert!(
-        h.ui()[references_scroll].position().y > 0,
+        h.ui()[references_scroll].scroll_position().y > 0,
         "many-reference list scrolls vertically"
     );
-    h.ui()[references_scroll].scroll_to(Point::new(0, 0));
+    h.ui()[references_scroll].set_scroll_position(Point::new(0, 0));
     h.paint();
     let before = h.app().documents.len();
     h.click_widget(first_link);
@@ -623,10 +619,10 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         assert!(!stats.enabled.get(), "Stats tab is disabled for Teleport");
         assert!(
             h.ui()[stats.sheet.expect("Stats sheet")]
-                .hint_text()
+                .hint()
                 .contains("Not used by Teleport items"),
             "Stats tab tooltip: {}",
-            h.ui()[stats.sheet.expect("Stats sheet")].hint_text()
+            h.ui()[stats.sheet.expect("Stats sheet")].hint()
         );
         assert!(
             stats.sections.iter().any(|section| section.collapsed.get()
@@ -787,9 +783,9 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         let spec1_button = editor.gfx_picker_buttons[&FieldPath::new("spec1")];
         assert!(h.ui()[spec1_button].is_visible());
         assert!(
-            h.ui()[spec1_button].hint_text().contains("Female Armor"),
+            h.ui()[spec1_button].hint().contains("Female Armor"),
             "female armor thumbnail/tooltip: {}",
-            h.ui()[spec1_button].hint_text()
+            h.ui()[spec1_button].hint()
         );
         let RecordPreview::Item(preview) = editor.preview.as_ref().expect("item preview") else {
             panic!("item preview");
@@ -841,9 +837,9 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         let editor = w2_editor(&h, &armor_doc);
         let spec1_button = editor.gfx_picker_buttons[&FieldPath::new("spec1")];
         assert!(
-            h.ui()[spec1_button].hint_text().contains("Male Armor"),
+            h.ui()[spec1_button].hint().contains("Male Armor"),
             "male armor thumbnail/tooltip: {}",
-            h.ui()[spec1_button].hint_text()
+            h.ui()[spec1_button].hint()
         );
         let RecordPreview::Item(preview) = editor.preview.as_ref().expect("item preview") else {
             panic!("item preview");
@@ -887,7 +883,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         let editor = w2_editor(&h, &armor_doc);
         let spec1_button = editor.gfx_picker_buttons[&FieldPath::new("spec1")];
         assert!(
-            h.ui()[spec1_button].hint_text().contains("Male Armor"),
+            h.ui()[spec1_button].hint().contains("Male Armor"),
             "redo keeps the male armor presentation"
         );
     }
@@ -903,9 +899,9 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         let spec1_button = editor.gfx_picker_buttons[&FieldPath::new("spec1")];
         assert!(h.ui()[spec1_button].is_visible());
         assert!(
-            h.ui()[spec1_button].hint_text().contains("Male Weapons"),
+            h.ui()[spec1_button].hint().contains("Male Weapons"),
             "weapon thumbnail is the male library: {}",
-            h.ui()[spec1_button].hint_text()
+            h.ui()[spec1_button].hint()
         );
     }
     save_app_screenshot(&mut h, "m48-b2-item-weapon.png");
@@ -950,9 +946,9 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             let sheet = tab.sheet.expect("tab sheet");
             assert!(!h.ui()[sheet].is_enabled());
             assert!(
-                h.ui()[sheet].hint_text().contains("Not used by Quest NPCs"),
+                h.ui()[sheet].hint().contains("Not used by Quest NPCs"),
                 "{caption} tooltip: {}",
-                h.ui()[sheet].hint_text()
+                h.ui()[sheet].hint()
             );
             assert!(
                 tab.sections.iter().all(|section| section.collapsed.get()),

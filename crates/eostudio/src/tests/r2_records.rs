@@ -155,7 +155,7 @@ fn r2_review_shop_item_column_caps_duplicate_detail_width() {
         .get(&FieldPath::new("trades"))
         .expect("trades grid")
         .grid;
-    let width = h.ui()[trades_grid].columns()[0].get_width();
+    let width = h.ui()[trades_grid].columns()[0].width();
     assert!(
         width <= 230,
         "the item column does not grow past about 220 px for a long duplicate detail: {width} px for {label:?}"
@@ -550,7 +550,7 @@ fn r2_records_grid_picker_create_returns_to_the_same_cell_in_one_undo_step() {
     let cell_path = FieldPath::new("drops[0].drops[0].item_id");
     let old_value =
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &cell_path).unwrap();
-    h.ui()[drops_grid].select(Some((0, 0)));
+    h.ui()[drops_grid].set_selected(Some((0, 0)));
     h.focus_widget(drops_grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     let pick = h.app().ref_ui.picker.pick_list();
@@ -1128,9 +1128,9 @@ fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
     h.focus_widget(weight_spin);
     settle(&mut h);
     h.ui()[weight_spin].set_caret(1);
-    h.ui()[general_scroll].scroll_to(Point::new(0, 80));
+    h.ui()[general_scroll].set_scroll_position(Point::new(0, 80));
     settle(&mut h);
-    let saved_scroll = h.ui()[general_scroll].position();
+    let saved_scroll = h.ui()[general_scroll].scroll_position();
     assert!(
         saved_scroll.y > 0,
         "the General tab scrolls: {saved_scroll:?}"
@@ -1152,7 +1152,7 @@ fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
         "returning to the tab restores the text caret"
     );
     assert_eq!(
-        h.ui()[general_scroll].position(),
+        h.ui()[general_scroll].scroll_position(),
         saved_scroll,
         "returning to the tab restores the scroll position"
     );
@@ -1177,7 +1177,7 @@ fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
         "returning to the document restores the field"
     );
     assert_eq!(h.ui()[weight_spin].caret(), 1);
-    assert_eq!(h.ui()[general_scroll].position(), saved_scroll);
+    assert_eq!(h.ui()[general_scroll].scroll_position(), saved_scroll);
 
     // Return to the document again after moving focus elsewhere: not the first field.
     h.send(Msg::Document(DocumentMsg::Activate(other.clone())));
@@ -1205,7 +1205,7 @@ fn r2_records_returning_to_a_tab_restores_field_cell_caret_and_scroll() {
         .grid;
     let rows = h.ui()[grid].rows();
     if rows > 0 {
-        h.ui()[grid].select(Some((rows - 1, 1)));
+        h.ui()[grid].set_selected(Some((rows - 1, 1)));
         h.focus_widget(grid);
         settle(&mut h);
         select_doc_tab(&mut h, &npc_doc, "Combat");
@@ -1418,7 +1418,7 @@ fn r2_records_bulk_starts_from_tree_selection_and_filter() {
                 .unwrap_or_else(|| panic!("tree row for {key}"))
         })
         .collect();
-    h.ui()[tree].select_many(rows);
+    h.ui()[tree].set_selected_rows(rows);
     settle(&mut h);
     open_bulk(&mut h, "classes");
     {
@@ -1438,7 +1438,7 @@ fn r2_records_bulk_starts_from_tree_selection_and_filter() {
 
     // Tree filter carries over and starts with its matching records selected.
     let name = display::record_name(&project, "classes", &key1);
-    h.ui()[tree].select(None);
+    h.ui()[tree].set_selected(None);
     m47_v1_tree_set_filter(&mut h, &name);
     open_bulk(&mut h, "classes");
     {
@@ -1778,7 +1778,7 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
     h.focus_widget(op_combo);
     h.press_key(InputKey::Down, Modifiers::NONE);
     settle(&mut h);
-    assert_eq!(h.ui()[op_combo].selection(), Some(1), "Down picks Add");
+    assert_eq!(h.ui()[op_combo].selected(), Some(1), "Down picks Add");
     assert_eq!(
         h.ui()[str_edit].text(),
         "",
@@ -1812,7 +1812,7 @@ fn r2_review_bulk_typing_keyboard_operation_and_preview_format() {
     h.press_key(InputKey::Down, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(
-        h.ui()[op_combo].selection(),
+        h.ui()[op_combo].selected(),
         Some(2),
         "Down again picks Subtract"
     );
@@ -2126,7 +2126,7 @@ fn r2_records_master_detail_invalid_row_stays_findable_with_typed_text() {
     );
 
     // Select the second skill row: the error must stay with row 0.
-    h.ui()[grid].select(Some((1, 0)));
+    h.ui()[grid].set_selected(Some((1, 0)));
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: doc.clone(),
         path: list_path.clone(),
@@ -2298,13 +2298,13 @@ fn r2_records_reference_focus_typing_and_plain_wording() {
     settle(&mut h);
     let field = ref_field_binding(h.app(), &doc, &FieldPath::new("behavior_id"));
     assert!(
-        h.ui()[field.link].hint_text().is_empty(),
+        h.ui()[field.link].hint().is_empty(),
         "ref link has no tooltip: {}",
-        h.ui()[field.link].hint_text()
+        h.ui()[field.link].hint()
     );
     assert!(
         h.ui()[field.link]
-            .accessible_description_text()
+            .accessible_description()
             .is_some_and(|text| !text.is_empty()),
         "ref link keeps its accessible description"
     );
@@ -2397,7 +2397,7 @@ fn r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only() {
         "typing goes to the picker filter box"
     );
     assert!(
-        h.ui()[list].selection().is_none(),
+        h.ui()[list].selected().is_none(),
         "an unset graphic starts with nothing preselected"
     );
     h.type_text("1");
@@ -2409,7 +2409,7 @@ fn r2_records_graphic_picker_filter_focus_no_preselection_and_unused_only() {
         };
         assert_eq!(filter, "1", "typing filters the picker");
         assert!(
-            h.ui()[list].selection().is_none(),
+            h.ui()[list].selected().is_none(),
             "filtering with nothing selected does not preselect the first row"
         );
     }
@@ -2718,7 +2718,7 @@ fn r5_typing_pause_refresh_keeps_caret_and_selection() {
     h.focus_widget(name_edit);
     h.ui()[name_edit].select_all();
     h.type_text("Caret Keeper");
-    h.ui()[name_edit].select(1, 5);
+    h.ui()[name_edit].set_selection(1, 5);
     settle(&mut h);
     h.run_timers_after(Duration::from_millis(350));
     settle(&mut h);
@@ -2952,7 +2952,7 @@ fn r5_typing_record_name_keeps_title_tree_and_usages_correct() {
         .map(|document| document.panel)
         .expect("npc panel");
     assert_eq!(
-        h.ui()[panel].title(),
+        h.ui()[panel].caption(),
         new_npc_name,
         "document tab title follows the typed name"
     );
@@ -3218,7 +3218,7 @@ fn r2_records_review_screenshots() {
             .get(&FieldPath::new("trades"))
             .expect("shop trades grid")
             .grid;
-        h.ui()[trades_grid].select(Some((0, 0)));
+        h.ui()[trades_grid].set_selected(Some((0, 0)));
         h.focus_widget(trades_grid);
         h.press_key(InputKey::F(2), Modifiers::NONE);
         settle(&mut h);

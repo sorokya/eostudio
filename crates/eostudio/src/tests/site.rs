@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::gui_doc::try_it::TryItMsg;
-use bevel::testing::Image as FrameImage;
+use bevel::testing::Screenshot as FrameImage;
 use bevel::{ComboBox, Cursor, FormId, Rect};
 use eostudio_core::project::Project;
 use eostudio_render::{Camera, Clock};
@@ -782,7 +782,7 @@ impl Director {
             name: name.to_owned(),
         };
         director.h.set_elapsed(Duration::ZERO);
-        director.h.fire_due_timers();
+        director.h.run_due_timers();
         director
     }
 
@@ -840,7 +840,7 @@ impl Director {
         self.time += Duration::from_nanos(FRAME_NANOS);
         self.h.set_elapsed(self.time);
         while self.h.wait_for_message(Duration::ZERO) {}
-        self.h.fire_due_timers();
+        self.h.run_due_timers();
         before(self);
         self.emit();
     }
@@ -959,7 +959,7 @@ impl Director {
             loop {
                 self.time += Duration::from_nanos(FRAME_NANOS);
                 self.h.set_elapsed(self.time);
-                self.h.fire_due_timers();
+                self.h.run_due_timers();
                 if self.time >= target {
                     match ch {
                         '\n' => self.h.press_key(InputKey::Enter, Modifiers::NONE),
@@ -1935,7 +1935,7 @@ fn warm_warp_picture(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
     for _ in 0..30 {
         time += Duration::from_millis(40);
         h.set_elapsed(time);
-        h.fire_due_timers();
+        h.run_due_timers();
         h.paint();
         while h.wait_for_message(Duration::from_millis(10)) {}
         if map_doc(h, doc).warp_picture_image_ready() {
@@ -1951,12 +1951,12 @@ fn warm_warp_picture(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         while h.wait_for_message(Duration::from_millis(20)) {}
         time += Duration::from_millis(40);
         h.set_elapsed(time);
-        h.fire_due_timers();
+        h.run_due_timers();
         h.paint();
     }
     h.pointer_leave();
     h.set_elapsed(Duration::ZERO);
-    h.fire_due_timers();
+    h.run_due_timers();
 }
 
 fn capture_map_warps(out: &Path) {
@@ -2506,7 +2506,7 @@ fn capture_arena_move(out: &Path) {
     {
         let list = arena_doc_state(&h, &doc).list;
         assert_eq!(
-            h.ui()[list].selection(),
+            h.ui()[list].selected(),
             Some(0),
             "the first place starts selected"
         );
@@ -2523,7 +2523,7 @@ fn capture_arena_move(out: &Path) {
     {
         let list = arena_doc_state(&d.h, &doc).list;
         assert_eq!(
-            d.h.ui()[list].selection(),
+            d.h.ui()[list].selected(),
             Some(row),
             "clicking the list selects its place"
         );

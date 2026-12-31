@@ -224,7 +224,7 @@ impl TreeTooltipContext {
                 };
                 let tooltip = Tooltip::new(text);
                 Some(match image {
-                    Some(image) => tooltip.image(image),
+                    Some(image) => tooltip.with_image(image),
                     None => tooltip,
                 })
             }
@@ -288,8 +288,8 @@ fn tree_widget(
     tooltip_context: Arc<Mutex<TreeTooltipContext>>,
 ) -> TreeView<Msg> {
     TreeView::new()
-        .accessible_name("Project tree")
-        .images(images)
+        .with_accessible_name("Project tree")
+        .with_images(images)
         .show_lines(true)
         .show_buttons(true)
         .align(Align::Client)
@@ -645,7 +645,7 @@ impl ProjectTreeState {
         }
         self.refresh_tree(ui, tree_handle);
         if let Some(node) = ui[*tree_handle].find(node_key) {
-            ui[*tree_handle].select(Some(node));
+            ui[*tree_handle].set_selected(Some(node));
         }
     }
 
@@ -888,7 +888,7 @@ impl ProjectTreeState {
         }
         let selected_key = {
             let tree = &ui[*tree_handle];
-            tree.selection()
+            tree.selected()
                 .and_then(|node| tree.key(node).map(str::to_owned))
         };
 
@@ -1003,7 +1003,7 @@ impl ProjectTreeState {
             if let Some(key) = selected_key
                 && let Some(node) = tree.find(&key)
             {
-                tree.select(Some(node));
+                tree.set_selected(Some(node));
             }
         }
         let mut context = self
@@ -2398,7 +2398,7 @@ impl App {
                     };
                     dialog.dialect = dialect;
                     let combo = dialog.dialect_combo;
-                    ui[combo].select(Some(row.min(1)));
+                    ui[combo].set_selected(Some(row.min(1)));
                     dialogs::update_new_quest_dialog(ui, dialog);
                 }
             }
@@ -2417,7 +2417,7 @@ impl App {
                     dialog.item = None;
                     dialog.item_name.clear();
                     let combo = dialog.template_combo;
-                    ui[combo].select(Some(dialog.template.index()));
+                    ui[combo].set_selected(Some(dialog.template.index()));
                     dialogs::update_new_quest_dialog(ui, dialog);
                     ui.relayout(dialog.form);
                 }
@@ -2639,7 +2639,7 @@ impl App {
             return;
         };
         if !ui[tree_handle].is_selected(node) {
-            ui[tree_handle].select(Some(node));
+            ui[tree_handle].set_selected(Some(node));
         }
 
         let action_item =
@@ -2651,7 +2651,7 @@ impl App {
                     },
                 ));
                 if let Some(shortcut) = shortcut {
-                    item = item.shortcut(shortcut);
+                    item = item.with_shortcut(shortcut);
                 }
                 item
             };
@@ -2951,7 +2951,7 @@ impl App {
 
     fn selected_tree_keys(&self, ui: &Ui<Msg>) -> Vec<String> {
         let tree = &ui[self.project_tree];
-        tree.selected_nodes()
+        tree.selected_rows()
             .into_iter()
             .filter_map(|node| tree.key(node).map(str::to_owned))
             .collect()
@@ -3297,7 +3297,7 @@ impl App {
 
     fn selected_tree_key(&self, ui: &Ui<Msg>) -> Option<String> {
         let tree = &ui[self.project_tree];
-        tree.selection()
+        tree.selected()
             .and_then(|node| tree.key(node).map(str::to_owned))
     }
 
@@ -3523,7 +3523,7 @@ impl App {
             .filter_map(|key| ui[self.project_tree].find(key))
             .collect();
         if !nodes.is_empty() {
-            ui[self.project_tree].select_many(nodes);
+            ui[self.project_tree].set_selected_rows(nodes);
         }
         let message = if count == 1 {
             let (target, copy_key) = &created[0];

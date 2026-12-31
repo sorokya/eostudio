@@ -84,21 +84,21 @@ pub(crate) fn show(
     );
     let search = form.add(
         Edit::new("")
-            .placeholder("Search words\u{2026}")
-            .accessible_name("Search strings")
+            .with_placeholder("Search words\u{2026}")
+            .with_accessible_name("Search strings")
             .bounds(62, 32, WIDTH - 74, 21)
             .on_change(|text| Msg::Gui(GuiMsg::StringPickerFilter(text))),
     );
     let list = form.add(
         ListView::new()
-            .accessible_name("Strings")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Strings")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(bevel::Column::new("Words").width(WIDTH - 24 - 150))
-            .column(bevel::Column::new("Source").width(150))
+            .column(bevel::Column::new("Words").with_width(WIDTH - 24 - 150))
+            .column(bevel::Column::new("Source").with_width(150))
             .bounds(12, 62, WIDTH - 24, 282)
             .on_change(|row| Msg::Gui(GuiMsg::StringPickerSelect(row)))
             .on_activate(|_| Msg::Gui(GuiMsg::StringPickerAccept)),
@@ -112,7 +112,7 @@ pub(crate) fn show(
     let use_button = form.add(
         Button::new("Use String")
             .default(true)
-            .accessible_name("Use the selected string")
+            .with_accessible_name("Use the selected string")
             .bounds(WIDTH - 192, HEIGHT - 36, 100, 23)
             .on_click(Msg::Gui(GuiMsg::StringPickerAccept)),
     );
@@ -179,7 +179,7 @@ pub(crate) fn refresh(picker: &mut StringPicker, ui: &mut Ui<Msg>) {
             picker.selected = Some(0);
         }
     }
-    ui[picker.list].select(picker.selected);
+    ui[picker.list].set_selected(picker.selected);
     let chosen = picker.selected.and_then(|row| picker.visible.get(row));
     ui[picker.use_button].set_enabled(chosen.is_some());
     let text = chosen

@@ -72,7 +72,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
     );
     let scratch = review_dir();
     let gfx021_node = h.ui()[tree].find("gfx:gfx021").expect("NPC row");
-    h.ui()[tree].select(Some(gfx021_node));
+    h.ui()[tree].set_selected(Some(gfx021_node));
     h.render()
         .save_png(&scratch.join("f4-tree.png"))
         .expect("save f4-tree.png");
@@ -416,7 +416,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         .children(items_root)
         .and_then(|children| children.first().copied())
         .expect("first item row");
-    h.ui()[tree].select(Some(first_item));
+    h.ui()[tree].set_selected(Some(first_item));
     h.send(Msg::Tree(TreeMsg::Selected(Some(first_item))));
     if let Some(rect) = h.widget_rect(h.app().project_tree) {
         // Interface is the first root section, so Items' first child sits one
@@ -486,7 +486,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         .position(|entry| i64::from(entry.id) == item_graphic)
         .expect("current graphic in library");
     assert_eq!(
-        h.ui()[picker_list].selection(),
+        h.ui()[picker_list].selected(),
         Some(expected_row),
         "picker highlights the field's current graphic"
     );
@@ -563,7 +563,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             "animation tick {tick} keeps the chosen action"
         );
         assert_eq!(
-            h.ui()[armor_combo].selection(),
+            h.ui()[armor_combo].selected(),
             Some(1),
             "animation tick {tick} keeps Walk selected"
         );
@@ -667,7 +667,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         "clicking a visible cell must not scroll the grid"
     );
     assert_eq!(
-        h.ui()[npc_list].selection(),
+        h.ui()[npc_list].selected(),
         Some(scrolled_top * cols),
         "the clicked cell is in the top visible band"
     );
@@ -714,7 +714,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .as_ref()
             .unwrap();
         assert_eq!(gfx.npc_action, eostudio_render::NpcAction::Walk);
-        assert_eq!(h.ui()[npc_combo].selection(), Some(1));
+        assert_eq!(h.ui()[npc_combo].selected(), Some(1));
     }
     {
         let gfx = h.app().documents[doc_index(&h, &npc_doc)]
@@ -1077,7 +1077,7 @@ fn m46_g1_character_bodies_and_screenshot() {
             .as_ref()
             .unwrap();
         assert_eq!(gfx.character_action, expected_action, "action row {row}");
-        assert_eq!(h.ui()[combo].selection(), Some(row));
+        assert_eq!(h.ui()[combo].selected(), Some(row));
         let scene = h.ui()[preview].renderer().scene();
         assert!(
             scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
@@ -1130,7 +1130,7 @@ fn m46_g1_character_bodies_and_screenshot() {
         doc: doc_key.clone(),
         male: true,
     }));
-    assert_eq!(h.ui()[gender_combo].selection(), Some(1));
+    assert_eq!(h.ui()[gender_combo].selected(), Some(1));
     assert!(
         h.app().documents[doc_index(&h, &doc_key)]
             .gfx
@@ -2377,7 +2377,7 @@ fn w7_graphics_library_screenshots_and_missing_graphic_problems_both_sizes() {
             .position(|entry| entry.problem.code == "missing-graphic")
             .expect("a missing-graphic Problems row");
         let list = h.app().problem_state.list;
-        h.ui()[list].select(Some(row));
+        h.ui()[list].set_selected(Some(row));
         h.paint();
         h.paint();
         save_app_screenshot(&mut h, &format!("w7-graphics-{label}-problems.png"));
@@ -2502,7 +2502,7 @@ fn r6_missing_graphics_library_screenshots_both_sizes() {
             .position(|entry| entry.location == "Map Tiles")
             .expect("a Map Tiles graphics library Problems row");
         let list = h.app().problem_state.list;
-        h.ui()[list].select(Some(row));
+        h.ui()[list].set_selected(Some(row));
         h.paint();
         h.paint();
         save_app_screenshot(&mut h, &format!("r6-missing-graphics-{label}.png"));
@@ -3020,7 +3020,7 @@ fn r12_combo_effect_target_picks_with_mouse_while_effect_animates() {
             .as_ref()
             .unwrap();
         assert_eq!(gfx.effect_target, crate::client_view::EffectTarget::Npc);
-        assert_eq!(h.ui()[combo].selection(), Some(1));
+        assert_eq!(h.ui()[combo].selected(), Some(1));
     }
     for tick_index in 0..5 {
         tick(&mut h);
@@ -3033,7 +3033,7 @@ fn r12_combo_effect_target_picks_with_mouse_while_effect_animates() {
             crate::client_view::EffectTarget::Npc,
             "tick {tick_index} keeps the mouse pick"
         );
-        assert_eq!(h.ui()[combo].selection(), Some(1));
+        assert_eq!(h.ui()[combo].selected(), Some(1));
     }
 }
 
@@ -3090,7 +3090,7 @@ fn r12_combo_player_preview_action_and_gender_pick_with_mouse_while_animating() 
         tick(&mut h);
         let gfx = h.app().documents[doc_index(&h, &doc)].gfx.as_ref().unwrap();
         assert_eq!(gfx.character_action, eostudio_render::CharacterAction::Walk);
-        assert_eq!(h.ui()[action_combo].selection(), Some(1));
+        assert_eq!(h.ui()[action_combo].selected(), Some(1));
     }
     // Gender list: Female -> Male with the mouse while the preview plays.
     open_combo_with_mouse(&mut h, gender_combo);
@@ -3113,6 +3113,6 @@ fn r12_combo_player_preview_action_and_gender_pick_with_mouse_while_animating() 
         tick(&mut h);
         let gfx = h.app().documents[doc_index(&h, &doc)].gfx.as_ref().unwrap();
         assert!(gfx.male);
-        assert_eq!(h.ui()[gender_combo].selection(), Some(1));
+        assert_eq!(h.ui()[gender_combo].selected(), Some(1));
     }
 }

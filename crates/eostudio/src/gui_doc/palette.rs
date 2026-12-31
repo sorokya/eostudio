@@ -721,7 +721,7 @@ pub(crate) fn refresh_palette(
                 .position(|item| item.key == key && item.group == palette.group)
         })
         .or_else(|| palette.visible.first().copied());
-    ui[palette.group_combo].select(Some(palette.group));
+    ui[palette.group_combo].set_selected(Some(palette.group));
     redraw_palette(ui, doc);
 }
 

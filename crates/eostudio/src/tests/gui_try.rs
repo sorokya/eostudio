@@ -216,11 +216,11 @@ fn try_it_hint_lives_in_the_status_bar_not_a_canvas_tooltip() {
     let doc = open_try_it(&mut h, "shop");
     let canvas = try_it_doc(&h, &doc).canvas;
     assert!(
-        h.ui()[canvas].hint_text().is_empty(),
+        h.ui()[canvas].hint().is_empty(),
         "the game view has no hover tooltip: {:?}",
-        h.ui()[canvas].hint_text()
+        h.ui()[canvas].hint()
     );
-    assert!(h.ui()[canvas].tooltip_content().is_none());
+    assert!(h.ui()[canvas].tooltip().is_none());
 
     let point = point_for(&h, &doc, 320, 240);
     h.pointer_move(point);
@@ -287,10 +287,7 @@ fn screen_editor_try_it_button_and_tools_menu() {
             .expect("screen editor document");
         (doc.try_it, doc.zoom_in)
     };
-    assert_eq!(
-        h.ui()[button].hint_text(),
-        "Try this screen as in the game (F5)"
-    );
+    assert_eq!(h.ui()[button].hint(), "Try this screen as in the game (F5)");
     let rect = h.widget_rect(button).expect("Try It button shown");
     let zoom_rect = h.widget_rect(zoom_in).expect("Zoom In button shown");
     assert!(
@@ -1414,14 +1411,14 @@ fn contents_groups_item_names_help_collapse_and_splitter() {
             .is_some_and(|text| !text.is_empty()),
         "the selected row shows its help line"
     );
-    h.ui()[props].select(bevel::PropertyId::new(13));
+    h.ui()[props].set_selected(bevel::PropertyId::new(13));
     assert!(
         h.ui()[props]
             .selected_description()
             .is_some_and(|text| text.contains("armor")),
         "selecting a row shows that row's help"
     );
-    h.ui()[props].select(bevel::PropertyId::new(5));
+    h.ui()[props].set_selected(bevel::PropertyId::new(5));
     assert!(
         h.ui()[props]
             .selected_description()

@@ -127,75 +127,75 @@ fn shape_menu() -> Menu<Msg> {
 pub fn build(images: ImageList) -> ToolBar<Msg> {
     let mut bar = ToolBar::new()
         .flat(true)
-        .images(images)
+        .with_images(images)
         .button(
             ToolButton::new("Open")
                 .image(icon::OPEN)
                 .hint(format!("Open Project ({})", Shortcut::command('o')))
-                .on_click(|| Msg::Menu(MenuMsg::OpenProject)),
+                .on_click(Msg::Menu(MenuMsg::OpenProject)),
         )
         .button(
             ToolButton::new("Save")
                 .image(icon::SAVE)
                 .enabled(false)
                 .hint(format!("Save Project ({})", Shortcut::command('s')))
-                .on_click(|| Msg::Menu(MenuMsg::Save)),
+                .on_click(Msg::Menu(MenuMsg::Save)),
         )
         .button(
             ToolButton::new("Search")
                 .image(icon::FIND)
                 .enabled(false)
                 .hint(format!("Find in project ({})", Shortcut::command('f')))
-                .on_click(|| Msg::Menu(MenuMsg::Find)),
+                .on_click(Msg::Menu(MenuMsg::Find)),
         )
         .button(
             ToolButton::new("Build")
                 .image(icon::BUILD)
                 .enabled(false)
                 .hint("Build project (F7)")
-                .on_click(|| Msg::Menu(MenuMsg::BuildProject)),
+                .on_click(Msg::Menu(MenuMsg::BuildProject)),
         )
         .button(
             ToolButton::new("Undo")
                 .image(icon::UNDO)
                 .enabled(false)
                 .hint(format!("Undo ({})", Shortcut::command('z')))
-                .on_click(|| Msg::Menu(MenuMsg::Undo)),
+                .on_click(Msg::Menu(MenuMsg::Undo)),
         )
         .button(
             ToolButton::new("Redo")
                 .image(icon::REDO)
                 .enabled(false)
                 .hint(format!("Redo ({})", crate::shortcuts::redo()))
-                .on_click(|| Msg::Menu(MenuMsg::Redo)),
+                .on_click(Msg::Menu(MenuMsg::Redo)),
         )
         .button(
             ToolButton::new("Cut")
                 .image(icon::CUT)
                 .enabled(false)
                 .hint(format!("Cut ({})", Shortcut::command('x')))
-                .on_click(|| Msg::Menu(MenuMsg::Cut)),
+                .on_click(Msg::Menu(MenuMsg::Cut)),
         )
         .button(
             ToolButton::new("Copy")
                 .image(icon::COPY)
                 .enabled(false)
                 .hint(format!("Copy ({})", Shortcut::command('c')))
-                .on_click(|| Msg::Menu(MenuMsg::Copy)),
+                .on_click(Msg::Menu(MenuMsg::Copy)),
         )
         .button(
             ToolButton::new("Paste")
                 .image(icon::PASTE)
                 .enabled(false)
                 .hint(format!("Paste ({})", Shortcut::command('v')))
-                .on_click(|| Msg::Menu(MenuMsg::Paste)),
+                .on_click(Msg::Menu(MenuMsg::Paste)),
         )
         .button(
             ToolButton::new("Delete")
                 .image(icon::DELETE)
                 .enabled(false)
                 .hint("Delete (Delete)")
-                .on_click(|| Msg::Menu(MenuMsg::Delete)),
+                .on_click(Msg::Menu(MenuMsg::Delete)),
         )
         .button(ToolButton::separator());
 
@@ -206,7 +206,7 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                 .grouped(true)
                 .down(tool == Tool::Brush)
                 .hint(tool.hint())
-                .on_click(move || Msg::View(ViewMsg::MapTool(tool))),
+                .on_click_with(move || Msg::View(ViewMsg::MapTool(tool))),
         );
     }
     bar = bar
@@ -214,63 +214,63 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
             ToolButton::drop_down("Brush shape", shape_menu())
                 .image(icon::BRUSH_SHAPE)
                 .hint("Choose a brush shape or a custom shape")
-                .on_click(|| Msg::View(ViewMsg::OpenBrushShapeEditor)),
+                .on_click(Msg::View(ViewMsg::OpenBrushShapeEditor)),
         )
         .button(ToolButton::separator())
         .button(
             ToolButton::check("Iso Grid")
                 .image(icon::GRID)
                 .hint("Iso Grid: show or hide the iso grid overlay")
-                .on_click(|| Msg::View(ViewMsg::ToggleMapGrid)),
+                .on_click(Msg::View(ViewMsg::ToggleMapGrid)),
         )
         .button(
             ToolButton::check("Specs")
                 .image(icon::SPECS)
                 .hint("Specs: show or hide the tile-specs layer")
-                .on_click(|| Msg::View(ViewMsg::ToggleMapSpecs)),
+                .on_click(Msg::View(ViewMsg::ToggleMapSpecs)),
         )
         .button(
             ToolButton::check("Animate")
                 .image(icon::ANIMATE)
                 .hint("Animate: animate tiles and standing NPCs")
-                .on_click(|| Msg::View(ViewMsg::ToggleMapAnimate)),
+                .on_click(Msg::View(ViewMsg::ToggleMapAnimate)),
         )
         .button(
             ToolButton::check("Overlays")
                 .image(icon::OVERLAYS)
                 .hint("Overlays: show or hide warp and sign markers")
-                .on_click(|| Msg::View(ViewMsg::ToggleMapOverlays)),
+                .on_click(Msg::View(ViewMsg::ToggleMapOverlays)),
         )
         .button(
             ToolButton::check("Arena")
                 .image(icon::ARENA)
                 .hint("Arena: show this map's arena places and links")
-                .on_click(|| Msg::View(ViewMsg::ToggleMapArena)),
+                .on_click(Msg::View(ViewMsg::ToggleMapArena)),
         )
         .button(
             ToolButton::check("Minimap")
                 .image(icon::MAPS)
                 .hint("Minimap: show or hide the map overview")
-                .on_click(|| Msg::View(ViewMsg::ToggleMapMinimap)),
+                .on_click(Msg::View(ViewMsg::ToggleMapMinimap)),
         )
         .button(
             ToolButton::check("Walkability")
                 .image(icon::WALKABILITY)
                 .hint("Walkability: tint blocked, NPCs-blocked and unreachable tiles")
-                .on_click(|| Msg::View(ViewMsg::ToggleMapWalkability)),
+                .on_click(Msg::View(ViewMsg::ToggleMapWalkability)),
         )
         .button(ToolButton::separator())
         .button(
             ToolButton::new("Zoom Out")
                 .image(icon::ZOOM_OUT)
                 .hint(format!("Zoom out ({})", crate::shortcuts::zoom_out()))
-                .on_click(|| Msg::View(ViewMsg::MapZoomOut)),
+                .on_click(Msg::View(ViewMsg::MapZoomOut)),
         )
         .button(
             ToolButton::new("Zoom In")
                 .image(icon::ZOOM_IN)
                 .hint(format!("Zoom in ({})", crate::shortcuts::zoom_in()))
-                .on_click(|| Msg::View(ViewMsg::MapZoomIn)),
+                .on_click(Msg::View(ViewMsg::MapZoomIn)),
         )
         .button(
             ToolButton::new("Actual Size")
@@ -279,7 +279,7 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                     "Actual size, 100% ({})",
                     crate::shortcuts::zoom_actual()
                 ))
-                .on_click(|| Msg::View(ViewMsg::MapZoomActual)),
+                .on_click(Msg::View(ViewMsg::MapZoomActual)),
         )
         .button(ToolButton::separator())
         .button(
@@ -287,14 +287,14 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                 .image(icon::BACK)
                 .enabled(false)
                 .hint("Back in navigation history (Alt+Left)")
-                .on_click(|| Msg::View(ViewMsg::MapBack)),
+                .on_click(Msg::View(ViewMsg::MapBack)),
         )
         .button(
             ToolButton::new("Forward")
                 .image(icon::FORWARD)
                 .enabled(false)
                 .hint("Forward in navigation history (Alt+Right)")
-                .on_click(|| Msg::View(ViewMsg::MapForward)),
+                .on_click(Msg::View(ViewMsg::MapForward)),
         );
     bar
 }
@@ -421,6 +421,6 @@ fn set_brush_shape_summary(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, summ
         ToolButton::drop_down(caption, shape_menu())
             .image(icon::BRUSH_SHAPE)
             .hint(hint)
-            .on_click(|| Msg::View(ViewMsg::OpenBrushShapeEditor)),
+            .on_click(Msg::View(ViewMsg::OpenBrushShapeEditor)),
     );
 }

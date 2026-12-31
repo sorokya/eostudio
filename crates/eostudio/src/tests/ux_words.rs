@@ -583,10 +583,10 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
         let group = editor.record_group();
         assert!(
             h.ui()[group]
-                .hint_text()
+                .hint()
                 .contains(&format!("Key: {}", item_key.as_str())),
             "the record key moved to the Record group tooltip: {:?}",
-            h.ui()[group].hint_text()
+            h.ui()[group].hint()
         );
         for handle in h.widgets::<bevel::Label>() {
             if h.ui()[handle].is_visible()
@@ -625,7 +625,7 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
         let display_name = display::quest_name(&project, &key);
         assert_eq!(h.ui()[title_label].caption(), "Title:");
         assert_eq!(h.ui()[title_edit].text(), display_name);
-        assert_eq!(h.ui()[panel].title(), display_name);
+        assert_eq!(h.ui()[panel].caption(), display_name);
         assert!(!h.ui()[title_edit].text().contains(key.as_str()));
         let memo = h
             .app()
@@ -663,7 +663,7 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
             (doc.info, document.panel)
         };
         let detail = h.ui()[info].caption().to_owned();
-        assert_eq!(h.ui()[panel].title(), "Credits");
+        assert_eq!(h.ui()[panel].caption(), "Credits");
         assert_eq!(detail, "Text lines \u{00b7} 28 lines");
         assert!(!detail.contains("dat001") && !detail.contains("toml"));
         assert!(
@@ -690,7 +690,7 @@ fn ux_words_no_raw_keys_or_internal_wording_in_screens() {
             (help.info, help.title_label, document.panel)
         };
         let detail = h.ui()[info].caption().to_owned();
-        assert_eq!(h.ui()[panel].title(), "Index");
+        assert_eq!(h.ui()[panel].caption(), "Index");
         assert_eq!(h.ui()[title_label].caption(), "Index");
         assert!(
             detail.contains("Help page") && detail.contains("preview matches the game window"),
@@ -1279,7 +1279,7 @@ fn shell_and_dialog_captions_are_title_case_with_unicode_ellipsis() {
 
     // Commands and the Find Results dock tab: Title Case and unicode ellipsis.
     let find_panel = h.app().find_panel;
-    assert_eq!(h.ui()[find_panel].title(), "Find Results");
+    assert_eq!(h.ui()[find_panel].caption(), "Find Results");
     for id in crate::shell::commands::CommandId::ALL {
         let spec = crate::shell::commands::spec_for(*id);
         assert!(

@@ -540,7 +540,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
 
     let tree = h.app().project_tree;
     let maps_node = h.ui()[tree].find("table:maps").expect("Maps table node");
-    h.ui()[tree].select(Some(maps_node));
+    h.ui()[tree].set_selected(Some(maps_node));
     h.focus_widget(tree);
     h.press_key(InputKey::Char('n'), command_modifiers());
     h.paint();
@@ -586,7 +586,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     };
     assert_eq!(
         h.ui()[tree]
-            .selection()
+            .selected()
             .and_then(|node| h.ui()[tree].key(node)),
         Some(format!("map:{new_map_key}").as_str()),
         "new map selected in the tree"
@@ -680,7 +680,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
 
     // Del on the selected map row shows the D17 dialog; Delete closes its doc.
     let harbor_node = h.ui()[tree].find("map:harbor").expect("renamed map node");
-    h.ui()[tree].select(Some(harbor_node));
+    h.ui()[tree].set_selected(Some(harbor_node));
     h.focus_widget(tree);
     h.press_key(InputKey::Delete, Modifiers::NONE);
     h.paint();

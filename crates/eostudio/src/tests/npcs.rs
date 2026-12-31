@@ -78,7 +78,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     // Invalid grid input is kept in the cell with an inline red error and tooltip;
     // the stored record is not changed and does not become dirty.
     select_doc_tab(&mut h, &doc, "Drops");
-    h.ui()[drops_grid].select(Some((0, 1)));
+    h.ui()[drops_grid].set_selected(Some((0, 1)));
     h.focus_widget(drops_grid);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     h.type_text("abc");
@@ -136,7 +136,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
 
     // Change the drop's minimum amount through the grid cell editor.
     select_doc_tab(&mut h, &doc, "Drops");
-    h.ui()[drops_grid].select(Some((0, 1)));
+    h.ui()[drops_grid].set_selected(Some((0, 1)));
     h.focus_widget(drops_grid);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     h.type_text("7");
@@ -226,7 +226,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     );
 
     // Snapshot the open NPC editor to the review directory.
-    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 0));
     let image = h.render();
     let scratch = review_dir();
     image
@@ -758,7 +758,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
     let columns_layout: Vec<(String, i32)> = h.ui()[grid]
         .columns()
         .iter()
-        .map(|column| (column.caption().to_owned(), column.get_width()))
+        .map(|column| (column.caption().to_owned(), column.width()))
         .collect();
     for (caption, width) in columns_layout {
         let needed = h.ui().text_size(&caption, false).width;
@@ -813,9 +813,9 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         summary_rect.y >= scroll_rect.y + 2 && summary_rect.bottom() <= scroll_rect.bottom() - 2,
         "drop total label is fully inside the visible tab client area: {summary_rect:?} in {scroll_rect:?}"
     );
-    h.ui()[drops_scroll].scroll_to(Point::new(0, 1000));
+    h.ui()[drops_scroll].set_scroll_position(Point::new(0, 1000));
     assert_eq!(
-        h.ui()[drops_scroll].position().y,
+        h.ui()[drops_scroll].scroll_position().y,
         0,
         "single Drops list tab needs no vertical scroll at 1100x720"
     );
@@ -827,7 +827,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         .iter()
         .position(|column| column.label == "Chance")
         .expect("Chance column");
-    h.ui()[grid].select(Some((0, chance_index)));
+    h.ui()[grid].set_selected(Some((0, chance_index)));
     focus_with_tab(&mut h, grid);
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: doc.clone(),
@@ -851,7 +851,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         .iter()
         .position(|column| column.label == "Rate")
         .expect("Rate column");
-    h.ui()[grid].select(Some((0, rate_index)));
+    h.ui()[grid].set_selected(Some((0, rate_index)));
     focus_with_tab(&mut h, grid);
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: doc.clone(),
@@ -1375,7 +1375,7 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
         "Boss (second rank icon)",
         "boss = 2 shows the second-rank option"
     );
-    assert_eq!(h.ui()[boss_widget].selection(), Some(2));
+    assert_eq!(h.ui()[boss_widget].selected(), Some(2));
     assert!(h.ui()[child_widget].is_checked(), "child = 1 is checked");
     let index_of = |name: &str| {
         field_order
@@ -1769,7 +1769,7 @@ order = 999
         .node_image(wraith_node)
         .expect("Ancient Wraith row icon");
     let tree_icon = h.ui()[tree]
-        .image_list()
+        .images()
         .expect("tree image list")
         .get(wraith_icon_index)
         .expect("tree icon image")
@@ -1804,7 +1804,7 @@ order = 999
         .find(&format!("record:npcs:{}", wraith_key.as_str()))
         .expect("Ancient Wraith tree node");
     h.focus_widget(tree);
-    h.ui()[tree].select(Some(wraith_node));
+    h.ui()[tree].set_selected(Some(wraith_node));
     h.paint();
     h.paint();
     save_app_screenshot(&mut h, "m49-n-project-tree.png");
@@ -1857,7 +1857,7 @@ order = 999
         .node_image(normal_node_id)
         .expect("normal NPC row icon");
     let normal_tree_icon = h.ui()[normal_node]
-        .image_list()
+        .images()
         .expect("tree images")
         .get(normal_index)
         .expect("normal NPC icon image")
@@ -2007,7 +2007,7 @@ order = 999
         crate::gfx_preview::image_has_visible_pixels(&picker_icon),
         "Ancient Wraith pick list icon has visible pixels"
     );
-    h.ui()[pick].select(Some(wraith_row));
+    h.ui()[pick].set_selected(Some(wraith_row));
     h.paint();
     save_app_screenshot(&mut h, "m49-n-ref-picker.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -2207,7 +2207,7 @@ fn w1_npc_drops_layout_simulation_and_name_column_at_both_sizes() {
         let widths: Vec<i32> = h.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         assert!(widths.len() > 1, "{size}: drops grid has several columns");
         let name_width = widths[0];

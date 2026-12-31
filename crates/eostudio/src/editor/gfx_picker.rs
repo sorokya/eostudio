@@ -124,7 +124,7 @@ impl PickerTooltipModel {
                 image
             };
             if let Some(image) = image {
-                tooltip = tooltip.image(image);
+                tooltip = tooltip.with_image(image);
             }
         }
         Some(tooltip)
@@ -271,9 +271,9 @@ impl GfxPicker {
         if let Some(selected) = self.selected
             && let Some(row) = self.visible.iter().position(|index| *index == selected)
         {
-            ui[self.list].select(Some(row));
+            ui[self.list].set_selected(Some(row));
         } else {
-            ui[self.list].select(None);
+            ui[self.list].set_selected(None);
         }
         self.sync_used_links(ui, project, thumbs);
     }
@@ -803,27 +803,27 @@ fn build_picker_dialog(
     let filter_width = (client_width - 12 - PICKER_MARGIN - 118).clamp(120, 360);
     let filter_edit = form.add(
         Edit::new("")
-            .placeholder("Filter\u{2026}")
-            .hint("Filter by id or by a record using it")
+            .with_placeholder("Filter\u{2026}")
+            .with_hint("Filter by id or by a record using it")
             .bounds(12, 8, filter_width, 21)
             .anchors(Anchors::LEFT | Anchors::TOP)
             .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
     );
     let unused_only_check = form.add(
         CheckBox::new("&Unused only")
-            .accessible_name("Unused only")
-            .hint("Show only graphics no record uses.")
+            .with_accessible_name("Unused only")
+            .with_hint("Show only graphics no record uses.")
             .bounds(12 + filter_width + 8, 10, 108, 17)
             .anchors(Anchors::LEFT | Anchors::TOP)
             .on_change(|checked| Msg::Gfx(GfxMsg::PickerUnusedOnly(checked))),
     );
     let list = form.add(
         ListView::new()
-            .style(ListViewStyle::LargeIcon)
+            .with_style(ListViewStyle::LargeIcon)
             .large_cell_size(gfx_doc::GFX_CELL_WIDTH, gfx_doc::GFX_CELL_HEIGHT)
             .show_header(false)
             .hide_selection(false)
-            .images(ImageList::new(
+            .with_images(ImageList::new(
                 gfx_doc::GFX_THUMB_SIZE,
                 gfx_doc::GFX_THUMB_SIZE,
             ))
@@ -1475,13 +1475,13 @@ impl App {
         let menu = Menu::new()
             .item(
                 MenuItem::new("&Copy Picture")
-                    .shortcut(Shortcut::command('c'))
+                    .with_shortcut(Shortcut::command('c'))
                     .enabled(has_selection)
                     .on_click(action(GfxResourceAction::CopyPicture)),
             )
             .item(
                 MenuItem::new("&Paste Picture")
-                    .shortcut(Shortcut::command('v'))
+                    .with_shortcut(Shortcut::command('v'))
                     .enabled(has_selection && has_picture)
                     .on_click(action(GfxResourceAction::PastePicture)),
             )
@@ -2160,7 +2160,7 @@ impl App {
         let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
             return;
         };
-        let format = if ui[dialog.format_combo].selection() == Some(1) {
+        let format = if ui[dialog.format_combo].selected() == Some(1) {
             GfxExportFormat::Bmp
         } else {
             GfxExportFormat::Png

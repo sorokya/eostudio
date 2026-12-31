@@ -413,7 +413,7 @@ fn show_outfit_dialog(
     let gender = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Gender")
+            .with_accessible_name("Gender")
             .items(["Female", "Male"])
             .bounds(OUTFIT_CONTROL_X, y_gender, control_width, OUTFIT_ROW_HEIGHT)
             .on_change({
@@ -432,7 +432,7 @@ fn show_outfit_dialog(
     let skin = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Skin")
+            .with_accessible_name("Skin")
             .items(skin_items)
             .bounds(OUTFIT_CONTROL_X, y_skin, control_width, OUTFIT_ROW_HEIGHT)
             .on_change({
@@ -453,7 +453,7 @@ fn show_outfit_dialog(
     let hair = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Hair")
+            .with_accessible_name("Hair")
             .items(hair_items)
             .bounds(OUTFIT_CONTROL_X, y_hair, control_width, OUTFIT_ROW_HEIGHT)
             .on_change({
@@ -478,7 +478,7 @@ fn show_outfit_dialog(
     let colour = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Color")
+            .with_accessible_name("Color")
             .items(colour_items)
             .bounds(OUTFIT_CONTROL_X, y_colour, control_width, OUTFIT_ROW_HEIGHT)
             .on_change({
@@ -534,7 +534,7 @@ fn show_outfit_dialog(
                     OUTFIT_ROW_HEIGHT - 2,
                 )
                 .focusable(true)
-                .accessible_name(format!("{} piece", slot.label()))
+                .with_accessible_name(format!("{} piece", slot.label()))
                 .on_key({
                     let doc = doc.clone();
                     move |event| {
@@ -572,8 +572,8 @@ fn show_outfit_dialog(
             Button::new("")
                 .frameless(true)
                 .image(crate::art::drop_arrow())
-                .hint("Choose a record (Alt+Down)")
-                .accessible_name(format!("Choose {}", slot.label()))
+                .with_hint("Choose a record (Alt+Down)")
+                .with_accessible_name(format!("Choose {}", slot.label()))
                 .bounds(
                     OUTFIT_CONTROL_X + control_width - 22,
                     y,
@@ -600,7 +600,7 @@ fn show_outfit_dialog(
 
     let clear = form.add(
         Button::new("Clear")
-            .accessible_name("Clear")
+            .with_accessible_name("Clear")
             .bounds(
                 OUTFIT_DIALOG_MARGIN,
                 OUTFIT_BUTTON_Y,
@@ -613,7 +613,7 @@ fn show_outfit_dialog(
     );
     let close = form.add(
         Button::new("Close")
-            .accessible_name("Close")
+            .with_accessible_name("Close")
             .default(true)
             .cancel(true)
             .modal_result(ModalResult::Ok)
@@ -626,11 +626,11 @@ fn show_outfit_dialog(
     );
     let picker = form.add(
         PickList::new()
-            .accessible_name("Choose a worn item")
-            .placeholder("Filter\u{2026}")
+            .with_accessible_name("Choose a worn item")
+            .with_placeholder("Filter\u{2026}")
             .visible_rows(9)
             .width(280)
-            .empty_text("No matching records")
+            .with_empty_text("No matching records")
             .on_pick({
                 let doc = doc.clone();
                 move |row| {
@@ -685,13 +685,13 @@ fn refresh_outfit_dialog_controls(
         _ => None,
     };
     let appearance = preview::item_preview_appearance(source, project, record, &outfit);
-    ui[dialog.gender].select(Some(if appearance.gender == Gender::Male {
+    ui[dialog.gender].set_selected(Some(if appearance.gender == Gender::Male {
         1
     } else {
         0
     }));
     let skin_count = i64::from(crate::gfx_preview::body_skins(source).max(1));
-    ui[dialog.skin].select(Some(
+    ui[dialog.skin].set_selected(Some(
         appearance.skin.clamp(0, skin_count.saturating_sub(1)) as usize
     ));
     let hair_row = if appearance.hair_style <= 0 {
@@ -703,8 +703,8 @@ fn refresh_outfit_dialog_controls(
             .position(|style| *style == appearance.hair_style)
             .map_or(0, |index| index + 1)
     };
-    ui[dialog.hair].select(Some(hair_row));
-    ui[dialog.colour].select(Some(appearance.hair_color.clamp(0, 9) as usize));
+    ui[dialog.hair].set_selected(Some(hair_row));
+    ui[dialog.colour].set_selected(Some(appearance.hair_color.clamp(0, 9) as usize));
 
     for slot in OutfitSlot::ALL {
         let index = slot.index();
@@ -898,7 +898,7 @@ pub(crate) fn open_outfit_dialog_picker(
     ui[dialog.picker].set_rows(rows);
     ui[dialog.picker].set_filter("");
     if let Some(index) = selected {
-        ui[dialog.picker].select(Some(index));
+        ui[dialog.picker].set_selected(Some(index));
     }
     let anchor = dialog.pieces[slot.index()].frame;
     ui.open_pick_list_below(dialog.picker, anchor);

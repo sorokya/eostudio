@@ -106,18 +106,18 @@ pub fn show_build_dialog(
     let list = form.add(
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Build targets")
+            .with_accessible_name("Build targets")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Target").width(180))
-            .column(Column::new("Output").width(usable - 180))
+            .column(Column::new("Target").with_width(180))
+            .column(Column::new("Output").with_width(usable - 180))
             .items(items)
             .bounds(12, 48, list_width, list_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .on_change(|row| Msg::Work(WorkMsg::BuildSelect(row.unwrap_or(0)))),
     );
     if !targets.is_empty() {
-        form.ui()[list].select(Some(0));
+        form.ui()[list].set_selected(Some(0));
         form.ui().focus(list);
     }
     let summary = form.add(

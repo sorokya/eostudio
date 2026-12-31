@@ -250,8 +250,8 @@ pub fn build(
         body,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Layers")
-            .accessible_description("Layers: Up and Down choose the active layer; Space shows or hides it. The active layer is always drawn.")
+            .with_accessible_name("Layers")
+            .with_accessible_description("Layers: Up and Down choose the active layer; Space shows or hides it. The active layer is always drawn.")
             .align(Align::Top)
             .bounds(0, 0, LAYERS_CONTENT_WIDTH, list_height)
             .on_key(move |event| {
@@ -364,19 +364,19 @@ pub fn build(
         body,
         TrackBar::horizontal()
             .compact()
-            .range(
+            .with_range(
                 i32::from(eostudio_render::map::OPACITY_MIN),
                 i32::from(eostudio_render::map::OPACITY_MAX),
             )
-            .position(spec_initial)
+            .with_position(spec_initial)
             .default_position(i32::from(eostudio_render::map::SPEC_OPACITY_DEFAULT))
             .line_size(5)
             .page_size(10)
-            .accessible_name("Specs opacity")
-            .accessible_description(
+            .with_accessible_name("Specs opacity")
+            .with_accessible_description(
                 "Opacity of the Specs overlay on the map, from 10 to 100 percent. Double-click for the default.",
             )
-            .hint("Specs overlay opacity on the map; double-click resets to 35%")
+            .with_hint("Specs overlay opacity on the map; double-click resets to 35%")
             .bounds(44, spec_row + 1, 48, 16)
             .on_change(move |value| {
                 Msg::Map(MapMsg::SetOpacity {
@@ -402,19 +402,19 @@ pub fn build(
         body,
         TrackBar::horizontal()
             .compact()
-            .range(
+            .with_range(
                 i32::from(eostudio_render::map::OPACITY_MIN),
                 i32::from(eostudio_render::map::OPACITY_MAX),
             )
-            .position(marker_initial)
+            .with_position(marker_initial)
             .default_position(i32::from(eostudio_render::map::MARKER_OPACITY_DEFAULT))
             .line_size(5)
             .page_size(10)
-            .accessible_name("Markers opacity")
-            .accessible_description(
+            .with_accessible_name("Markers opacity")
+            .with_accessible_description(
                 "Opacity of warps, signs and spawn markers on the map, from 10 to 100 percent. Double-click for the default.",
             )
-            .hint("Marker overlay opacity on the map; double-click resets to 70%")
+            .with_hint("Marker overlay opacity on the map; double-click resets to 70%")
             .bounds(44, marker_row + 1, 48, 16)
             .on_change(move |value| {
                 Msg::Map(MapMsg::SetOpacity {
@@ -487,7 +487,7 @@ fn ensure_active_visible(ui: &mut Ui<Msg>, list: &LayerListUi) {
     let max_scroll = (layer_list_content_height(row_count) - view_height).max(0);
     let top = HEADER_HEIGHT + index as i32 * ROW_HEIGHT;
     let bottom = top + ROW_HEIGHT;
-    let current = ui[list.scroll].position().y;
+    let current = ui[list.scroll].scroll_position().y;
     let next = if top < current {
         top
     } else if bottom > current + view_height {
@@ -497,7 +497,7 @@ fn ensure_active_visible(ui: &mut Ui<Msg>, list: &LayerListUi) {
     }
     .clamp(0, max_scroll);
     if next != current {
-        ui[list.scroll].scroll_to(Point::new(0, next));
+        ui[list.scroll].set_scroll_position(Point::new(0, next));
     }
 }
 
@@ -701,14 +701,14 @@ pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
         eostudio_render::map::OPACITY_MIN,
         eostudio_render::map::OPACITY_MAX,
     ));
-    if ui[list.spec_slider].get_position() != spec {
+    if ui[list.spec_slider].position() != spec {
         ui[list.spec_slider].set_position(spec);
     }
     let marker = i32::from(doc.marker_opacity.clamp(
         eostudio_render::map::OPACITY_MIN,
         eostudio_render::map::OPACITY_MAX,
     ));
-    if ui[list.marker_slider].get_position() != marker {
+    if ui[list.marker_slider].position() != marker {
         ui[list.marker_slider].set_position(marker);
     }
     let spec_caption = format!("{spec}%");

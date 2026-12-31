@@ -770,7 +770,7 @@ fn recovery_restore_failure_keeps_folder_writes_fresh_snapshot_and_reports_plain
     let widths: i32 = h.ui()[list]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .sum();
     assert!(
         widths <= rect.width - 2,

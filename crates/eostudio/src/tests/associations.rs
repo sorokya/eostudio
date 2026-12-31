@@ -1253,10 +1253,10 @@ fn reference_row_rects(h: &mut Harness<App>, doc: &DocKey) -> ReferenceListLayou
                 && *x + *w <= scroll_rect.right()
         })
         .count();
-    h.ui()[scroll].scroll_to(Point::new(0, 10_000));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 10_000));
     h.paint();
-    let max_scroll = h.ui()[scroll].position().y;
-    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    let max_scroll = h.ui()[scroll].scroll_position().y;
+    h.ui()[scroll].set_scroll_position(Point::new(0, 0));
     h.paint();
     ReferenceListLayout {
         rows,

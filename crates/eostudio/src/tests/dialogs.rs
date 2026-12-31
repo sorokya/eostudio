@@ -571,7 +571,7 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
         "eleven item rows are loaded in the tree: {}",
         selected.len()
     );
-    h.ui()[tree].select_many(selected.iter().map(|(node, _)| *node));
+    h.ui()[tree].set_selected_rows(selected.iter().map(|(node, _)| *node));
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Open,
         node_key: selected[0].1.clone(),
@@ -954,7 +954,7 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
         (binding.grid, col)
     };
     h.set_clipboard("No Such Spell At All");
-    h.ui()[paste_grid].select(Some((0, paste_col)));
+    h.ui()[paste_grid].set_selected(Some((0, paste_col)));
     h.focus_widget(paste_grid);
     h.send(Msg::Menu(MenuMsg::Paste));
     settle(&mut h);
@@ -1202,7 +1202,7 @@ fn exercise_project_dialogs(label: &str, font: Option<bevel::Font>) -> bool {
         check_dialog(&mut h, "Could Not Open Project", form);
         check_and_escape(&mut h, "Could Not Open Project");
 
-        let form = h.ui().message_box(
+        let form = h.ui().message_dialog(
             owner,
             "Could not update the schemas.\n\nNo changes were made. See Output for details.",
             "Update Schemas",

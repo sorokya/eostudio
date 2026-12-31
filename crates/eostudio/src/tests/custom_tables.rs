@@ -557,7 +557,7 @@ roles = ["name"]
             .expect("schema document");
         let names = state.icon_names.clone();
         let combo = state.icon_combo;
-        let selected = h.ui()[combo].selection();
+        let selected = h.ui()[combo].selected();
         let row_image = selected
             .and_then(|row| h.ui()[combo].row_image(row))
             .map(|image| (image.width(), image.height()));
@@ -1484,7 +1484,7 @@ magic = "EPT"
             let metrics = h.ui().theme_metrics();
             let border = metrics.field_border.max(0) * 2;
             let rows = h.ui()[grid].rows() as i32;
-            let row_h = h.ui()[grid].get_row_height(0).max(1);
+            let row_h = h.ui()[grid].row_height(0).max(1);
             let inner_h = (rect.height - border).max(0);
             let vbar = rows * row_h > (inner_h - row_h).max(0);
             let usable = rect.width
@@ -1497,7 +1497,7 @@ magic = "EPT"
             let total: i32 = h.ui()[grid]
                 .columns()
                 .iter()
-                .map(|column| column.get_width())
+                .map(|column| column.width())
                 .sum();
             assert!(
                 total <= usable + 1,

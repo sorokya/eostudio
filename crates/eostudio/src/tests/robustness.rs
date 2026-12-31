@@ -343,7 +343,7 @@ fn open_target_from_tree(h: &mut Harness<App>, target: &TreeTarget) {
     let Some(node) = h.ui()[tree].find(&target.node_key) else {
         return;
     };
-    h.ui()[tree].select(Some(node));
+    h.ui()[tree].set_selected(Some(node));
     h.send(Msg::Tree(TreeMsg::Activate(node)));
 }
 

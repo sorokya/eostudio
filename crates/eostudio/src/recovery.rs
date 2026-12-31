@@ -599,11 +599,11 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
     let list = form.add(
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Recovered items")
+            .with_accessible_name("Recovered items")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Item").width(usable - saved_width))
-            .column(Column::new("Saved").width(saved_width))
+            .column(Column::new("Item").with_width(usable - saved_width))
+            .column(Column::new("Saved").with_width(saved_width))
             .bounds(12, 62, list_width, client_height - 62 - 68),
     );
     let buttons_y = client_height - 12 - 23;
@@ -611,14 +611,14 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
         Button::new("&Restore")
             .modal_result(bevel::ModalResult::Yes)
             .default(true)
-            .accessible_name("Restore")
+            .with_accessible_name("Restore")
             .bounds(14, buttons_y, 96, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM),
     );
     form.add(
         Button::new("&Discard")
             .modal_result(bevel::ModalResult::No)
-            .accessible_name("Discard")
+            .with_accessible_name("Discard")
             .bounds(118, buttons_y, 96, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM),
     );
@@ -626,7 +626,7 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
         Button::new("Decide &Later")
             .modal_result(bevel::ModalResult::Cancel)
             .cancel(true)
-            .accessible_name("Decide Later")
+            .with_accessible_name("Decide Later")
             .bounds(width - 14 - 112, buttons_y, 112, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
@@ -651,7 +651,7 @@ fn show_restore_dialog(app: &mut App, ui: &mut Ui<Msg>, candidates: Vec<Recovery
         .iter()
         .all(|candidate| candidate.items.is_empty())
     {
-        ui[list].select(Some(0));
+        ui[list].set_selected(Some(0));
     }
     let offer = RestoreOffer {
         form: form_id,
@@ -895,7 +895,7 @@ fn restore_offer(app: &mut App, ui: &mut Ui<Msg>, offer: RestoreOffer) {
             failed_names.len(),
             failed_names.join(", ")
         );
-        ui.message_box(
+        ui.message_dialog(
             app.form,
             &text,
             "Restore Recovered Work",

@@ -93,8 +93,8 @@ const HELP_HEIGHT: i32 = 700;
 /// A small "?" toolbar button that opens Help > Keyboard and Mouse.
 pub fn help_button() -> Button<Msg> {
     Button::new("?")
-        .accessible_name("Keyboard and Mouse")
-        .hint("Keyboard and Mouse (F1)")
+        .with_accessible_name("Keyboard and Mouse")
+        .with_hint("Keyboard and Mouse (F1)")
         .on_click(Msg::Help(HelpMsg::Help))
 }
 

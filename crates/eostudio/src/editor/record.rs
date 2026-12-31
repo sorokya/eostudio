@@ -2237,7 +2237,7 @@ pub(crate) fn create_page(
     let section_tabs = ui.add(
         container,
         TabControl::new()
-            .accessible_name("List tabs")
+            .with_accessible_name("List tabs")
             .tabs(Vec::<String>::new())
             .visible(false)
             .bounds(0, 0, 100, 100)
@@ -2252,7 +2252,10 @@ pub(crate) fn create_page(
     let disabled_overlay = sheet.map(|_| {
         ui.add(
             editor.root,
-            Canvas::new().visible(false).hint("").bounds(0, 0, 1, 1),
+            Canvas::new()
+                .visible(false)
+                .with_hint("")
+                .bounds(0, 0, 1, 1),
         )
     });
     let index = editor.tab_layouts.len();
@@ -2622,8 +2625,8 @@ fn build_scalar_cell_with_path(
     let label = ui.add(
         group,
         Label::new(label_caption)
-            .hint(tooltip.clone())
-            .accessible_description(help.clone())
+            .with_hint(tooltip.clone())
+            .with_accessible_description(help.clone())
             .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
     );
 
@@ -2653,9 +2656,9 @@ fn build_scalar_cell_with_path(
             let (min_i32, max_i32) = (capacity_min as i32, capacity_max as i32);
             let widget = SpinEdit::new()
                 .range(min_i32, max_i32)
-                .value(number as i32)
-                .hint(tooltip.clone())
-                .accessible_description(help.clone())
+                .with_value(number as i32)
+                .with_hint(tooltip.clone())
+                .with_accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2683,8 +2686,8 @@ fn build_scalar_cell_with_path(
             variants.int_spin = Some(ui.add(group, widget));
         } else {
             let widget = Edit::new(number.to_string())
-                .hint(tooltip.clone())
-                .accessible_description(help.clone())
+                .with_hint(tooltip.clone())
+                .with_accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2739,8 +2742,8 @@ fn build_scalar_cell_with_path(
         let mut combo = ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(labels.clone())
-            .hint(tooltip.clone())
-            .accessible_description(help.clone())
+            .with_hint(tooltip.clone())
+            .with_accessible_description(help.clone())
             .on_change({
                 let doc = doc_key.clone();
                 let source = path_source.clone();
@@ -2755,7 +2758,7 @@ fn build_scalar_cell_with_path(
             .bounds(0, 0, INPUT_MAX_WIDTH, 21)
             .visible(false);
         if let Some(row) = selected {
-            combo = combo.selected(row);
+            combo = combo.with_selected(row);
         }
         variants.choice = Some(ui.add(group, combo));
     }
@@ -2763,8 +2766,8 @@ fn build_scalar_cell_with_path(
     if field_can_have_checkbox(field) {
         let widget = CheckBox::new("")
             .checked(number != 0)
-            .hint(tooltip.clone())
-            .accessible_description(help.clone())
+            .with_hint(tooltip.clone())
+            .with_accessible_description(help.clone())
             .on_change({
                 let doc = doc_key.clone();
                 let source = path_source.clone();
@@ -2789,8 +2792,8 @@ fn build_scalar_cell_with_path(
             };
             let widget = Edit::new(&text)
                 .max_length(*max_length as usize)
-                .hint(tooltip.clone())
-                .accessible_description(help.clone())
+                .with_hint(tooltip.clone())
+                .with_accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2811,8 +2814,8 @@ fn build_scalar_cell_with_path(
             let checked = matches!(value, Some(Value::Bool(true)));
             let widget = CheckBox::new("")
                 .checked(checked)
-                .hint(tooltip.clone())
-                .accessible_description(help.clone())
+                .with_hint(tooltip.clone())
+                .with_accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2840,8 +2843,8 @@ fn build_scalar_cell_with_path(
             let mut combo = ComboBox::new()
                 .style(ComboStyle::DropDownList)
                 .items(items)
-                .hint(tooltip.clone())
-                .accessible_description(help.clone())
+                .with_hint(tooltip.clone())
+                .with_accessible_description(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
                     let source = path_source.clone();
@@ -2856,7 +2859,7 @@ fn build_scalar_cell_with_path(
                 .bounds(0, 0, INPUT_MAX_WIDTH, 21)
                 .visible(false);
             if let Some(row) = selected {
-                combo = combo.selected(row);
+                combo = combo.with_selected(row);
             }
             variants.enum_combo = Some(ui.add(group, combo));
         }
@@ -2905,8 +2908,8 @@ fn build_scalar_cell_with_path(
         let button = ui.add(
             group,
             Button::new("")
-                .hint("Choose a graphic")
-                .accessible_name(full_label.clone())
+                .with_hint("Choose a graphic")
+                .with_accessible_name(full_label.clone())
                 .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
                     doc: doc_key.clone(),
                     path: source.current(),
@@ -2918,8 +2921,8 @@ fn build_scalar_cell_with_path(
         let browse = ui.add(
             group,
             Button::new("\u{2026}")
-                .hint("Open this graphic in the Graphics Browser")
-                .accessible_name(format!("Browse {full_label}"))
+                .with_hint("Open this graphic in the Graphics Browser")
+                .with_accessible_name(format!("Browse {full_label}"))
                 .on_click(Msg::Editor(EditorMsg::BrowseGfx {
                     doc: doc_key.clone(),
                     path: path.clone(),
@@ -2973,7 +2976,7 @@ fn build_scalar_cell_with_path(
                 Label::new(text)
                     .show_accel_char(false)
                     .text_color(ColorRole::GrayText)
-                    .hint(hint)
+                    .with_hint(hint)
                     .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14)
                     .visible(false),
             )
@@ -3107,7 +3110,7 @@ fn build_list_grid(
         .row_resize(false)
         .indicator(false)
         .entry_mode(true)
-        .on_append_row({
+        .on_append_row_with({
             let doc = doc_key.clone();
             let source = source.clone();
             move || {
@@ -3117,7 +3120,7 @@ fn build_list_grid(
                 })
             }
         })
-        .on_insert_row({
+        .on_insert_row_with({
             let doc = doc_key.clone();
             let source = source.clone();
             move || {
@@ -3127,7 +3130,7 @@ fn build_list_grid(
                 })
             }
         })
-        .on_duplicate_row({
+        .on_duplicate_row_with({
             let doc = doc_key.clone();
             let source = source.clone();
             move || {
@@ -3259,8 +3262,8 @@ fn build_list_grid(
                 )
             );
         let mut grid_column = GridColumn::new(column.label.clone())
-            .width(column_width(&column.ty, column.reference))
-            .alignment(if numeric && !column.reference {
+            .with_width(column_width(&column.ty, column.reference))
+            .with_alignment(if numeric && !column.reference {
                 Alignment::Right
             } else {
                 Alignment::Left
@@ -3271,14 +3274,14 @@ fn build_list_grid(
         ) {
             // The chance column is typed as a percentage; the cell handler converts it
             // to the stored 1/64000 rate field on that row.
-            grid_column.edit(GridEdit::Text)
+            grid_column.with_edit(GridEdit::Text)
         } else if column.computed.is_some() {
             grid_column.read_only()
         } else {
             match &column.ty {
                 _ if column.reference => grid_column.app_edit(),
                 FieldType::Int { .. } | FieldType::String { .. } => {
-                    grid_column.edit(GridEdit::Text)
+                    grid_column.with_edit(GridEdit::Text)
                 }
                 FieldType::Bool => grid_column.check(),
                 FieldType::Enum { name } => {
@@ -3316,7 +3319,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Add")
-                .hint("Add a row")
+                .with_hint("Add a row")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedAddRow {
                     doc: doc_key.clone(),
@@ -3328,7 +3331,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Add")
-                .hint("Add a row")
+                .with_hint("Add a row")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::AddRow {
                     doc: doc_key.clone(),
@@ -3341,7 +3344,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Remove")
-                .hint("Remove the selected rows (Delete)")
+                .with_hint("Remove the selected rows (Delete)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedRemoveRow {
                     doc: doc_key.clone(),
@@ -3353,7 +3356,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Remove")
-                .hint("Remove the selected rows (Delete)")
+                .with_hint("Remove the selected rows (Delete)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::RemoveRow {
                     doc: doc_key.clone(),
@@ -3366,7 +3369,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Up")
-                .hint("Move the selected rows up (Alt+Up)")
+                .with_hint("Move the selected rows up (Alt+Up)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedMoveRow {
                     doc: doc_key.clone(),
@@ -3379,7 +3382,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Up")
-                .hint("Move the selected rows up (Alt+Up)")
+                .with_hint("Move the selected rows up (Alt+Up)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::MoveRow {
                     doc: doc_key.clone(),
@@ -3393,7 +3396,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Down")
-                .hint("Move the selected rows down (Alt+Down)")
+                .with_hint("Move the selected rows down (Alt+Down)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::NestedMoveRow {
                     doc: doc_key.clone(),
@@ -3406,7 +3409,7 @@ fn build_list_buttons(
         ui.add(
             group,
             Button::new("&Down")
-                .hint("Move the selected rows down (Alt+Down)")
+                .with_hint("Move the selected rows down (Alt+Down)")
                 .bounds(0, 0, BUTTON_WIDTH, 21)
                 .on_click(Msg::Editor(EditorMsg::MoveRow {
                     doc: doc_key.clone(),
@@ -3496,8 +3499,8 @@ fn build_list_cell(
         ui.add(
             group,
             Button::new("Simulate Drops")
-                .hint("Simulate 100,000 kills and show each drop's chance")
-                .accessible_description(
+                .with_hint("Simulate 100,000 kills and show each drop's chance")
+                .with_accessible_description(
                     "Run 100,000 simulated kills with the server's drop roll and show each row's chance.",
                 )
                 .bounds(0, 0, SIMULATE_BUTTON_WIDTH, 21)
@@ -4145,7 +4148,7 @@ fn build_master_detail_page(
             ui.add(
                 list_group,
                 Button::new(caption)
-                    .hint(hint)
+                    .with_hint(hint)
                     .bounds(0, 0, MD_LIST_BUTTON_WIDTH, 21)
                     .on_click(Msg::Editor(message)),
             )
@@ -4257,7 +4260,7 @@ fn build_master_detail_page(
             let button = ui.add(
                 detail_group,
                 Button::new(caption)
-                    .hint(if hint.is_empty() {
+                    .with_hint(if hint.is_empty() {
                         format!("Edit the {slots} {} slots", field_label(item_field))
                     } else {
                         hint
@@ -4411,8 +4414,8 @@ pub fn build_record_editor(
     let help_toggle = ui.add(
         help_pane,
         Button::new("-")
-            .accessible_name("Toggle help")
-            .hint("Collapse or expand help")
+            .with_accessible_name("Toggle help")
+            .with_hint("Collapse or expand help")
             .bounds(FALLBACK_WIDTH - 28, 2, 18, 16)
             .on_click(Msg::Editor(EditorMsg::ToggleHelp {
                 doc: doc_key.clone(),
@@ -4421,7 +4424,7 @@ pub fn build_record_editor(
     let identity = ui.add(
         header,
         GroupBox::new("Record")
-            .hint(format!("Key: {}", target.key))
+            .with_hint(format!("Key: {}", target.key))
             .anchors(Anchors::LEFT | Anchors::TOP)
             .bounds(0, 0, 200, 80),
     );
@@ -4454,7 +4457,7 @@ pub fn build_record_editor(
                 root,
                 PageControl::new()
                     .ctrl_tab_pages(false)
-                    .accessible_name("Record tabs")
+                    .with_accessible_name("Record tabs")
                     .align(Align::None)
                     .on_change({
                         let doc = doc_key.clone();
@@ -5806,7 +5809,7 @@ fn fit_record_grid_columns(
             if user.contains(&grid_column_key(path, &columns[col])) {
                 continue;
             }
-            if ui[grid].columns()[col].get_width() != width {
+            if ui[grid].columns()[col].width() != width {
                 ui[grid].set_column_width(col, width);
             }
         }
@@ -5838,7 +5841,7 @@ fn fit_record_grid_columns(
     let mut transformable: Vec<usize> = Vec::new();
     for col in 0..count {
         if is_user(col) {
-            let current = ui[grid].columns()[col].get_width().max(mins[col]);
+            let current = ui[grid].columns()[col].width().max(mins[col]);
             widths[col] = current;
             fixed_width += current;
         } else {
@@ -5950,7 +5953,7 @@ fn fit_record_grid_columns(
         if is_user(col) {
             continue;
         }
-        if ui[grid].columns()[col].get_width() != width {
+        if ui[grid].columns()[col].width() != width {
             ui[grid].set_column_width(col, width);
         }
     }
@@ -5959,7 +5962,7 @@ fn fit_record_grid_columns(
     let mut updates: Vec<(usize, usize, Option<String>)> = Vec::new();
     for (col, column) in columns.iter().enumerate() {
         let decoration = if column.reference { 8 + 20 + 17 } else { 8 };
-        let width = ui[grid].columns()[col].get_width();
+        let width = ui[grid].columns()[col].width();
         for row in 0..rows {
             let text = ui[grid].cell(row, col);
             if text.is_empty() {
@@ -7470,9 +7473,9 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
     }
     if !editor.tab_layouts[index].enabled.get() {
         if let Some(pages) = editor.pages
-            && ui[pages].active_page() != editor.active_tab
+            && ui[pages].selected_index() != editor.active_tab
         {
-            ui[pages].set_active_page(editor.active_tab);
+            ui[pages].set_selected_index(editor.active_tab);
         }
         let sheets: Vec<(usize, Handle<TabSheet>)> = editor
             .tab_layouts
@@ -7488,8 +7491,8 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
     editor.active_tab = index;
     editor.scroll = editor.tab_layouts[index].scroll;
     if let Some(pages) = editor.pages {
-        if ui[pages].active_page() != index {
-            ui[pages].set_active_page(index);
+        if ui[pages].selected_index() != index {
+            ui[pages].set_selected_index(index);
         }
         let sheets: Vec<Handle<TabSheet>> = editor
             .tab_layouts
@@ -7754,7 +7757,7 @@ pub(crate) fn build_references_list(
         ui.add(
             panel,
             Button::new(caption)
-                .hint(format!("Choose the {attach_noun} that opens this record"))
+                .with_hint(format!("Choose the {attach_noun} that opens this record"))
                 .bounds(240 - 4 - 116, 0, 116, REFERENCES_ATTACH_HEIGHT)
                 .on_click(Msg::Editor(EditorMsg::AttachSource {
                     doc: doc_key.clone(),
@@ -7802,7 +7805,7 @@ pub(crate) fn build_references_list(
                 scroll,
                 LinkLabel::new(row.caption.clone())
                     .image(image)
-                    .hint(row.caption.clone())
+                    .with_hint(row.caption.clone())
                     .bounds(4, 4, 10, 15)
                     .on_click(Msg::Editor(EditorMsg::OpenSource {
                         source: row.source,
@@ -7886,7 +7889,7 @@ pub fn refresh_references(
                 widget.scroll,
                 LinkLabel::new(row.caption.clone())
                     .image(image)
-                    .hint(row.caption.clone())
+                    .with_hint(row.caption.clone())
                     .bounds(4, 4, 10, 15)
                     .on_click(Msg::Editor(EditorMsg::OpenSource {
                         source: row.source,
@@ -8176,58 +8179,58 @@ fn hide_scalar_variants(ui: &mut Ui<Msg>, variants: &ScalarVariants) {
 
 fn set_scalar_variants_hint(ui: &mut Ui<Msg>, variants: &ScalarVariants, hint: &str, help: &str) {
     if let Some(widget) = variants.int_spin {
-        if ui[widget].hint_text() != hint {
+        if ui[widget].hint() != hint {
             ui[widget].set_hint(hint.to_owned());
         }
-        if ui[widget].accessible_description_text() != Some(help) {
+        if ui[widget].accessible_description() != Some(help) {
             ui[widget].set_accessible_description(help.to_owned());
         }
     }
     if let Some(widget) = variants.int_edit {
-        if ui[widget].hint_text() != hint {
+        if ui[widget].hint() != hint {
             ui[widget].set_hint(hint.to_owned());
         }
-        if ui[widget].accessible_description_text() != Some(help) {
+        if ui[widget].accessible_description() != Some(help) {
             ui[widget].set_accessible_description(help.to_owned());
         }
     }
     if let Some(widget) = variants.str_edit {
-        if ui[widget].hint_text() != hint {
+        if ui[widget].hint() != hint {
             ui[widget].set_hint(hint.to_owned());
         }
-        if ui[widget].accessible_description_text() != Some(help) {
+        if ui[widget].accessible_description() != Some(help) {
             ui[widget].set_accessible_description(help.to_owned());
         }
     }
     if let Some(widget) = variants.bool_check {
-        if ui[widget].hint_text() != hint {
+        if ui[widget].hint() != hint {
             ui[widget].set_hint(hint.to_owned());
         }
-        if ui[widget].accessible_description_text() != Some(help) {
+        if ui[widget].accessible_description() != Some(help) {
             ui[widget].set_accessible_description(help.to_owned());
         }
     }
     if let Some(widget) = variants.checkbox {
-        if ui[widget].hint_text() != hint {
+        if ui[widget].hint() != hint {
             ui[widget].set_hint(hint.to_owned());
         }
-        if ui[widget].accessible_description_text() != Some(help) {
+        if ui[widget].accessible_description() != Some(help) {
             ui[widget].set_accessible_description(help.to_owned());
         }
     }
     if let Some(widget) = variants.enum_combo {
-        if ui[widget].hint_text() != hint {
+        if ui[widget].hint() != hint {
             ui[widget].set_hint(hint.to_owned());
         }
-        if ui[widget].accessible_description_text() != Some(help) {
+        if ui[widget].accessible_description() != Some(help) {
             ui[widget].set_accessible_description(help.to_owned());
         }
     }
     if let Some(widget) = variants.choice {
-        if ui[widget].hint_text() != hint {
+        if ui[widget].hint() != hint {
             ui[widget].set_hint(hint.to_owned());
         }
-        if ui[widget].accessible_description_text() != Some(help) {
+        if ui[widget].accessible_description() != Some(help) {
             ui[widget].set_accessible_description(help.to_owned());
         }
     }
@@ -8594,7 +8597,7 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
             .map(|tab| tab.scroll)
             .unwrap_or(editor.scroll);
         if let Some(pages) = editor.pages {
-            ui[pages].set_active_page(index);
+            ui[pages].set_selected_index(index);
         }
         let sheets: Vec<(usize, Handle<TabSheet>)> = editor
             .tab_layouts
@@ -8888,8 +8891,8 @@ pub(crate) fn refresh_list_titles(ui: &mut Ui<Msg>, editor: &mut RecordEditor, p
             .active_section_tab
             .get()
             .min(captions.len().saturating_sub(1));
-        if ui[control].tab_index() != active {
-            ui[control].set_tab_index(active);
+        if ui[control].selected_index() != active {
+            ui[control].set_selected_index(active);
         }
         ui[control].set_tabs(captions);
     }
@@ -8911,7 +8914,7 @@ pub fn select_section_tab(
     }
     tab.active_section_tab.set(section_index);
     if let Some(control) = tab.section_tabs {
-        ui[control].set_tab_index(section_index);
+        ui[control].set_selected_index(section_index);
     }
     let width = editor.width.get();
     layout_editor_in(ui, editor, width, None);
@@ -9509,7 +9512,7 @@ fn refresh_gfx_fields(
             ),
             None => "Choose a graphic".to_owned(),
         };
-        if ui[gfx.button].hint_text() != hint {
+        if ui[gfx.button].hint() != hint {
             ui[gfx.button].set_hint(hint);
         }
         if !ui[gfx.button].caption().is_empty() {
@@ -9586,7 +9589,7 @@ pub fn focus_field(
         && let Some((index, _)) = rest.split_once(']')
         && let Ok(row) = index.parse::<usize>()
     {
-        ui[grid_handle].select(Some((row, 0)));
+        ui[grid_handle].set_selected(Some((row, 0)));
     }
     refresh_help(ui, editor, project);
     true
@@ -9679,7 +9682,7 @@ fn set_binding_caret(ui: &mut Ui<Msg>, binding: &FieldBinding, caret: usize) {
         FieldBinding::IntEdit { widget } | FieldBinding::Str { widget } => {
             let len = ui[*widget].text().chars().count();
             let caret = caret.min(len);
-            ui[*widget].select(caret, caret);
+            ui[*widget].set_selection(caret, caret);
         }
         _ => {}
     }
@@ -9691,7 +9694,7 @@ pub(crate) fn capture_focus_memory(ui: &Ui<Msg>, editor: &mut RecordEditor) {
     let scroll = editor
         .tab_layouts
         .get(tab_index)
-        .map(|tab| ui[tab.scroll].position())
+        .map(|tab| ui[tab.scroll].scroll_position())
         .unwrap_or_default();
     if let Some(memory) = editor.tab_memory.get_mut(&tab_index) {
         memory.scroll = scroll;
@@ -9743,7 +9746,7 @@ pub(crate) fn restore_tab_memory(
         {
             ui.focus(grid_handle);
             if let Some(cell) = memory.cell {
-                ui[grid_handle].select(Some(cell));
+                ui[grid_handle].set_selected(Some(cell));
             }
             refresh_help_for_focus(ui, editor, ui.focused());
             restored = true;
@@ -9761,7 +9764,7 @@ pub(crate) fn restore_tab_memory(
         }
     }
     if let Some(tab) = editor.tab_layouts.get(tab_index) {
-        ui[tab.scroll].scroll_to(memory.scroll);
+        ui[tab.scroll].set_scroll_position(memory.scroll);
     }
     let _ = project;
     restored
@@ -9819,7 +9822,7 @@ pub(crate) fn restore_location(
                 ui.focus(grid_handle);
             }
             if let Some(cell) = cell {
-                ui[grid_handle].select(Some(cell));
+                ui[grid_handle].set_selected(Some(cell));
             }
             refresh_help_for_focus(ui, editor, ui.focused());
             return true;
@@ -9876,11 +9879,11 @@ pub fn focus_and_reveal<W: Widget<Msg>>(
     scroll: Handle<ScrollBox>,
     widget: Handle<W>,
 ) {
-    let before = ui[scroll].position();
+    let before = ui[scroll].scroll_position();
     ui.focus(widget);
     // bevel scrolls a focused child into view itself when its layout is current; only
     // apply the app-side fallback when it did not move the scroll box.
-    if ui[scroll].position() == before {
+    if ui[scroll].scroll_position() == before {
         ensure_widget_visible(ui, scroll, widget);
     }
 }
@@ -9920,8 +9923,8 @@ pub fn ensure_widget_visible<W: Widget<Msg>>(
     let Some(delta) = reveal_delta(viewport, target, FOCUS_MARGIN) else {
         return;
     };
-    let position = ui[scroll].position();
-    ui[scroll].scroll_to(Point::new(
+    let position = ui[scroll].scroll_position();
+    ui[scroll].set_scroll_position(Point::new(
         (position.x + delta.x).max(0),
         (position.y + delta.y).max(0),
     ));
@@ -10100,7 +10103,7 @@ pub(crate) fn focus_first_invalid(
             if current != Some(row) {
                 select_master_detail_row(editor, &list_path, row);
                 if let Some(grid) = editor.grids.get(&list_path).map(|grid| grid.grid) {
-                    ui[grid].select(Some((row, 0)));
+                    ui[grid].set_selected(Some((row, 0)));
                 }
                 let names: Vec<String> = editor
                     .master_details
@@ -10171,7 +10174,7 @@ pub(crate) fn focus_first_invalid(
     } else {
         ui.focus(grid);
     }
-    ui[grid].select(Some(cell));
+    ui[grid].set_selected(Some(cell));
     refresh_help(ui, editor, project);
     true
 }
@@ -10248,7 +10251,7 @@ fn refresh_binding(
             let value = edit::value_at_editor(project, target, path).ok();
             let (items, selected) = enum_items(&labels, &variants, value.as_ref());
             ui[*widget].set_items(items);
-            ui[*widget].select(selected);
+            ui[*widget].set_selected(selected);
         }
         FieldBinding::Choice { widget, labels } => {
             let value = match edit::value_at_editor(project, target, path) {
@@ -10264,7 +10267,7 @@ fn refresh_binding(
                 _ => None,
             };
             ui[*widget].set_items(labels.clone());
-            ui[*widget].select(selected);
+            ui[*widget].set_selected(selected);
         }
         FieldBinding::Ref { field } => {
             ref_field::refresh_ref_field(ui, field, target, project, path, thumbs);
@@ -10824,7 +10827,7 @@ pub(crate) fn refresh_grid(
         if ui[grid.grid]
             .columns()
             .get(col)
-            .is_none_or(|column| column.get_width() != width)
+            .is_none_or(|column| column.width() != width)
         {
             ui[grid.grid].set_column_width(col, width);
         }
@@ -10886,7 +10889,7 @@ pub(crate) fn refresh_grid(
                 .find_map(|warning| warning.clone())
         })
         .unwrap_or_default();
-    if ui[grid.grid].hint_text() != hint {
+    if ui[grid.grid].hint() != hint {
         ui[grid.grid].set_hint(hint);
     }
 
@@ -11429,8 +11432,8 @@ pub(crate) fn open_ref_list_modal(
     );
     let filter = form.add(
         Edit::new("")
-            .accessible_name(format!("Filter {target_title_lower}"))
-            .placeholder(format!("Filter {target_title_lower}\u{2026}"))
+            .with_accessible_name(format!("Filter {target_title_lower}"))
+            .with_placeholder(format!("Filter {target_title_lower}\u{2026}"))
             .bounds(54, 36, client_width - 70, 21)
             .on_change({
                 let doc = doc.clone();
@@ -11445,13 +11448,13 @@ pub(crate) fn open_ref_list_modal(
     let list_width = client_width - 32;
     let list = form.add(
         ListView::new()
-            .accessible_name(target_title.clone())
-            .style(ListViewStyle::Report)
+            .with_accessible_name(target_title.clone())
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .show_header(true)
-            .images(list_images.clone())
-            .column(Column::new(target_singular).width(list_width - 24))
+            .with_images(list_images.clone())
+            .column(Column::new(target_singular).with_width(list_width - 24))
             .bounds(16, 64, list_width, list_height)
             .on_toggle({
                 let doc = doc.clone();

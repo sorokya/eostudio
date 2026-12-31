@@ -596,7 +596,7 @@ pub(crate) fn finalize_stroke(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
     document.dirty = !document.undo.is_clean_at(document.save_point);
     let panel = document.panel;
     let dirty = document.dirty;
-    ui.set_panel_dirty(panel, dirty);
+    ui.set_dirty(panel, dirty);
     app.refresh_commands(ui);
     app.sync_caption(ui);
     if let Some(map_key) = map_key {
@@ -677,7 +677,7 @@ pub(crate) fn rollback_click_stroke(
                 document.dirty = !document.undo.is_clean_at(document.save_point);
                 let panel = document.panel;
                 let dirty = document.dirty;
-                ui.set_panel_dirty(panel, dirty);
+                ui.set_dirty(panel, dirty);
             }
             let map_key = match &app.documents[index].key {
                 DocKey::Map(key) => Some(key.clone()),

@@ -395,11 +395,11 @@ impl FindState {
         });
         ui[list].set_groups(groups);
         if let Some(current) = self.current.filter(|row| *row < count) {
-            ui[list].select(Some(current));
+            ui[list].set_selected(Some(current));
         } else if count > 0 {
-            ui[list].select(Some(0));
+            ui[list].set_selected(Some(0));
         } else {
-            ui[list].select(None);
+            ui[list].set_selected(None);
         }
         self.update_status(ui);
     }
@@ -442,8 +442,8 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     let query = ui.add(
         row,
         Edit::new("")
-            .placeholder("Search the project")
-            .accessible_name("Find")
+            .with_placeholder("Search the project")
+            .with_accessible_name("Find")
             .bounds(6, 4, 190, 22)
             .on_change(|text| Msg::Find(FindMsg::QueryChanged(text))),
     );
@@ -505,16 +505,16 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     let list = ui.add(
         body,
         ListView::new()
-            .accessible_name("Find results")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Find results")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .images(initial_images)
+            .with_images(initial_images)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
             .align(Align::Client)
-            .column(Column::new("Result").width(340))
-            .column(Column::new("Match").width(480))
+            .column(Column::new("Result").with_width(340))
+            .column(Column::new("Match").with_width(480))
             .virtual_rows(0, |_| ListItem::new(""))
             .on_click(|row| Msg::Find(FindMsg::Preview(row)))
             .on_activate(|row| Msg::Find(FindMsg::Activate(row))),
@@ -995,7 +995,7 @@ impl App {
                 {
                     self.find.current = Some(row);
                     let list = self.find.widgets.list;
-                    ui[list].select(Some(row));
+                    ui[list].set_selected(Some(row));
                 }
             } else {
                 let total = self.find.results.len();
@@ -1054,7 +1054,7 @@ impl App {
         };
         self.find.current = Some(item_row);
         let list = self.find.widgets.list;
-        ui[list].select(Some(item_row));
+        ui[list].set_selected(Some(item_row));
         self.activate_search_match(ui, &search_match, preview);
     }
 
@@ -1237,7 +1237,7 @@ impl App {
         let text = ui[memo].text().to_owned();
         let (start, end) = line_char_range(&text, line);
         ui[memo].set_caret(start);
-        ui[memo].select(start, end);
+        ui[memo].set_selection(start, end);
         ui.focus(memo);
     }
 

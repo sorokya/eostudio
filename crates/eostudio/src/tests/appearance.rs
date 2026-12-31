@@ -182,14 +182,14 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
         builtin[0].name(),
         "the first theme is Classic"
     );
-    assert_eq!(h.ui()[theme_combo].selection(), Some(0));
+    assert_eq!(h.ui()[theme_combo].selected(), Some(0));
     assert_eq!(h.ui()[scheme_combo].text(), "Windows Standard");
     {
         let dialog = h.app().settings_dialog.as_ref().expect("Options dialog");
         let list = dialog.recent_list;
         let rect = h.widget_rect(list).expect("recent list visible");
         let metrics = h.ui().theme_metrics();
-        let column = h.ui()[list].columns()[0].get_width();
+        let column = h.ui()[list].columns()[0].width();
         let inner = rect.width - 2 * metrics.field_border.max(0);
         assert!(
             column < inner,
@@ -209,7 +209,7 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
         h.send(Msg::Work(WorkMsg::SettingsTheme(index)));
         settle(&mut h);
         let theme = builtin.load().expect("built-in theme loads");
-        assert_eq!(h.ui()[theme_combo].selection(), Some(index));
+        assert_eq!(h.ui()[theme_combo].selected(), Some(index));
         assert_eq!(
             h.ui()[scheme_combo].len(),
             theme.schemes().count(),
@@ -260,7 +260,7 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
     h.send(Msg::Work(WorkMsg::SettingsScheme(Some(1))));
     settle(&mut h);
     assert_eq!(h.ui().scheme().name, "Luna Olive Green");
-    assert_eq!(h.ui()[scheme_combo].selection(), Some(1));
+    assert_eq!(h.ui()[scheme_combo].selected(), Some(1));
 
     // Esc/Cancel brings the old look back.
     h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -295,7 +295,7 @@ fn appearance_options_live_preview_cancel_ok_and_fit() {
         let dialog = h.app().settings_dialog.as_ref().expect("Options dialog");
         (dialog.theme_combo, dialog.scheme_combo)
     };
-    assert_eq!(h.ui()[theme_combo].selection(), Some(1));
+    assert_eq!(h.ui()[theme_combo].selected(), Some(1));
     assert_eq!(h.ui()[scheme_combo].text(), "Luna Silver");
     h.send(Msg::Work(WorkMsg::SettingsTheme(2)));
     settle(&mut h);
@@ -764,7 +764,7 @@ fn open_every_document(h: &mut Harness<App>, docs: &[(String, DocKey)]) {
 fn capture_open_documents(
     h: &mut Harness<App>,
     docs: &[(String, DocKey)],
-) -> Vec<(String, bevel::testing::Image)> {
+) -> Vec<(String, bevel::testing::Screenshot)> {
     let mut shots = Vec::new();
     for (label, key) in docs {
         h.send(Msg::Document(DocumentMsg::Activate(key.clone())));
@@ -816,8 +816,8 @@ fn capture_open_documents(
 
 fn assert_same_appearance_images(
     label: &str,
-    expected: &bevel::testing::Image,
-    actual: &bevel::testing::Image,
+    expected: &bevel::testing::Screenshot,
+    actual: &bevel::testing::Screenshot,
 ) {
     assert_eq!(
         (expected.width, expected.height),
@@ -1108,7 +1108,7 @@ fn appearance_switch_with_project_open_refreshes_and_stays_quick() {
         .find_map(|document| document.quest.as_ref().map(|quest| quest.graph_canvas))
         .expect("quest graph canvas");
     let graph_rect = h.widget_rect(graph_canvas).expect("graph canvas visible");
-    let pixel_at = |image: &bevel::testing::Image, x: i32, y: i32| -> [u8; 4] {
+    let pixel_at = |image: &bevel::testing::Screenshot, x: i32, y: i32| -> [u8; 4] {
         let at = ((y as u32 * image.width + x as u32) * 4) as usize;
         [
             image.pixels[at],

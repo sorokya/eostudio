@@ -148,7 +148,7 @@ fn capture_size(width: i32, height: i32, size: &str) {
         .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
         .map(|grid| grid.grid)
     {
-        h.ui()[grid].select(Some((master_row, 0)));
+        h.ui()[grid].set_selected(Some((master_row, 0)));
     }
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: master_doc.clone(),

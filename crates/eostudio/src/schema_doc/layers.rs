@@ -286,14 +286,14 @@ pub(crate) fn build(
     let list = ui.add(
         scroll,
         Grid::new()
-            .accessible_name("Layers")
+            .with_accessible_name("Layers")
             .row_select(true)
             .hide_selection(false)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(8, 60, 216, 280)
-            .column(GridColumn::new("Layer").width(126).read_only())
-            .column(GridColumn::new("Kind").width(84).read_only())
+            .column(GridColumn::new("Layer").with_width(126).read_only())
+            .column(GridColumn::new("Kind").with_width(84).read_only())
             .on_select({
                 let doc = doc_key.clone();
                 move |row, _col| {
@@ -340,8 +340,8 @@ pub(crate) fn build(
     let pic_name_edit = ui.add(
         scroll,
         Edit::new("")
-            .accessible_name("Picture layer name")
-            .hint("Name shown in the layer list and status bar")
+            .with_accessible_name("Picture layer name")
+            .with_hint("Name shown in the layer list and status bar")
             .bounds(350, 22, 240, 21)
             .on_change(setting_msg(doc_key, "name")),
     );
@@ -371,7 +371,7 @@ pub(crate) fn build(
     let pic_gfx_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Graphics file")
+            .with_accessible_name("Graphics file")
             .style(ComboStyle::DropDownList)
             .items(gfx_labels)
             .bounds(350, 48, 240, 21)
@@ -381,7 +381,7 @@ pub(crate) fn build(
     let pic_pass_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Drawn")
+            .with_accessible_name("Drawn")
             .style(ComboStyle::DropDownList)
             .items([
                 "Ground",
@@ -408,10 +408,10 @@ pub(crate) fn build(
     let pic_align_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Position on tile")
+            .with_accessible_name("Position on tile")
             .style(ComboStyle::DropDownList)
             .items(["Top Left", "Bottom Center", "Bottom Left"])
-            .hint("Where the picture sits relative to the tile")
+            .with_hint("Where the picture sits relative to the tile")
             .bounds(350, 100, 140, 21)
             .on_change(combo_values(
                 doc_key,
@@ -427,7 +427,7 @@ pub(crate) fn build(
     let pic_offx_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Offset X")
+            .with_accessible_name("Offset X")
             .range(-512, 512)
             .bounds(296, 126, 62, 21)
             .on_change({
@@ -445,7 +445,7 @@ pub(crate) fn build(
     let pic_offy_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Offset Y")
+            .with_accessible_name("Offset Y")
             .range(-512, 512)
             .bounds(428, 126, 62, 21)
             .on_change({
@@ -466,9 +466,9 @@ pub(crate) fn build(
     let pic_opacity_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Opacity percent")
+            .with_accessible_name("Opacity percent")
             .range(1, 100)
-            .hint("100% is solid; 1% is almost transparent")
+            .with_hint("100% is solid; 1% is almost transparent")
             .bounds(560, 126, 50, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -485,7 +485,7 @@ pub(crate) fn build(
     let pic_anim_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Animation")
+            .with_accessible_name("Animation")
             .style(ComboStyle::DropDownList)
             .items(["None", "Tile", "Wall"])
             .bounds(314, 152, 86, 21)
@@ -499,8 +499,8 @@ pub(crate) fn build(
         scroll,
         ImageView::empty()
             .center(true)
-            .accessible_name("Layer sample")
-            .hint("Live sample of this layer on map tiles")
+            .with_accessible_name("Layer sample")
+            .with_hint("Live sample of this layer on map tiles")
             .bounds(236, 182, 210, 110),
     );
     let pic_sample_label = ui.add(
@@ -514,22 +514,22 @@ pub(crate) fn build(
     let pic_key_edit = ui.add(
         scroll,
         Edit::new("")
-            .accessible_name("Picture layer key")
-            .hint("Name used in map files and the schema")
+            .with_accessible_name("Picture layer key")
+            .with_hint("Name used in map files and the schema")
             .bounds(360, 318, 160, 21)
             .on_change(setting_msg(doc_key, "key")),
     );
     let pic_order_label = ui.add(
         scroll,
         label("Order in pass:", false)
-            .hint("Draw order inside the same drawn pass; lower values draw first")
+            .with_hint("Draw order inside the same drawn pass; lower values draw first")
             .bounds(532, 324, 100, 14),
     );
     let pic_order_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Order in pass")
-            .hint("Draw order inside the same drawn pass; lower values draw first")
+            .with_accessible_name("Order in pass")
+            .with_hint("Draw order inside the same drawn pass; lower values draw first")
             .range(-100000, 100000)
             .bounds(636, 318, 54, 21)
             .on_change({
@@ -546,14 +546,14 @@ pub(crate) fn build(
     let pic_resoff_label = ui.add(
         scroll,
         label("Graphic offset:", false)
-            .hint("Offset added to the stored tile number to find its graphic")
+            .with_hint("Offset added to the stored tile number to find its graphic")
             .bounds(248, 350, 100, 14),
     );
     let pic_resoff_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Graphic offset")
-            .hint("Offset added to the stored tile number to find its graphic")
+            .with_accessible_name("Graphic offset")
+            .with_hint("Offset added to the stored tile number to find its graphic")
             .range(-32768, 32768)
             .bounds(360, 344, 70, 21)
             .on_change({
@@ -570,14 +570,14 @@ pub(crate) fn build(
     let pic_celloff_label = ui.add(
         scroll,
         label("Row offset:", false)
-            .hint("Row difference between the map cell and the stored tile row")
+            .with_hint("Row difference between the map cell and the stored tile row")
             .bounds(450, 350, 78, 14),
     );
     let pic_celloff_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Row offset")
-            .hint("Row difference between the map cell and the stored tile row")
+            .with_accessible_name("Row offset")
+            .with_hint("Row difference between the map cell and the stored tile row")
             .range(-8, 8)
             .bounds(534, 344, 56, 21)
             .on_change({
@@ -594,14 +594,14 @@ pub(crate) fn build(
     let pic_thresh_label = ui.add(
         scroll,
         label("Frame width:", false)
-            .hint("Bitmaps wider than this split into the frames below")
+            .with_hint("Bitmaps wider than this split into the frames below")
             .bounds(248, 376, 100, 14),
     );
     let pic_thresh_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Frame width threshold")
-            .hint("Bitmaps wider than this split into the frames below")
+            .with_accessible_name("Frame width threshold")
+            .with_hint("Bitmaps wider than this split into the frames below")
             .range(0, 4096)
             .bounds(360, 370, 70, 21)
             .on_change({
@@ -618,14 +618,14 @@ pub(crate) fn build(
     let pic_frames_label = ui.add(
         scroll,
         label("Frames:", false)
-            .hint("Number of animation frames across the bitmap width")
+            .with_hint("Number of animation frames across the bitmap width")
             .bounds(450, 376, 60, 14),
     );
     let pic_frames_spin = ui.add(
         scroll,
         SpinEdit::new()
-            .accessible_name("Frames")
-            .hint("Number of animation frames across the bitmap width")
+            .with_accessible_name("Frames")
+            .with_hint("Number of animation frames across the bitmap width")
             .range(0, 64)
             .bounds(534, 370, 56, 21)
             .on_change({
@@ -642,7 +642,7 @@ pub(crate) fn build(
     let pic_fill_label = ui.add(
         scroll,
         label("Fill field:", false)
-            .hint("Map header field supplying the tile for empty cells")
+            .with_hint("Map header field supplying the tile for empty cells")
             .bounds(248, 402, 100, 14),
     );
     let fill_value = schema
@@ -668,8 +668,8 @@ pub(crate) fn build(
     let pic_fill_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Fill field")
-            .hint("Map header field supplying the tile for empty cells")
+            .with_accessible_name("Fill field")
+            .with_hint("Map header field supplying the tile for empty cells")
             .style(ComboStyle::DropDownList)
             .items(fill_labels)
             .bounds(360, 396, 170, 21)
@@ -678,14 +678,14 @@ pub(crate) fn build(
     let pic_icon_label = ui.add(
         scroll,
         label("Palette icon:", false)
-            .hint("Graphic shown for this layer in the map palette")
+            .with_hint("Graphic shown for this layer in the map palette")
             .bounds(248, 428, 100, 14),
     );
     let pic_icon_btn = ui.add(
         scroll,
         Button::new("Choose\u{2026}")
-            .accessible_name("Palette icon")
-            .hint("Choose the graphic shown in the palette")
+            .with_accessible_name("Palette icon")
+            .with_hint("Choose the graphic shown in the palette")
             .bounds(360, 422, 128, 21)
             .on_click(Msg::Schema(SchemaMsg::LayerIconPick {
                 doc: doc_key.clone(),
@@ -694,8 +694,8 @@ pub(crate) fn build(
     let pic_icon_clear_btn = ui.add(
         scroll,
         Button::new("Clear")
-            .accessible_name("Clear palette icon")
-            .hint("Remove the palette icon")
+            .with_accessible_name("Clear palette icon")
+            .with_hint("Remove the palette icon")
             .bounds(492, 422, 54, 21)
             .on_click(Msg::Schema(SchemaMsg::LayerSetting {
                 doc: doc_key.clone(),
@@ -725,7 +725,7 @@ pub(crate) fn build(
     let pic_store_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Store picture layer in file")
+            .with_accessible_name("Store picture layer in file")
             .style(ComboStyle::DropDownList)
             .items(["Map (EMF)", "Not exported"])
             .bounds(360, 472, 170, 21)
@@ -738,7 +738,7 @@ pub(crate) fn build(
     let obj_name_edit = ui.add(
         scroll,
         Edit::new("")
-            .accessible_name("Objects layer name")
+            .with_accessible_name("Objects layer name")
             .bounds(342, 22, 218, 21)
             .on_change(setting_msg(doc_key, "name")),
     );
@@ -746,7 +746,7 @@ pub(crate) fn build(
         scroll,
         CheckBox::new("Several on one tile")
             .bounds(236, 52, 160, 18)
-            .hint("Allow a stack of these objects on the same tile")
+            .with_hint("Allow a stack of these objects on the same tile")
             .on_change({
                 let doc = doc_key.clone();
                 move |value| {
@@ -792,7 +792,7 @@ pub(crate) fn build(
     let obj_requires_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Needs a tile type")
+            .with_accessible_name("Needs a tile type")
             .style(ComboStyle::DropDownList)
             .items(requires_labels)
             .bounds(346, 72, 214, 21)
@@ -805,8 +805,8 @@ pub(crate) fn build(
     let obj_marker_color_btn = ui.add(
         scroll,
         Button::new("")
-            .accessible_name("Marker color")
-            .hint("Choose the map marker color")
+            .with_accessible_name("Marker color")
+            .with_hint("Choose the map marker color")
             .image(swatch_for_hex("#e0a030", button_text))
             .bounds(342, 98, 54, 21)
             .on_click(Msg::Schema(SchemaMsg::LayerColorPick {
@@ -818,8 +818,8 @@ pub(crate) fn build(
     let obj_marker_glyph_btn = ui.add(
         scroll,
         Button::new("")
-            .accessible_name("Marker symbol")
-            .hint("Choose the map marker symbol")
+            .with_accessible_name("Marker symbol")
+            .with_hint("Choose the map marker symbol")
             .image(swatch_for_hex("#e0a030", button_text))
             .bounds(500, 98, 68, 21)
             .on_click(Msg::Schema(SchemaMsg::LayerSymbolPick {
@@ -830,10 +830,10 @@ pub(crate) fn build(
     let obj_fields_grid = ui.add(
         scroll,
         Grid::new()
-            .accessible_name("Object layer fields")
+            .with_accessible_name("Object layer fields")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(236, 128, 520, 180)
             .on_select({
                 let doc = doc_key.clone();
@@ -873,10 +873,10 @@ pub(crate) fn build(
     let obj_detail_help = ui.add(
         scroll,
         Memo::new("")
-            .accessible_name("Object field help")
+            .with_accessible_name("Object field help")
             .word_wrap(true)
-            .scroll_bars(ScrollBars::Vertical)
-            .hint("Help text shown for this field in the map editor")
+            .with_scroll_bars(ScrollBars::Vertical)
+            .with_hint("Help text shown for this field in the map editor")
             .bounds(290, 334, 466, 46)
             .on_change({
                 let doc = doc_key.clone();
@@ -894,8 +894,8 @@ pub(crate) fn build(
     let obj_key_edit = ui.add(
         scroll,
         Edit::new("")
-            .accessible_name("Objects layer key")
-            .hint("Name used in map files and the schema")
+            .with_accessible_name("Objects layer key")
+            .with_hint("Name used in map files and the schema")
             .bounds(336, 404, 200, 21)
             .on_change(setting_msg(doc_key, "key")),
     );
@@ -906,7 +906,7 @@ pub(crate) fn build(
     let obj_store_combo = ui.add(
         scroll,
         ComboBox::new()
-            .accessible_name("Store objects layer in file")
+            .with_accessible_name("Store objects layer in file")
             .style(ComboStyle::DropDownList)
             .items(["Map (EMF)", "Not exported"])
             .bounds(354, 436, 180, 21)
@@ -928,16 +928,16 @@ pub(crate) fn build(
     let tile_grid = ui.add(
         scroll,
         Grid::new()
-            .accessible_name("Tile types")
+            .with_accessible_name("Tile types")
             .row_select(true)
             .hide_selection(false)
             .indicator(false)
-            .row_height(34)
+            .with_row_height(34)
             .bounds(236, 60, 520, 240)
-            .column(GridColumn::new("Name").width(180))
-            .column(GridColumn::new("Number").width(70))
-            .column(GridColumn::new("Color").width(100).read_only())
-            .column(GridColumn::new("Symbol").width(96).read_only())
+            .column(GridColumn::new("Name").with_width(180))
+            .column(GridColumn::new("Number").with_width(70))
+            .column(GridColumn::new("Color").with_width(100).read_only())
+            .column(GridColumn::new("Symbol").with_width(96).read_only())
             .on_select({
                 let doc = doc_key.clone();
                 move |row, col| {
@@ -1070,19 +1070,19 @@ fn field_row_columns(project: &Project, schema: Option<&Schema>) -> Vec<GridColu
         .map(|(_, label)| label)
         .collect();
     vec![
-        GridColumn::new("Name").width(96),
-        GridColumn::new("Type").width(96).combo(type_labels),
-        GridColumn::new("Min/Max").width(68),
-        GridColumn::new("Default").width(52),
-        GridColumn::new("Label").width(92),
-        GridColumn::new("Group").width(80).combo(group_labels),
-        GridColumn::new("Roles").width(90),
-        GridColumn::new("Ref").width(80).combo(ref_labels),
-        GridColumn::new("Tooltip").width(42).check(),
-        GridColumn::new("Widget").width(56),
-        GridColumn::new("Reserved").width(56).check(),
+        GridColumn::new("Name").with_width(96),
+        GridColumn::new("Type").with_width(96).combo(type_labels),
+        GridColumn::new("Min/Max").with_width(68),
+        GridColumn::new("Default").with_width(52),
+        GridColumn::new("Label").with_width(92),
+        GridColumn::new("Group").with_width(80).combo(group_labels),
+        GridColumn::new("Roles").with_width(90),
+        GridColumn::new("Ref").with_width(80).combo(ref_labels),
+        GridColumn::new("Tooltip").with_width(42).check(),
+        GridColumn::new("Widget").with_width(56),
+        GridColumn::new("Reserved").with_width(56).check(),
         GridColumn::new("Store in File")
-            .width(96)
+            .with_width(96)
             .combo(store_labels),
     ]
 }
@@ -1160,7 +1160,7 @@ pub(crate) fn refresh(
         .selected
         .as_ref()
         .and_then(|selected| state.rows.iter().position(|row| row == selected));
-    ui[state.list].select(selected_row.map(|row| (row, 0)));
+    ui[state.list].set_selected(selected_row.map(|row| (row, 0)));
 
     let selected = state.selected.clone();
     let selected_kind = selected.as_ref().map(|row| row.kind);
@@ -1320,8 +1320,8 @@ fn refresh_picture(
         .pic_gfx_options
         .iter()
         .position(|(file, _)| *file == layer.gfx);
-    if ui[state.pic_gfx_combo].selection() != gfx_index {
-        ui[state.pic_gfx_combo].select(gfx_index);
+    if ui[state.pic_gfx_combo].selected() != gfx_index {
+        ui[state.pic_gfx_combo].set_selected(gfx_index);
     }
     let pass_index = match layer.pass {
         DrawPass::Ground => 0,
@@ -1329,16 +1329,16 @@ fn refresh_picture(
         DrawPass::Row => 2,
         DrawPass::Overlay2 => 3,
     };
-    if ui[state.pic_pass_combo].selection() != Some(pass_index) {
-        ui[state.pic_pass_combo].select(Some(pass_index));
+    if ui[state.pic_pass_combo].selected() != Some(pass_index) {
+        ui[state.pic_pass_combo].set_selected(Some(pass_index));
     }
     let anchor_index = match layer.anchor {
         Anchor::TopLeft => 0,
         Anchor::BottomCenter => 1,
         Anchor::BottomLeft => 2,
     };
-    if ui[state.pic_align_combo].selection() != Some(anchor_index) {
-        ui[state.pic_align_combo].select(Some(anchor_index));
+    if ui[state.pic_align_combo].selected() != Some(anchor_index) {
+        ui[state.pic_align_combo].set_selected(Some(anchor_index));
     }
     set_spin(ui, state.pic_offx_spin, layer.offset_x);
     set_spin(ui, state.pic_offy_spin, layer.offset_y);
@@ -1352,8 +1352,8 @@ fn refresh_picture(
         AnimationRule::Tile => 1,
         AnimationRule::Wall => 2,
     };
-    if ui[state.pic_anim_combo].selection() != Some(anim_index) {
-        ui[state.pic_anim_combo].select(Some(anim_index));
+    if ui[state.pic_anim_combo].selected() != Some(anim_index) {
+        ui[state.pic_anim_combo].set_selected(Some(anim_index));
     }
     if ui[state.pic_key_edit].text() != layer.key && !ui.has_focus(state.pic_key_edit) {
         ui[state.pic_key_edit].set_text(layer.key.clone());
@@ -1372,8 +1372,8 @@ fn refresh_picture(
         .pic_fill_options
         .iter()
         .position(|(value, _)| *value == fill_name);
-    if ui[state.pic_fill_combo].selection() != fill_index {
-        ui[state.pic_fill_combo].select(fill_index);
+    if ui[state.pic_fill_combo].selected() != fill_index {
+        ui[state.pic_fill_combo].set_selected(fill_index);
     }
     let icon_caption = layer
         .icon
@@ -1392,8 +1392,8 @@ fn refresh_picture(
     } else {
         1
     };
-    if ui[state.pic_store_combo].selection() != Some(store_index) {
-        ui[state.pic_store_combo].select(Some(store_index));
+    if ui[state.pic_store_combo].selected() != Some(store_index) {
+        ui[state.pic_store_combo].set_selected(Some(store_index));
     }
     // Live sample built with the real map renderer.
     let image = build_sample_image(schema, project, layer, state.bitmaps.as_ref());
@@ -1410,7 +1410,7 @@ fn refresh_picture(
 }
 
 fn set_spin(ui: &mut Ui<Msg>, handle: Handle<SpinEdit<Msg>>, value: i32) {
-    if ui[handle].get_value() != value && !ui.has_focus(handle) {
+    if ui[handle].value() != value && !ui.has_focus(handle) {
         ui[handle].set_value(value);
     }
 }
@@ -1527,8 +1527,8 @@ fn refresh_objects(
         .obj_requires_options
         .iter()
         .position(|(value, _)| *value == requires_value);
-    if ui[state.obj_requires_combo].selection() != requires_index {
-        ui[state.obj_requires_combo].select(requires_index);
+    if ui[state.obj_requires_combo].selected() != requires_index {
+        ui[state.obj_requires_combo].set_selected(requires_index);
     }
     let color = layer
         .marker_color
@@ -1547,8 +1547,8 @@ fn refresh_objects(
     }
     let stored = layer_is_stored(schema, &layer.key);
     let store_index = if stored { 0 } else { 1 };
-    if ui[state.obj_store_combo].selection() != Some(store_index) {
-        ui[state.obj_store_combo].select(Some(store_index));
+    if ui[state.obj_store_combo].selected() != Some(store_index) {
+        ui[state.obj_store_combo].set_selected(Some(store_index));
     }
 
     // Fields grid (same columns as the Records Fields page).
@@ -1586,7 +1586,7 @@ fn refresh_objects(
             .iter()
             .position(|meta| &meta.path == selected)
     });
-    ui[state.obj_fields_grid].select(selected_row.map(|row| (row, 0)));
+    ui[state.obj_fields_grid].set_selected(selected_row.map(|row| (row, 0)));
     refresh_object_field_detail(ui, state, layer);
 }
 
@@ -1717,7 +1717,7 @@ fn refresh_tiles(ui: &mut Ui<Msg>, state: &mut LayersState, schema: &Schema, _pr
     if state.selected_tile.is_none() && !colors.is_empty() {
         state.selected_tile = Some(0);
     }
-    ui[state.tile_grid].select(state.selected_tile.map(|row| (row, 0)));
+    ui[state.tile_grid].set_selected(state.selected_tile.map(|row| (row, 0)));
 }
 
 // ---------------------------------------------------------------------------
@@ -2061,7 +2061,7 @@ fn schemadoc_symbol_letter(
 
 fn refresh_symbol_dialog(ui: &mut Ui<Msg>, dialog: &SymbolDialog) {
     let letter_index = eostudio_render::map::BUILTIN_SYMBOLS.len();
-    ui[dialog.list].select(dialog.selected);
+    ui[dialog.list].set_selected(dialog.selected);
     ui[dialog.letter_edit].set_enabled(dialog.selected == Some(letter_index));
     if ui[dialog.letter_edit].text() != dialog.letter && !ui.has_focus(dialog.letter_edit) {
         ui[dialog.letter_edit].set_text(dialog.letter.clone());
@@ -2206,15 +2206,15 @@ pub(crate) fn open_symbol_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocK
     let activate_doc = doc_key.clone();
     let list = form.add(
         ListView::new()
-            .accessible_name("Symbols")
-            .style(bevel::ListViewStyle::Report)
+            .with_accessible_name("Symbols")
+            .with_style(bevel::ListViewStyle::Report)
             .show_header(false)
             .row_select(true)
             .hide_selection(false)
             .row_height(if object_mode { 22 } else { 34 })
             .bounds(14, 14, width - 28, height - 122)
             .items(items)
-            .images(images)
+            .with_images(images)
             .on_change(move |row| {
                 Msg::Schema(SchemaMsg::LayerSymbolSelect {
                     doc: list_doc.clone(),
@@ -2236,8 +2236,8 @@ pub(crate) fn open_symbol_picker(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocK
     let letter_edit_doc = doc_key.clone();
     let letter_edit = form.add(
         Edit::new(&letter)
-            .accessible_name("Letter")
-            .hint("One letter or symbol")
+            .with_accessible_name("Letter")
+            .with_hint("One letter or symbol")
             .max_length(1)
             .bounds(88, height - 100, 60, 21)
             .on_change(move |text| {
@@ -3383,8 +3383,8 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
         });
     let name_edit = form.add(
         Edit::new("")
-            .accessible_name("Name")
-            .hint("Name shown in the layer list")
+            .with_accessible_name("Name")
+            .with_hint("Name shown in the layer list")
             .bounds(120, 16, width - 134, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -3438,10 +3438,10 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
             .unwrap_or_default();
         let combo = form.add(
             ComboBox::new()
-                .accessible_name("Graphics file")
+                .with_accessible_name("Graphics file")
                 .style(ComboStyle::DropDownList)
                 .items(labels)
-                .selected(default_index)
+                .with_selected(default_index)
                 .bounds(120, 50, width - 134, 21)
                 .on_change(combo_values(doc_key, "gfx", values)),
         );
@@ -3473,9 +3473,9 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
         );
         let spin = form.add(
             SpinEdit::new()
-                .accessible_name("Number")
+                .with_accessible_name("Number")
                 .range(0, 255)
-                .value(clamp_i32(number))
+                .with_value(clamp_i32(number))
                 .bounds(120, 50, 80, 21)
                 .on_change({
                     let doc = doc_key.clone();
@@ -3496,8 +3496,8 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
         );
         let button = form.add(
             Button::new("")
-                .accessible_name("Tile color")
-                .hint("Choose the tile marker color")
+                .with_accessible_name("Tile color")
+                .with_hint("Choose the tile marker color")
                 .image(swatch_for_hex(&color, button_text))
                 .bounds(120, 84, 60, 21)
                 .on_click(Msg::Schema(SchemaMsg::LayerColorPick {
@@ -3513,8 +3513,8 @@ fn open_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, kind: DialogKi
         );
         let button = form.add(
             Button::new("")
-                .accessible_name("Tile symbol")
-                .hint("Choose the tile symbol")
+                .with_accessible_name("Tile symbol")
+                .with_hint("Choose the tile symbol")
                 .image(tile_symbol_image(&color, &symbol))
                 .bounds(120, 118, 96, 32)
                 .on_click(Msg::Schema(SchemaMsg::LayerSymbolPick {
@@ -3577,13 +3577,13 @@ fn refresh_dialog(ui: &mut Ui<Msg>, dialog: &LayerDialog, schema: &Schema, proje
             .gfx_options
             .iter()
             .position(|(file, _)| *file == dialog.gfx);
-        if ui[combo].selection() != index {
-            ui[combo].select(index);
+        if ui[combo].selected() != index {
+            ui[combo].set_selected(index);
         }
     }
     if let Some(spin) = dialog.number_spin {
         let number = clamp_i32(dialog.number);
-        if ui[spin].get_value() != number && !ui.has_focus(spin) {
+        if ui[spin].value() != number && !ui.has_focus(spin) {
             ui[spin].set_value(number);
         }
     }

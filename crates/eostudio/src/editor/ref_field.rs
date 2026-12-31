@@ -166,16 +166,16 @@ impl RefField {
             return;
         }
         *self.help.borrow_mut() = help.clone();
-        if ui[self.focus].accessible_description_text() != Some(help.as_str()) {
+        if ui[self.focus].accessible_description() != Some(help.as_str()) {
             ui[self.focus].set_accessible_description(help.clone());
         }
-        if ui[self.link].accessible_description_text() != Some(help.as_str()) {
+        if ui[self.link].accessible_description() != Some(help.as_str()) {
             ui[self.link].set_accessible_description(help.clone());
         }
-        if ui[self.none].accessible_description_text() != Some(help.as_str()) {
+        if ui[self.none].accessible_description() != Some(help.as_str()) {
             ui[self.none].set_accessible_description(help.clone());
         }
-        if ui[self.drop].hint_text() != "Choose a record (Alt+Down)" {
+        if ui[self.drop].hint() != "Choose a record (Alt+Down)" {
             ui[self.drop].set_hint("Choose a record (Alt+Down)");
         }
     }
@@ -284,7 +284,7 @@ pub(crate) fn build_ref_field_with_path(
             .show_accel_char(false)
             .text_color(ColorRole::WindowText)
             .bounds(x, y + 3, 10, 14)
-            .accessible_description(help.clone())
+            .with_accessible_description(help.clone())
             .visible(false),
     );
     let broken = ui.add(
@@ -308,7 +308,7 @@ pub(crate) fn build_ref_field_with_path(
                 ROW_HEIGHT - 2,
             )
             .focusable(true)
-            .accessible_description(help.clone())
+            .with_accessible_description(help.clone())
             .on_key({
                 let doc = doc_key.clone();
                 let path = path.clone();
@@ -367,7 +367,7 @@ pub(crate) fn build_ref_field_with_path(
             .tab_stop(false)
             .image(table_icon(""))
             .bounds(x + 4, y + 1, 10, 18)
-            .accessible_description(help.clone())
+            .with_accessible_description(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
                 path: path.current(),
@@ -402,7 +402,7 @@ pub(crate) fn build_ref_field_with_path(
             .frameless(true)
             .image(crate::art::drop_arrow())
             .bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT)
-            .hint("Choose a record (Alt+Down)")
+            .with_hint("Choose a record (Alt+Down)")
             .on_click(Msg::Ref(RefMsg::OpenPicker {
                 doc: doc_key.clone(),
                 path: path.current(),
@@ -799,7 +799,7 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 /// The link's caption is icon + name only; it has no tooltip, and the field
 /// help stays its accessible description.
 fn clear_link_hint(ui: &mut Ui<Msg>, field: &RefField) {
-    if !ui[field.link].hint_text().is_empty() {
+    if !ui[field.link].hint().is_empty() {
         ui[field.link].set_hint("");
     }
 }
@@ -922,7 +922,7 @@ impl RecordPicker {
         } else {
             preferred_filtered_row(&session.entries, current, project, table)
         };
-        ui[self.pick].select(selected);
+        ui[self.pick].set_selected(selected);
         self.session = Some(session);
     }
 
@@ -986,7 +986,7 @@ impl RecordPicker {
                 _ => preferred_filtered_index(&session.entries),
             }
         };
-        ui[self.pick].select(selected);
+        ui[self.pick].set_selected(selected);
         self.session = Some(session);
     }
 
@@ -1031,7 +1031,7 @@ impl RecordPicker {
         ));
         ui.open_pick_list(self.pick, anchor);
         ui[self.pick].set_filter("");
-        ui[self.pick].select(Some(0));
+        ui[self.pick].set_selected(Some(0));
         self.session = Some(session);
     }
 
@@ -1064,7 +1064,7 @@ impl RecordPicker {
         } else {
             Some(0)
         };
-        ui[self.pick].select(selected);
+        ui[self.pick].set_selected(selected);
     }
 
     /// Takes the active session after a pick or cancel.
@@ -1428,8 +1428,8 @@ fn current_row(
 /// The single `PickList` widget added to the main form.
 pub fn picker_widget() -> PickList<Msg> {
     PickList::new()
-        .accessible_name("Choose a record")
-        .placeholder("Filter\u{2026}")
+        .with_accessible_name("Choose a record")
+        .with_placeholder("Filter\u{2026}")
         .visible_rows(9)
         .width(380)
         .on_filter(|text| Msg::Ref(RefMsg::PickerFilter(text)))
@@ -2283,7 +2283,7 @@ impl App {
                 source_key,
                 spec: spec.clone(),
             });
-            let form = ui.message_box(
+            let form = ui.message_dialog(
                 self.form,
                 &text,
                 "Replace Link",

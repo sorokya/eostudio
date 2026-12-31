@@ -73,7 +73,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
         let widths: Vec<i32> = sh.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         for (index, caption) in captions.iter().enumerate() {
             let needed = sh.ui().text_size(caption, false).width + 13;
@@ -162,7 +162,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
         .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
         .map(|grid| grid.grid)
     {
-        h.ui()[grid].select(Some((master_row, 0)));
+        h.ui()[grid].set_selected(Some((master_row, 0)));
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: master_doc.clone(),
             path: FieldPath::new("skills"),
@@ -205,7 +205,7 @@ fn m47_w3_skill_master_modal_and_gfx_previews() {
         "the modal shows a searchable spell list"
     );
     assert_eq!(
-        h.ui()[modal.filter].placeholder_text(),
+        h.ui()[modal.filter].placeholder(),
         "Filter spells\u{2026}",
         "the spell list has a filter box"
     );
@@ -404,7 +404,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
         .map(|grid| grid.grid)
     {
-        h.ui()[grid].select(Some((master_row, 0)));
+        h.ui()[grid].set_selected(Some((master_row, 0)));
     }
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: master_doc.clone(),
@@ -719,7 +719,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
         .map(|grid| grid.grid)
     {
-        small.ui()[grid].select(Some((master_row, 0)));
+        small.ui()[grid].set_selected(Some((master_row, 0)));
     }
     small.send(Msg::Editor(EditorMsg::GridSelected {
         doc: small_doc.clone(),
@@ -742,7 +742,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         let widths: Vec<i32> = small.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         let spell_needed = small.ui().text_size("Medium Heal", false).width + 8 + 20 + 17;
         assert!(
@@ -824,7 +824,7 @@ fn m48_d_skill_master_references_and_screenshots() {
             .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
             .map(|grid| grid.grid)
         {
-            h.ui()[grid].select(Some((master_row, 0)));
+            h.ui()[grid].set_selected(Some((master_row, 0)));
         }
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: doc.clone(),
@@ -1012,7 +1012,7 @@ fn m11_final_skill_grid_paints_inactive_and_active_selection() {
     let header = 24;
     let cell_top = rect.y + metrics.field_border.max(0) + header + row as i32 * 24;
     let row_rect = bevel::Rect::new(rect.x + 2, cell_top, (rect.width - 20).max(10), 24);
-    let count_row_color = |image: &bevel::testing::Image, color: bevel::Color| -> usize {
+    let count_row_color = |image: &bevel::testing::Screenshot, color: bevel::Color| -> usize {
         let rgba = [color.r, color.g, color.b, color.a];
         let mut count = 0;
         for y in row_rect.y.max(0)..row_rect.bottom().min(image.height as i32) {
@@ -1025,11 +1025,11 @@ fn m11_final_skill_grid_paints_inactive_and_active_selection() {
         count
     };
     let scheme = h.ui().scheme().clone();
-    h.ui()[grid].select(None);
+    h.ui()[grid].set_selected(None);
     let before = h.render();
     let before_inactive = count_row_color(&before, scheme.button_face);
     let before_highlight = count_row_color(&before, scheme.highlight);
-    h.ui()[grid].select(Some((row, 0)));
+    h.ui()[grid].set_selected(Some((row, 0)));
     let after = h.render();
     let unfocused = count_row_color(&after, scheme.button_face);
     let unfocused_highlight = count_row_color(&after, scheme.highlight);
@@ -1133,7 +1133,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         .get(&FieldPath::new("skills"))
         .expect("skills grid")
         .grid;
-    h.ui()[grid].select(Some((row, 0)));
+    h.ui()[grid].set_selected(Some((row, 0)));
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: doc.clone(),
         path: FieldPath::new("skills"),
@@ -1327,7 +1327,7 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         .get(&FieldPath::new("skills"))
         .expect("skills grid")
         .grid;
-    wide.ui()[wide_grid].select(Some((row, 0)));
+    wide.ui()[wide_grid].set_selected(Some((row, 0)));
     wide.send(Msg::Editor(EditorMsg::GridSelected {
         doc: wide_doc.clone(),
         path: FieldPath::new("skills"),
@@ -1461,7 +1461,7 @@ fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
             .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
             .map(|grid| grid.grid)
         {
-            h.ui()[grid].select(Some((0, 0)));
+            h.ui()[grid].set_selected(Some((0, 0)));
         }
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: doc.clone(),
@@ -1497,7 +1497,7 @@ fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
         let widths: Vec<i32> = h.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         for (index, caption) in captions.iter().enumerate() {
             let needed = h.ui().text_size(caption, false).width + 14;
@@ -1635,7 +1635,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
             .get(&FieldPath::new("skills"))
             .expect("skills grid")
             .grid;
-        h.ui()[grid].select(Some((master_row, 0)));
+        h.ui()[grid].set_selected(Some((master_row, 0)));
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: doc.clone(),
             path: FieldPath::new("skills"),
@@ -1659,7 +1659,7 @@ fn w8_required_spells_dialog_is_searchable_checklist_at_both_sizes() {
         let list_rect = h.widget_rect(modal.list).expect("spell list");
         let chosen_rect = h.widget_rect(modal.chosen_label).expect("chosen summary");
         assert_eq!(
-            h.ui()[modal.filter].placeholder_text(),
+            h.ui()[modal.filter].placeholder(),
             "Filter spells\u{2026}",
             "{label}: searchable spell filter"
         );

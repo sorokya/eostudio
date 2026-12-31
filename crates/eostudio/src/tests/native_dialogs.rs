@@ -62,7 +62,7 @@ fn stop_waiting_button(h: &mut Harness<App>) -> Option<Handle<Button<Msg>>> {
 
 fn advance(h: &mut Harness<App>, millis: u64) {
     h.set_elapsed(Duration::from_millis(millis));
-    h.fire_due_timers();
+    h.run_due_timers();
     h.paint();
 }
 
@@ -90,7 +90,7 @@ fn wait_for_import_scan(h: &mut Harness<App>) {
 fn late_cancel(h: &mut Harness<App>, fake: &bevel::testing::FakePicker, clock: &mut Duration) {
     *clock += Duration::from_secs(1);
     h.set_elapsed(*clock);
-    answer(h, fake, PickerOutcome::Cancelled);
+    answer(h, fake, PickerOutcome::Canceled);
 }
 
 fn start_app(label: &str) -> (Harness<App>, TempDir, TestHooks) {
@@ -146,7 +146,7 @@ fn system_picker_carries_options_for_every_place() {
     click_in(&mut h, form, "Browse\u{2026}");
     match last_request(&fake) {
         PickerRequest::Open(options) => {
-            assert_eq!(options.title, "Open Project");
+            assert_eq!(options.caption, "Open Project");
             assert_eq!(options.filters.len(), 2);
             assert_eq!(
                 options.filters[0].label,
@@ -181,7 +181,7 @@ fn system_picker_carries_options_for_every_place() {
     )));
     match last_request(&fake) {
         PickerRequest::Folder(options) => {
-            assert_eq!(options.title, "Choose Folder");
+            assert_eq!(options.caption, "Choose Folder");
             assert_eq!(options.view, bevel::FileView::List);
         }
         other => panic!("Settings folder requested {other:?}"),
@@ -197,7 +197,7 @@ fn system_picker_carries_options_for_every_place() {
     h.send(Msg::Work(WorkMsg::ImportAddFiles));
     match last_request(&fake) {
         PickerRequest::Open(options) => {
-            assert_eq!(options.title, "Add Files");
+            assert_eq!(options.caption, "Add Files");
             assert_eq!(options.filters.len(), 1);
             assert_eq!(options.filters[0].label, "All files (*.*)");
             assert_eq!(options.filters[0].patterns, vec!["*.*".to_owned()]);
@@ -215,7 +215,7 @@ fn system_picker_carries_options_for_every_place() {
     h.send(Msg::Work(WorkMsg::LossExportJson));
     match last_request(&fake) {
         PickerRequest::Save(options) => {
-            assert_eq!(options.title, "Save Report");
+            assert_eq!(options.caption, "Save Report");
             assert_eq!(options.initial_name, "loss-report.json");
             assert_eq!(options.filters[0].label, "JSON report (*.json)");
             assert_eq!(options.filters[0].patterns, vec!["*.json".to_owned()]);
@@ -238,7 +238,7 @@ fn system_picker_carries_options_for_every_place() {
     settle(&mut h);
     match last_request(&fake) {
         PickerRequest::Open(options) => {
-            assert_eq!(options.title, format!("Replace {display} #{entry}"));
+            assert_eq!(options.caption, format!("Replace {display} #{entry}"));
             let labels: Vec<&str> = options.filters.iter().map(|f| f.label.as_str()).collect();
             assert_eq!(
                 labels,
@@ -284,7 +284,7 @@ fn system_picker_carries_options_for_every_place() {
     match last_request(&fake) {
         PickerRequest::Save(options) => {
             assert_eq!(
-                options.title,
+                options.caption,
                 format!("Export {export_display} #{}", export_entry.id)
             );
             assert_eq!(options.initial_name, format!("gfx025-{resource}.png"));
@@ -315,7 +315,7 @@ fn system_picker_carries_options_for_every_place() {
     match last_request(&fake) {
         PickerRequest::Folder(options) => {
             assert_eq!(
-                options.title,
+                options.caption,
                 format!("Export {folder_display} #{} to Folder", folder_entry.id)
             );
             assert_eq!(options.view, bevel::FileView::List);
@@ -356,7 +356,7 @@ fn cancel_changes_nothing_and_double_click_browse_opens_only_one_picker() {
     assert_eq!(h.app().open_dialog_path, "before-cancel");
 
     h.set_elapsed(Duration::from_millis(301));
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
     assert!(h.app().open_file_dialog.is_none());
     assert!(h.app().open_dialog, "cancel keeps Open Project open");
     assert_eq!(h.app().open_dialog_path, "before-cancel");
@@ -571,7 +571,7 @@ fn linux_quick_cancel_opens_bevel_dialog_and_remembers_broken_picker() {
     click_in(&mut h, form, "Browse\u{2026}");
     assert_eq!(fake.pending(), 1);
     h.set_elapsed(Duration::from_millis(100));
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
     let dialog = h
         .app()
         .open_file_dialog
@@ -623,7 +623,7 @@ fn linux_late_cancel_stays_cancel_and_does_not_remember() {
     click_in(&mut h, form, "Browse\u{2026}");
     assert_eq!(fake.pending(), 1);
     h.set_elapsed(Duration::from_millis(301));
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
     assert!(h.app().open_file_dialog.is_none());
     assert!(h.app().open_dialog);
 
@@ -631,7 +631,7 @@ fn linux_late_cancel_stays_cancel_and_does_not_remember() {
     assert_eq!(fake.requests().len(), 2, "the fake is still used");
     assert_eq!(fake.pending(), 1);
     h.set_elapsed(Duration::from_millis(700));
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
     assert!(h.app().open_file_dialog.is_none());
 }
 
@@ -646,7 +646,7 @@ fn linux_quick_cancel_applies_to_saving_and_folders() {
     h.send(Msg::Work(WorkMsg::LossExportJson));
     assert_eq!(fake.pending(), 1);
     h.set_elapsed(Duration::from_millis(50));
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
     let dialog = h
         .app()
         .loss_file_dialog
@@ -675,7 +675,7 @@ fn linux_quick_cancel_applies_to_saving_and_folders() {
     )));
     assert_eq!(fake.pending(), 1);
     h.set_elapsed(Duration::from_millis(50));
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
     let pick = h
         .app()
         .folder_pick
@@ -715,7 +715,7 @@ fn linux_quick_cancel_after_owner_closed_opens_nothing() {
     h.ui().close(form);
     settle(&mut h);
     h.set_elapsed(Duration::from_millis(50));
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
     let dialog = h
         .app()
         .open_file_dialog
@@ -1183,7 +1183,7 @@ fn picker_watchdog_texts_can_be_translated_through_strings() {
     h.click_widget(stop);
     settle(&mut h);
     assert!(h.app().new_project_dialog.is_some(), "form works again");
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
 }
 
 #[test]
@@ -1222,5 +1222,5 @@ fn picker_watchdog_pending_drops_on_focus_loss_and_shown_box_stays() {
     h.click_widget(stop);
     settle(&mut h);
     assert!(h.app().new_project_dialog.is_some());
-    answer(&mut h, &fake, PickerOutcome::Cancelled);
+    answer(&mut h, &fake, PickerOutcome::Canceled);
 }

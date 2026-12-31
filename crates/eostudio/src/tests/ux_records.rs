@@ -159,7 +159,7 @@ fn capture_editors(h: &mut Harness<App>, size: &str) {
         .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
         .map(|grid| grid.grid)
     {
-        h.ui()[grid].select(Some((row, 0)));
+        h.ui()[grid].set_selected(Some((row, 0)));
     }
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: doc.clone(),
@@ -616,7 +616,7 @@ fn ux_records_strings_toolbar_follows_selection() {
     assert!(!h.ui()[up].is_enabled());
     assert!(!h.ui()[down].is_enabled());
     assert_eq!(
-        h.ui()[add].hint_text(),
+        h.ui()[add].hint(),
         "Add a blank line at the end of the table"
     );
 
@@ -696,7 +696,7 @@ fn ux_records_shop_has_no_empty_general_tab_and_formulas_fit() {
     let columns: i32 = h.ui()[grid]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .sum();
     assert!(
         columns <= grid_rect.width,
@@ -2211,11 +2211,9 @@ fn w5_record_range_hints_use_tooltips_units_and_title_case_captions() {
         other => panic!("level requirement spin: {other:?}"),
     };
     assert!(
-        h.ui()[level_widget]
-            .hint_text()
-            .contains("Range 0\u{2013}253"),
+        h.ui()[level_widget].hint().contains("Range 0\u{2013}253"),
         "level requirement tooltip keeps the range: {}",
-        h.ui()[level_widget].hint_text()
+        h.ui()[level_widget].hint()
     );
     focus_with_tab(&mut h, level_widget);
     let (title, body) = h
@@ -2278,7 +2276,7 @@ fn w5_record_range_hints_use_tooltips_units_and_title_case_captions() {
     let link = spawn_map.action_link.expect("Show on Map link");
     assert_eq!(h.ui()[pick].caption(), "Pick on Map\u{2026}");
     assert_eq!(h.ui()[link].caption(), "Show on Map");
-    assert!(h.ui()[link].hint_text() == "" || !h.ui()[link].hint_text().contains("#"));
+    assert!(h.ui()[link].hint() == "" || !h.ui()[link].hint().contains("#"));
 
     // NPC Drops: the simulate button is Title Case.
     m47_v1_close_all_docs(&mut h);
@@ -2375,8 +2373,8 @@ fn fb5_records_feedback_screenshots() {
 }
 
 fn r12_diff_in_rect(
-    base: &bevel::testing::Image,
-    shot: &bevel::testing::Image,
+    base: &bevel::testing::Screenshot,
+    shot: &bevel::testing::Screenshot,
     rect: bevel::Rect,
 ) -> Option<(usize, bevel::Rect)> {
     let mut count = 0usize;
@@ -2411,7 +2409,7 @@ fn r12_tree_rect(h: &Harness<App>) -> bevel::Rect {
 
 fn r12_assert_tree_clear(
     h: &mut Harness<App>,
-    base: &bevel::testing::Image,
+    base: &bevel::testing::Screenshot,
     rect: bevel::Rect,
     label: &str,
 ) {

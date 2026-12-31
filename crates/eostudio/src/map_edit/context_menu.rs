@@ -226,38 +226,38 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
             .item(
                 MenuItem::new("Copy")
                     .image(icon::COPY)
-                    .shortcut(Shortcut::command('c'))
+                    .with_shortcut(Shortcut::command('c'))
                     .on_click(edit(MapEditMsg::CopySelection)),
             )
             .item(
                 MenuItem::new("Cut")
                     .image(icon::CUT)
-                    .shortcut(Shortcut::command('x'))
+                    .with_shortcut(Shortcut::command('x'))
                     .on_click(edit(MapEditMsg::CutSelection)),
             )
             .item(
                 MenuItem::new("Paste")
                     .image(icon::PASTE)
-                    .shortcut(Shortcut::command('v'))
+                    .with_shortcut(Shortcut::command('v'))
                     .enabled(has_clipboard)
                     .on_click(edit(MapEditMsg::PasteClipboard)),
             )
             .item(
                 MenuItem::new("Delete")
                     .image(icon::DELETE)
-                    .shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
+                    .with_shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
                     .on_click(edit(MapEditMsg::DeleteSelection)),
             )
             .item(
                 MenuItem::new("Mirror Left-Right")
                     .image(icon::SELECT)
-                    .shortcut(crate::shortcuts::mirror_left_right())
+                    .with_shortcut(crate::shortcuts::mirror_left_right())
                     .on_click(edit(MapEditMsg::MirrorLeftRight)),
             )
             .item(
                 MenuItem::new("Mirror Top-Bottom")
                     .image(icon::SELECT)
-                    .shortcut(crate::shortcuts::mirror_top_bottom())
+                    .with_shortcut(crate::shortcuts::mirror_top_bottom())
                     .on_click(edit(MapEditMsg::MirrorTopBottom)),
             )
             .item(MenuItem::new("Clipboard Layers").enabled(false))
@@ -317,7 +317,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         menu = menu.item(
             MenuItem::new(tool.label())
                 .image(icon_index)
-                .shortcut(Shortcut::new(
+                .with_shortcut(Shortcut::new(
                     BevelKey::Char(tool.shortcut().to_ascii_uppercase()),
                     Modifiers::NONE,
                 ))

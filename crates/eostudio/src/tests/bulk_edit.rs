@@ -235,7 +235,7 @@ fn bulk_edit_selection_mixed_values_validation_apply_undo_redo() {
         "differing values show a mixed marker"
     );
     assert_eq!(
-        h.ui()[str_edit].placeholder_text(),
+        h.ui()[str_edit].placeholder(),
         "(multiple values)",
         "the edit shows a mixed placeholder distinct from an empty value"
     );
@@ -244,7 +244,7 @@ fn bulk_edit_selection_mixed_values_validation_apply_undo_redo() {
     assert_eq!(name_label, "Name:");
     assert_eq!(h.ui()[name_state].caption(), "(multiple values)");
     assert_eq!(h.ui()[name_edit].text(), "");
-    assert_eq!(h.ui()[name_edit].placeholder_text(), "(multiple values)");
+    assert_eq!(h.ui()[name_edit].placeholder(), "(multiple values)");
 
     // Invalid input stays visible with a plain inline error and blocks Apply.
     let (ok, message_label) = {
@@ -414,7 +414,7 @@ fn bulk_edit_selection_mixed_values_validation_apply_undo_redo() {
             _ => None,
         })
         .expect("class STR spin");
-    assert_eq!(h.ui()[spin].get_value(), 1234);
+    assert_eq!(h.ui()[spin].value(), 1234);
 
     // Focus inside the open record document and undo: it falls back to the
     // project-wide bulk step, restoring both records and the open editor.
@@ -439,7 +439,7 @@ fn bulk_edit_selection_mixed_values_validation_apply_undo_redo() {
         assert_eq!(records[&key2].get("str"), Some(&old2));
     }
     let spin = class_str_spin(&h, &doc);
-    assert_eq!(h.ui()[spin].get_value(), old1_number(&old1));
+    assert_eq!(h.ui()[spin].value(), old1_number(&old1));
     h.send(Msg::Menu(MenuMsg::Redo));
     settle(&mut h);
     {
@@ -449,7 +449,7 @@ fn bulk_edit_selection_mixed_values_validation_apply_undo_redo() {
         assert_eq!(records[&key2].get("str"), Some(&Value::Int(1234)));
     }
     let spin = class_str_spin(&h, &doc);
-    assert_eq!(h.ui()[spin].get_value(), 1234);
+    assert_eq!(h.ui()[spin].value(), 1234);
 }
 
 fn class_str_spin(h: &Harness<App>, doc: &DocKey) -> Handle<bevel::SpinEdit<Msg>> {
@@ -581,7 +581,7 @@ fn bulk_edit_text_enum_reference_and_cancel() {
     let other_special = items[&key2].get("special").cloned();
     if some_item_special != other_special {
         assert_eq!(h.ui()[enum_state].caption(), "(multiple values)");
-        assert_eq!(h.ui()[enum_combo].selection(), Some(0));
+        assert_eq!(h.ui()[enum_combo].selected(), Some(0));
         assert_eq!(
             h.ui()[enum_combo].text(),
             "(multiple values)",

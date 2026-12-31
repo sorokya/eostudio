@@ -172,7 +172,7 @@ pub fn show_welcome(
         Button::new("&New Project\u{2026}")
             .image(icons::image(Icon::New))
             .bounds(0, 0, 152, 28)
-            .hint(format!(
+            .with_hint(format!(
                 "Create a new EO Studio project ({})",
                 bevel::Shortcut::command('n')
             ))
@@ -183,7 +183,7 @@ pub fn show_welcome(
         Button::new("&Open Project\u{2026}")
             .image(icons::image(Icon::Open))
             .bounds(0, 0, 156, 28)
-            .hint(format!(
+            .with_hint(format!(
                 "Open an existing project folder ({})",
                 bevel::Shortcut::command('o')
             ))
@@ -194,7 +194,7 @@ pub fn show_welcome(
         Button::new("&Import\u{2026}")
             .image(icons::image(Icon::Import))
             .bounds(0, 0, 124, 28)
-            .hint("Create a project from Vanilla, EOSERV, Deep or REOSERV server files")
+            .with_hint("Create a project from Vanilla, EOSERV, Deep or REOSERV server files")
             .on_click(Msg::Menu(MenuMsg::ImportProject)),
     );
 
@@ -228,7 +228,7 @@ pub fn show_welcome(
                     LinkLabel::new(caption)
                         .auto_size(false)
                         .bounds(0, 0, 300, 18)
-                        .hint(short_hint(&crate::display::recent_project_tooltip(path)))
+                        .with_hint(short_hint(&crate::display::recent_project_tooltip(path)))
                         .on_click(Msg::Menu(MenuMsg::OpenRecent(file))),
                 );
                 let date = ui.add(
@@ -253,7 +253,7 @@ pub fn show_welcome(
                         .auto_size(false)
                         .enabled(false)
                         .bounds(0, 0, 260, 18)
-                        .hint(short_hint(&format!("{path} \u{2014} not found"))),
+                        .with_hint(short_hint(&format!("{path} \u{2014} not found"))),
                 );
                 let date = ui.add(
                     panel_recent,
@@ -268,7 +268,7 @@ pub fn show_welcome(
                     LinkLabel::new("Remove")
                         .auto_size(false)
                         .bounds(0, 0, 60, 18)
-                        .hint("Remove this missing project from the list")
+                        .with_hint("Remove this missing project from the list")
                         .on_click(Msg::Menu(MenuMsg::RemoveRecent(file))),
                 );
                 rows.push(WelcomeRecentRow {

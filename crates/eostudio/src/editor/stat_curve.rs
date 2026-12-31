@@ -323,8 +323,8 @@ pub fn build_curve_tab(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(ALLOCATION_LABELS)
-            .selected(allocation.row())
-            .hint("Stat points assumed for the curve")
+            .with_selected(allocation.row())
+            .with_hint("Stat points assumed for the curve")
             .bounds(84, 4, 190, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -448,8 +448,8 @@ pub fn set_allocation(
 ) {
     let allocation = CurveAllocation::from_row(row);
     curve.allocation.set(allocation);
-    if ui[curve.allocation_combo].selection() != Some(allocation.row()) {
-        ui[curve.allocation_combo].select(Some(allocation.row()));
+    if ui[curve.allocation_combo].selected() != Some(allocation.row()) {
+        ui[curve.allocation_combo].set_selected(Some(allocation.row()));
     }
     refresh_curve(ui, curve, table, key, project);
 }

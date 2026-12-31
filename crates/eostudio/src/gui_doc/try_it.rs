@@ -1949,16 +1949,16 @@ pub(crate) fn build_document(
     let restart = ui.add(
         toolbar,
         Button::new("Restart")
-            .accessible_name("Restart")
-            .hint("Start the screen again from the beginning")
+            .with_accessible_name("Restart")
+            .with_hint("Start the screen again from the beginning")
             .bounds(4, 3, 70, 24)
             .on_click(action(TryItAction::Restart)),
     );
     let open_screen = ui.add(
         toolbar,
         Button::new("Open Screen")
-            .accessible_name("Open Screen")
-            .hint("Open another screen on top of the game")
+            .with_accessible_name("Open Screen")
+            .with_hint("Open another screen on top of the game")
             .bounds(78, 3, 96, 24)
             .on_click(action(TryItAction::OpenScreen)),
     );
@@ -1966,8 +1966,8 @@ pub(crate) fn build_document(
     let show_areas = ui.add(
         toolbar,
         CheckBox::new("Show Click Areas")
-            .accessible_name("Show Click Areas")
-            .hint("Outline every click area over the game")
+            .with_accessible_name("Show Click Areas")
+            .with_hint("Outline every click area over the game")
             .bounds(178, 3, 140, 24)
             .on_change(move |on| {
                 Msg::Gui(GuiMsg::TryIt(TryItMsg::Action {
@@ -1979,8 +1979,10 @@ pub(crate) fn build_document(
     let edit_screen = ui.add(
         toolbar,
         Button::new("Edit This Screen")
-            .accessible_name("Edit This Screen")
-            .hint("Open the editor for the screen under the last click, with that part selected")
+            .with_accessible_name("Edit This Screen")
+            .with_hint(
+                "Open the editor for the screen under the last click, with that part selected",
+            )
             .bounds(322, 3, 122, 24)
             .on_click(action(TryItAction::EditScreen)),
     );
@@ -1991,8 +1993,8 @@ pub(crate) fn build_document(
     let side_toggle = ui.add(
         root,
         Button::new("<<")
-            .accessible_name("Collapse Contents")
-            .hint("Collapse or expand the Contents panel")
+            .with_accessible_name("Collapse Contents")
+            .with_hint("Collapse or expand the Contents panel")
             .bounds(0, 0, 20, 20)
             .on_click(action(TryItAction::ToggleSide)),
     );
@@ -2003,7 +2005,7 @@ pub(crate) fn build_document(
         PropertyGrid::new()
             .sort(bevel::PropertySort::None)
             .description(true)
-            .accessible_name("Contents")
+            .with_accessible_name("Contents")
             .bounds(6, 18, SIDE_WIDTH - 12, 276)
             .on_change(move |id, value| {
                 Msg::Gui(GuiMsg::TryIt(TryItMsg::ContentsChange {
@@ -2025,11 +2027,11 @@ pub(crate) fn build_document(
     let picker = ui.add(
         root,
         PickList::new()
-            .accessible_name("Choose a record")
-            .placeholder("Filter\u{2026}")
+            .with_accessible_name("Choose a record")
+            .with_placeholder("Filter\u{2026}")
             .visible_rows(10)
             .width(320)
-            .empty_text("No matching records")
+            .with_empty_text("No matching records")
             .on_pick(move |row| {
                 Msg::Gui(GuiMsg::TryIt(TryItMsg::Picked {
                     doc: pick_doc.clone(),
@@ -2047,7 +2049,7 @@ pub(crate) fn build_document(
         Canvas::new()
             .color(DARK_GROUND)
             .focusable(true)
-            .accessible_name("Try It game view")
+            .with_accessible_name("Try It game view")
             .bounds(0, TOOLBAR_HEIGHT, 640, 480)
             .on_mouse(move |event| {
                 Some(Msg::Gui(GuiMsg::TryIt(TryItMsg::Mouse {
@@ -2069,8 +2071,8 @@ pub(crate) fn build_document(
     let log_splitter = ui.add(
         root,
         Canvas::new()
-            .accessible_name("Resize What Happened")
-            .hint("Drag to change the height of the What Happened list")
+            .with_accessible_name("Resize What Happened")
+            .with_hint("Drag to change the height of the What Happened list")
             .focusable(true)
             .bounds(0, 0, 600, LOG_SPLITTER_HEIGHT)
             .on_mouse(move |event| {
@@ -2095,15 +2097,15 @@ pub(crate) fn build_document(
     let clear = ui.add(
         bottom,
         Button::new("Clear")
-            .accessible_name("Clear")
-            .hint("Clear the What Happened list")
+            .with_accessible_name("Clear")
+            .with_hint("Clear the What Happened list")
             .bounds(0, 2, 54, 22)
             .on_click(action(TryItAction::ClearLog)),
     );
     let events = ui.add(
         bottom,
         ListBox::new()
-            .accessible_name("What Happened")
+            .with_accessible_name("What Happened")
             .bounds(6, 24, 560, 74),
     );
     let selection = default_selection(project);
@@ -2382,13 +2384,13 @@ fn contents_rows(
         PropertyRow::ellipsis(name, value)
             .id(id)
             .image(table_icon(table))
-            .description(desc)
+            .with_description(desc)
     };
     let item_row = |id: PropertyId, label: &str, key: Option<&Key>, desc: &str| {
         PropertyRow::ellipsis(label, name("items", key))
             .id(id)
             .image(record_picture_image(project, "items", key, source))
-            .description(desc)
+            .with_description(desc)
     };
     let border = ui.scheme().window_text;
     let records = vec![
@@ -2423,7 +2425,7 @@ fn contents_rows(
         PropertyRow::read_only("Message Board", "Sample Posts")
             .id(ID_BOARD)
             .image(table_icon("talk"))
-            .description("Sample posts are shown; message board posts live on the server, not in the project."),
+            .with_description("Sample posts are shown; message board posts live on the server, not in the project."),
     ];
     let character = vec![
         row(
@@ -2439,7 +2441,7 @@ fn contents_rows(
             usize::from(selection.look.male == Some(true)),
         )
         .id(ID_GENDER)
-        .description("The character's gender on the map, paperdoll and first character."),
+        .with_description("The character's gender on the map, paperdoll and first character."),
         PropertyRow::integer(
             "Hair Style",
             selection.look.hair_style.clamp(0, 19) as i32,
@@ -2447,7 +2449,7 @@ fn contents_rows(
             19,
         )
         .id(ID_HAIR_STYLE)
-        .description("The character's hair style on the map, paperdoll and first character."),
+        .with_description("The character's hair style on the map, paperdoll and first character."),
         PropertyRow::choice(
             "Hair Color",
             hair_color_names(project, data),
@@ -2455,7 +2457,7 @@ fn contents_rows(
         )
         .id(ID_HAIR_COLOR)
         .image(hair_color_swatch(selection.look.hair_color, border))
-        .description("The character's hair color on the map, paperdoll and first character."),
+        .with_description("The character's hair color on the map, paperdoll and first character."),
         PropertyRow::choice(
             "Skin",
             (1..=skin_count(source)).map(|n| format!("Skin {n}")),
@@ -2466,7 +2468,7 @@ fn contents_rows(
         )
         .id(ID_SKIN)
         .image(skin_swatch(source, selection.look.skin, border))
-        .description("The character's skin tone on the map, paperdoll and first character."),
+        .with_description("The character's skin tone on the map, paperdoll and first character."),
         item_row(
             ID_ARMOR,
             "Armor",
@@ -2504,7 +2506,7 @@ fn contents_rows(
             99_999_999,
         )
         .id(ID_GOLD)
-        .description("Gold carried, shown on the status and bank screens."),
+        .with_description("Gold carried, shown on the status and bank screens."),
     ];
     let mut inventory = Vec::new();
     for (index, key) in selection.inventory.iter().enumerate() {
@@ -2525,18 +2527,18 @@ fn contents_rows(
     )];
     vec![
         PropertyRow::category("Records", records)
-            .description("Project records whose names and data are shown in the game.")
+            .with_description("Project records whose names and data are shown in the game.")
             .expanded(true),
         PropertyRow::category("Character", character)
-            .description(
+            .with_description(
                 "The character class and look used by the map, paperdoll and first character.",
             )
             .expanded(true),
         PropertyRow::category("Inventory", inventory)
-            .description("The first 12 project items shown in the inventory.")
+            .with_description("The first 12 project items shown in the inventory.")
             .expanded(true),
         PropertyRow::category("World", world)
-            .description("The map and surroundings behind the game screen.")
+            .with_description("The map and surroundings behind the game screen.")
             .expanded(true),
     ]
 }
@@ -2557,7 +2559,7 @@ fn refresh_contents(
     let selected = ui[doc.props].selected().or(Some(ID_SHOP));
     ui[doc.props].set_rows(rows);
     if let Some(selected) = selected {
-        ui[doc.props].select(selected);
+        ui[doc.props].set_selected(selected);
     }
 }
 
@@ -3997,7 +3999,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         app.dock,
         bevel::DockPanel::new(title.as_str())
             .id(id)
-            .hint(format!("Try It: {screen_key}"))
+            .with_hint(format!("Try It: {screen_key}"))
             .preview(preview_tab),
         root,
     );
@@ -4109,7 +4111,7 @@ pub(crate) fn refresh_all(app: &mut App, ui: &mut Ui<Msg>, project: &Project) {
                 .unwrap_or_else(|| crate::display::humanize_slug(&doc.screen))
         );
         let panel = app.documents[index].panel;
-        ui.set_panel_title(panel, title);
+        ui.set_panel_caption(panel, title);
     }
 }
 

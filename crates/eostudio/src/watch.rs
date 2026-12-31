@@ -1013,7 +1013,7 @@ fn reset_documents_for_reload(app: &mut App, ui: &mut Ui<Msg>, paths: &[String])
         document.save_cursor = 0;
         document.dirty = false;
         let panel = document.panel;
-        ui.set_panel_dirty(panel, false);
+        ui.set_dirty(panel, false);
     }
     let mut save_point = app.project_undo.save_point();
     let mut save_cursor = 0usize;

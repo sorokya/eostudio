@@ -156,12 +156,13 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
             MapEditMsg::SetActiveLayer(LayerId::Grid(grid.key)),
         );
         h.paint();
-        h.ui().set_tooltip_options(TooltipOptions {
-            initial: Duration::ZERO,
-            reshow: Duration::ZERO,
-            autopop: Duration::ZERO,
-            max_width: 0,
-        });
+        h.ui().set_tooltip_options(
+            TooltipOptions::default()
+                .initial(Duration::ZERO)
+                .reshow(Duration::ZERO)
+                .autopop(Duration::ZERO)
+                .max_width(0),
+        );
         if let Some(canvas) = h.app().palette_dock.as_ref().and_then(|dock| dock.canvas)
             && let Some(rect) = h.widget_rect(canvas)
         {
@@ -337,7 +338,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
     // ---- New Map dialog and empty new map ----
     let tree = h.app().project_tree;
     if let Some(node) = h.ui()[tree].find("table:maps") {
-        h.ui()[tree].select(Some(node));
+        h.ui()[tree].set_selected(Some(node));
         h.focus_widget(tree);
         h.press_key(InputKey::Char('n'), command_modifiers());
         h.paint();
@@ -470,7 +471,7 @@ fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
                     let start = sample[..byte].chars().count();
                     let end = start + token.chars().count();
                     h.focus_widget(memo);
-                    h.ui()[memo].select(start, end);
+                    h.ui()[memo].set_selection(start, end);
                     let prefix = item_key.as_str().chars().next().unwrap_or('a').to_string();
                     h.type_text(&format!("@item:{prefix}"));
                     for _ in 0..10 {
@@ -862,15 +863,15 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
             })
         })
         .expect("fill tile graphic widget");
-    assert_eq!(h.ui()[spin].get_value() as i64, old);
+    assert_eq!(h.ui()[spin].value() as i64, old);
     assert_eq!(h.ui()[button].caption(), "");
     assert!(
-        h.ui()[button].hint_text().contains("Map Tiles graphic"),
+        h.ui()[button].hint().contains("Map Tiles graphic"),
         "thumbnail button describes the graphic library: {}",
-        h.ui()[button].hint_text()
+        h.ui()[button].hint()
     );
     assert!(
-        h.ui()[browse].hint_text().contains("Graphics Browser"),
+        h.ui()[browse].hint().contains("Graphics Browser"),
         "browse button opens the Graphics Browser"
     );
 
@@ -899,9 +900,9 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         .as_ref()
         .expect("picker open")
         .filter_edit;
-    assert_eq!(h.ui()[picker_filter].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[picker_filter].placeholder(), "Filter\u{2026}");
     assert_eq!(
-        h.ui()[picker_filter].hint_text(),
+        h.ui()[picker_filter].hint(),
         "Filter by id or by a record using it"
     );
     let (entries, list) = {
@@ -926,7 +927,7 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         .position(|value| i64::from(*value) == old)
         .expect("current fill tile in the palette");
     assert_eq!(
-        h.ui()[list].selection(),
+        h.ui()[list].selected(),
         Some(old_row),
         "the picker highlights the current fill tile"
     );
@@ -946,7 +947,7 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         target,
         "choosing a tile stores its ground graphic value"
     );
-    assert_eq!(h.ui()[spin].get_value() as i64, target);
+    assert_eq!(h.ui()[spin].value() as i64, target);
     assert_eq!(h.ui()[button].caption(), "");
 
     // Undo/redo keep the thumbnail widget and map header in sync.
@@ -957,7 +958,7 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
         old
     );
-    assert_eq!(h.ui()[spin].get_value() as i64, old);
+    assert_eq!(h.ui()[spin].value() as i64, old);
     h.send(Msg::Menu(MenuMsg::Redo));
     h.paint();
     h.paint();
@@ -965,7 +966,7 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
         target
     );
-    assert_eq!(h.ui()[spin].get_value() as i64, target);
+    assert_eq!(h.ui()[spin].value() as i64, target);
 
     // Clearing to 0 shows the empty-graphic tooltip; undo restores it.
     h.send(Msg::Map(MapMsg::HeaderEdit {
@@ -976,16 +977,16 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
     }));
     h.paint();
     h.paint();
-    assert_eq!(h.ui()[spin].get_value(), 0);
+    assert_eq!(h.ui()[spin].value(), 0);
     assert!(
-        h.ui()[button].hint_text().contains("No graphic chosen"),
+        h.ui()[button].hint().contains("No graphic chosen"),
         "an empty fill tile shows the no-graphic hint: {}",
-        h.ui()[button].hint_text()
+        h.ui()[button].hint()
     );
     h.send(Msg::Menu(MenuMsg::Undo));
     h.paint();
     h.paint();
-    assert_eq!(h.ui()[spin].get_value() as i64, target);
+    assert_eq!(h.ui()[spin].value() as i64, target);
 
     // Browse opens the Graphics Browser on the stored tile's resource id.
     h.click_widget(browse);
@@ -1293,7 +1294,7 @@ fn w2_map_tabs_with_same_display_name_are_distinguishable_in_tabs_and_go_to() {
         .collect();
     let titles: Vec<String> = panels
         .iter()
-        .map(|panel| app.h.ui()[*panel].title().to_owned())
+        .map(|panel| app.h.ui()[*panel].caption().to_owned())
         .collect();
     let base = crate::display::map_name(&project, &keys[0]);
     assert_ne!(

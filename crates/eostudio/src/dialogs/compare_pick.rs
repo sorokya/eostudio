@@ -79,20 +79,20 @@ pub(crate) fn show(
     form.add(Label::new("&Filter:").bounds(14, 54, 48, 14));
     let filter_edit = form.add(
         Edit::new("")
-            .accessible_name("Filter records")
-            .placeholder("Type to filter\u{2026}")
+            .with_accessible_name("Filter records")
+            .with_placeholder("Type to filter\u{2026}")
             .bounds(64, 50, width - 78, 21)
             .on_change(|text| Msg::Compare(CompareMsg::PickerFilter(text))),
     );
     let list = form.add(
         ListView::new()
-            .accessible_name("Records to compare")
-            .style(bevel::ListViewStyle::Report)
+            .with_accessible_name("Records to compare")
+            .with_style(bevel::ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(Column::new("Record").width(width - 30))
+            .column(Column::new("Record").with_width(width - 30))
             .bounds(12, list_y, width - 24, list_height)
             .on_change(|row| Msg::Compare(CompareMsg::PickerSelect(row)))
             .on_activate(|_| Msg::Compare(CompareMsg::PickerAccept)),
@@ -149,7 +149,7 @@ fn refresh(ui: &mut Ui<Msg>, picker: &mut ComparePicker) {
     {
         picker.selected = (!picker.visible.is_empty()).then_some(0);
     }
-    ui[picker.list].select(picker.selected);
+    ui[picker.list].set_selected(picker.selected);
     ui[picker.ok].set_enabled(picker.selected.is_some());
 }
 

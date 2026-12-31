@@ -263,7 +263,7 @@ fn color_row(name: &str, value: Option<&str>, data: &GuiData, changed: bool) -> 
         .palette(palette)
         .dialog()
         .id(pid(P::Color))
-        .description("A theme color by name, or a fixed color.");
+        .with_description("A theme color by name, or a fixed color.");
     if changed {
         row = row.changed(true);
     }
@@ -273,7 +273,7 @@ fn color_row(name: &str, value: Option<&str>, data: &GuiData, changed: bool) -> 
 fn text_row(name: &str, value: &str, key: P, changed: bool, desc: &str) -> PropertyRow {
     let mut row = PropertyRow::text(name, value)
         .id(pid(key))
-        .description(desc);
+        .with_description(desc);
     if changed {
         row = row.changed(true);
     }
@@ -291,7 +291,7 @@ fn int_row(
 ) -> PropertyRow {
     let mut row = PropertyRow::integer(name, value, min, max)
         .id(pid(key))
-        .description(desc)
+        .with_description(desc)
         .spin();
     if changed {
         row = row.changed(true);
@@ -302,7 +302,7 @@ fn int_row(
 fn bool_row(name: &str, value: bool, key: P, changed: bool, desc: &str) -> PropertyRow {
     let mut row = PropertyRow::bool(name, value)
         .id(pid(key))
-        .description(desc);
+        .with_description(desc);
     if changed {
         row = row.changed(true);
     }
@@ -319,7 +319,7 @@ fn enum_row(
 ) -> PropertyRow {
     let mut row = PropertyRow::choice(name, options, selected)
         .id(pid(key))
-        .description(desc);
+        .with_description(desc);
     if changed {
         row = row.changed(true);
     }
@@ -659,10 +659,10 @@ fn screen_rows(
     let place = vec![
         PropertyRow::read_only("Name", screen.name.clone())
             .id(pid(P::ScreenName))
-            .description("The screen's name in the tree and tab."),
+            .with_description("The screen's name in the tree and tab."),
         PropertyRow::read_only("Kind", screen_kind_name(screen.kind))
             .id(pid(P::ScreenKind))
-            .description("How the client opens and draws the screen."),
+            .with_description("How the client opens and draws the screen."),
         int_row(
             "Left",
             screen.rect[0],
@@ -729,7 +729,7 @@ fn screen_rows(
         PropertyRow::category(
             "About",
             [PropertyRow::read_only("Editing", "Screen properties")
-                .description("Pick a part to see and change its properties.")],
+                .with_description("Pick a part to see and change its properties.")],
         )
         .expanded(true),
     ]
@@ -884,7 +884,7 @@ pub fn property_rows(
             parent_selected,
         )
         .id(pid(P::Parent))
-        .description("The part this one moves with.")
+        .with_description("The part this one moves with.")
         .changed(default.is_some() && element.parent != default.and_then(|d| d.parent.clone())),
     );
     let anchor = element
@@ -895,7 +895,7 @@ pub fn property_rows(
     place.push(
         PropertyRow::read_only("Anchors", anchor)
             .id(pid(P::Anchor))
-            .description("Screen edges the part keeps to on a larger screen."),
+            .with_description("Screen edges the part keeps to on a larger screen."),
     );
 
     let mut picture = Vec::new();
@@ -933,7 +933,7 @@ pub fn property_rows(
         picture.push(
             PropertyRow::picture("Picture", picture_image)
                 .id(pid(P::Picture))
-                .description(format!(
+                .with_description(format!(
                     "The picture shown for this part ({}). Activate to choose another.",
                     sprite_label
                 ))
@@ -1039,7 +1039,7 @@ pub fn property_rows(
             PropertyRow::multiline("Text", words)
                 .lines(2)
                 .id(pid(P::Text))
-                .description(
+                .with_description(
                     "The real words drawn by the label; edit text backed by a client string in place.",
                 )
                 .changed(default.is_some() && element.text != default.and_then(|d| d.text.clone())),
@@ -1049,18 +1049,20 @@ pub fn property_rows(
             text.push(
                 PropertyRow::ellipsis("Client String", source)
                     .id(pid(P::PickString))
-                    .description("Pick a line from the client's string tables by its words."),
+                    .with_description("Pick a line from the client's string tables by its words."),
             );
             text.push(
                 PropertyRow::ellipsis("Open in String Table", "Open")
                     .id(pid(P::OpenString))
-                    .description("Open the string table at this line."),
+                    .with_description("Open the string table at this line."),
             );
         } else if element.kind == ElementKind::Label {
             text.push(
                 PropertyRow::ellipsis("Client String", "Pick a String\u{2026}")
                     .id(pid(P::PickString))
-                    .description("Choose a line from the client's string tables by its words."),
+                    .with_description(
+                        "Choose a line from the client's string tables by its words.",
+                    ),
             );
         }
     }
@@ -1085,18 +1087,20 @@ pub fn property_rows(
                     string_source_label(data, project, &text_key),
                 )
                 .id(pid(P::PickCaption))
-                .description("Pick a line from the client's string tables by its words."),
+                .with_description("Pick a line from the client's string tables by its words."),
             );
             text.push(
                 PropertyRow::ellipsis("Open in String Table", "Open")
                     .id(pid(P::OpenCaption))
-                    .description("Open the string table at this line."),
+                    .with_description("Open the string table at this line."),
             );
         } else {
             text.push(
                 PropertyRow::ellipsis("Client String", "Pick a String\u{2026}")
                     .id(pid(P::PickCaption))
-                    .description("Choose a line from the client's string tables by its words."),
+                    .with_description(
+                        "Choose a line from the client's string tables by its words.",
+                    ),
             );
         }
     }
@@ -1337,7 +1341,7 @@ pub fn property_rows(
     click.push(
         PropertyRow::ellipsis("Click Area", click_label)
             .id(pid(P::ClickArea))
-            .description("Activate to make the click area match the picture again.")
+            .with_description("Activate to make the click area match the picture again.")
             .changed(element.hit.is_some()),
     );
     if let Some(hit) = element.hit {
@@ -1387,7 +1391,7 @@ pub fn property_rows(
     click.push(
         PropertyRow::ellipsis("Hover Area", hover_label)
             .id(pid(P::HoverArea))
-            .description("Activate to make the hover area match the click area again.")
+            .with_description("Activate to make the hover area match the click area again.")
             .changed(element.hover_hit.is_some()),
     );
     if let Some(hover) = element.hover_hit {
@@ -1437,7 +1441,7 @@ pub fn property_rows(
     click.push(
         PropertyRow::read_only("Click Shape", shape)
             .id(pid(P::HitShape))
-            .description("A non-rectangular click shape, when the original client has one."),
+            .with_description("A non-rectangular click shape, when the original client has one."),
     );
     let mut drag_names: Vec<String> = vec!["(none)".to_owned()];
     drag_names.extend(
@@ -1471,7 +1475,7 @@ pub fn property_rows(
     click.push(
         PropertyRow::choice("Drag", drag_names, drag_index)
             .id(pid(P::Drag))
-            .description("What can be dragged from this part.")
+            .with_description("What can be dragged from this part.")
             .changed(default.is_some() && element.drag != default.and_then(|d| d.drag)),
     );
 
@@ -1489,7 +1493,7 @@ pub fn property_rows(
     when.push(
         PropertyRow::read_only("Shown When", when_text)
             .id(pid(P::When))
-            .description("The conditions that decide whether the part is drawn."),
+            .with_description("The conditions that decide whether the part is drawn."),
     );
     let shift_text = if element.shift.is_empty() {
         "(none)".to_owned()
@@ -1509,7 +1513,7 @@ pub fn property_rows(
     when.push(
         PropertyRow::read_only("Shift", shift_text)
             .id(pid(P::Shift))
-            .description("Offsets that follow a value, such as a scroll position or slider."),
+            .with_description("Offsets that follow a value, such as a scroll position or slider."),
     );
 
     let mut behavior = Vec::new();
@@ -1539,7 +1543,7 @@ pub fn property_rows(
         behavior.push(
             PropertyRow::ellipsis("Value", label)
                 .id(pid(P::ChooseValue))
-                .description(
+                .with_description(
                     "Pick a value by its plain name with search and description, or make your own.",
                 )
                 .changed(changed),
@@ -1552,7 +1556,7 @@ pub fn property_rows(
     behavior.push(
         PropertyRow::ellipsis("Action", action_label(element.action.as_deref()))
             .id(pid(P::ChooseAction))
-            .description(
+            .with_description(
                 "Pick an action by its plain name with search and description, or make your own.",
             )
             .changed(default.is_some() && element.action != default.and_then(|d| d.action.clone())),
@@ -1563,7 +1567,7 @@ pub fn property_rows(
             action_label(element.right_action.as_deref()),
         )
         .id(pid(P::ChooseRightAction))
-        .description("Pick the right-click action by name with search and description.")
+        .with_description("Pick the right-click action by name with search and description.")
         .changed(
             default.is_some()
                 && element.right_action != default.and_then(|d| d.right_action.clone()),
@@ -1575,7 +1579,7 @@ pub fn property_rows(
             action_label(element.double_action.as_deref()),
         )
         .id(pid(P::ChooseDoubleAction))
-        .description("Pick the double-click action by name with search and description.")
+        .with_description("Pick the double-click action by name with search and description.")
         .changed(
             default.is_some()
                 && element.double_action != default.and_then(|d| d.double_action.clone()),
@@ -1617,7 +1621,7 @@ pub fn property_rows(
     behavior.push(
         PropertyRow::read_only("Tooltip", tooltip_text)
             .id(pid(P::Tooltip))
-            .description("The tip shown while the mouse is over the part."),
+            .with_description("The tip shown while the mouse is over the part."),
     );
     let drop_text = if element.drop.is_empty() {
         "(none)".to_owned()
@@ -1639,13 +1643,13 @@ pub fn property_rows(
     behavior.push(
         PropertyRow::read_only("Accept Drop", drop_text)
             .id(pid(P::Drop))
-            .description("What may be dropped on the part and what that does."),
+            .with_description("What may be dropped on the part and what that does."),
     );
     if let Some(follow) = &element.follow {
         behavior.push(
             PropertyRow::read_only("Follows", follow_text(follow))
                 .id(pid(P::Follow))
-                .description(
+                .with_description(
                     "What the part moves with, such as the mouse pointer or the map view.",
                 ),
         );
@@ -1654,7 +1658,7 @@ pub fn property_rows(
         behavior.push(
             PropertyRow::read_only("Clipped To", rect_text(clip))
                 .id(pid(P::Clip))
-                .description("The rectangle the part is cut off to."),
+                .with_description("The rectangle the part is cut off to."),
         );
     }
     // Kind-specific fields.
@@ -1729,7 +1733,7 @@ pub fn property_rows(
             behavior.push(
                 PropertyRow::read_only("Places", places)
                     .id(pid(P::Places))
-                    .description("Row positions chosen by the number of entries."),
+                    .with_description("Row positions chosen by the number of entries."),
             );
         }
         ElementKind::Scrollbar => {
@@ -1758,7 +1762,7 @@ pub fn property_rows(
             behavior.push(
                 PropertyRow::choice("Scrolls", options, target_selected)
                     .id(pid(P::Target))
-                    .description("The list or text the scroll bar moves.")
+                    .with_description("The list or text the scroll bar moves.")
                     .changed(
                         default.is_some()
                             && element.target != default.and_then(|d| d.target.clone()),
@@ -1797,7 +1801,7 @@ pub fn property_rows(
                 behavior.push(
                     PropertyRow::read_only(label, summary)
                         .id(pid(key))
-                        .description("A picture part of the scroll bar.")
+                        .with_description("A picture part of the scroll bar.")
                         .changed(part != default_part),
                 );
             }
@@ -1832,7 +1836,7 @@ pub fn property_rows(
                 behavior.push(
                     PropertyRow::read_only("Thumb Offset", value_display_name(data, offset))
                         .id(pid(P::Offset))
-                        .description("The value that holds how far the thumb has moved."),
+                        .with_description("The value that holds how far the thumb has moved."),
                 );
             }
         }
@@ -1861,7 +1865,7 @@ pub fn property_rows(
                         .unwrap_or_else(|| "(none)".to_owned()),
                 )
                 .id(pid(P::Knob))
-                .description("The slider's movable thumb picture.")
+                .with_description("The slider's movable thumb picture.")
                 .changed(element.knob != default.and_then(|d| d.knob.clone())),
             );
             behavior.push(int_row(
@@ -1934,7 +1938,7 @@ pub fn property_rows(
             behavior.push(
                 PropertyRow::choice("Special", options, selected)
                     .id(pid(P::Special))
-                    .description("The drawing rule that needs live game data.")
+                    .with_description("The drawing rule that needs live game data.")
                     .changed(
                         default.is_some()
                             && element.special != default.and_then(|d| d.special.clone()),
@@ -1950,7 +1954,7 @@ pub fn property_rows(
                         .unwrap_or_else(|| "(none)".to_owned()),
                 )
                 .id(pid(P::Settings))
-                .description("Numbers and words that configure the special drawing rule."),
+                .with_description("Numbers and words that configure the special drawing rule."),
             );
         }
         _ => {}
@@ -1981,7 +1985,7 @@ pub fn property_rows(
                 string_source_label(data, project, &text_key),
             )
             .id(pid(P::OpenHintString))
-            .description("Open the client string table at the message's line."),
+            .with_description("Open the client string table at the message's line."),
         );
     }
 
@@ -2024,10 +2028,9 @@ fn collect_property_values(
             continue;
         }
         let comparable = match row.value() {
-            bevel::Value::Picture(_) => format!(
-                "picture:{}",
-                row.description_text().unwrap_or("").to_owned()
-            ),
+            bevel::Value::Picture(_) => {
+                format!("picture:{}", row.description().unwrap_or("").to_owned())
+            }
             value => format!("{value:?}"),
         };
         out.insert(id, comparable);

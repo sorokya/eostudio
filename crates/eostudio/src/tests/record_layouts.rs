@@ -261,7 +261,7 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                     (name, editor.scroll)
                 };
                 focus_with_tab(&mut h, name_widget);
-                h.ui()[scroll].scroll_to(Point::new(0, 0));
+                h.ui()[scroll].set_scroll_position(Point::new(0, 0));
                 h.paint();
                 if width == 1100 {
                     save_app_screenshot(&mut h, "m46-r1-item-1100.png");
@@ -279,7 +279,7 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                     .and_then(|document| document.editor.as_ref())
                     .expect("NPC editor")
                     .scroll;
-                h.ui()[scroll].scroll_to(Point::new(0, 0));
+                h.ui()[scroll].set_scroll_position(Point::new(0, 0));
                 h.paint();
                 save_app_screenshot(&mut h, "m46-r1-npc-900.png");
             }
@@ -630,7 +630,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .and_then(|document| document.editor.as_ref())
             .expect("NPC editor")
             .scroll;
-        h.ui()[scroll].scroll_to(Point::new(0, 0));
+        h.ui()[scroll].set_scroll_position(Point::new(0, 0));
     }
     h.paint();
     h.paint();
@@ -746,8 +746,8 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             "trades and crafts grids do not overlap: {trades_rect:?} / {crafts_grid_rect:?}"
         );
     }
-    h.ui()[shop_scroll].scroll_to(Point::new(0, 0));
-    assert_eq!(h.ui()[shop_scroll].position().y, 0);
+    h.ui()[shop_scroll].set_scroll_position(Point::new(0, 0));
+    assert_eq!(h.ui()[shop_scroll].scroll_position().y, 0);
     h.paint();
     save_app_screenshot(&mut h, "m47-u1-shop.png");
 
@@ -808,7 +808,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         inn_readability.is_empty(),
         "inn fields are readable: {inn_readability:#?}"
     );
-    h.ui()[inn_scroll].scroll_to(Point::new(0, 0));
+    h.ui()[inn_scroll].set_scroll_position(Point::new(0, 0));
     h.paint();
     save_app_screenshot(&mut h, "m47-u1-inn.png");
     if let Some(map_key) = map_key {
@@ -903,7 +903,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
                 .expect("skills grid")
                 .grid
         };
-        h.ui()[skills_grid].select(Some((1, 0)));
+        h.ui()[skills_grid].set_selected(Some((1, 0)));
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: master_doc.clone(),
             path: FieldPath::new("skills"),
@@ -927,7 +927,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
                 Some(FieldBinding::IntSpin { widget }) => *widget,
                 other => panic!("row 1 price binding: {other:?}"),
             };
-            (selected, h.ui()[price].get_value())
+            (selected, h.ui()[price].value())
         };
         assert_eq!(selected, 1, "detail selection follows the skills list row");
         let expected_price = project
@@ -947,7 +947,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
                 _ => None,
             });
         assert_eq!(Some(price_value), expected_price);
-        h.ui()[skills_grid].select(Some((master_row, 0)));
+        h.ui()[skills_grid].set_selected(Some((master_row, 0)));
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: master_doc.clone(),
             path: FieldPath::new("skills"),
@@ -1024,7 +1024,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         "spell entries have names"
     );
     assert_eq!(
-        h.ui()[modal.filter].placeholder_text(),
+        h.ui()[modal.filter].placeholder(),
         "Filter spells\u{2026}",
         "the modal has a spell filter box"
     );
@@ -1264,7 +1264,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .get(&graphic_path)
         .expect("item graphic button");
     let graphic_caption = h.ui()[graphic_button].caption().to_owned();
-    let graphic_hint = h.ui()[graphic_button].hint_text().to_owned();
+    let graphic_hint = h.ui()[graphic_button].hint().to_owned();
     assert!(
         graphic_caption.is_empty() && !graphic_caption.contains('#'),
         "graphic button shows no raw id text: {graphic_caption:?}"
@@ -1501,9 +1501,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .expect("spell icon button");
     assert!(
         h.ui()[spell_icon_button].caption().is_empty()
-            && h.ui()[spell_icon_button]
-                .hint_text()
-                .contains("Spell Icons"),
+            && h.ui()[spell_icon_button].hint().contains("Spell Icons"),
         "spell icon thumbnail has no text and names the library in its tooltip"
     );
     let spell_effect_path = FieldPath::new("graphic_id");
@@ -1513,7 +1511,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .expect("spell effect button");
     assert!(
         h.ui()[spell_effect_button].caption().is_empty()
-            && h.ui()[spell_effect_button].hint_text().contains("Effects"),
+            && h.ui()[spell_effect_button].hint().contains("Effects"),
         "spell effect thumbnail has no text and names the library in its tooltip"
     );
     w2_settle_thumbs(&mut h);
@@ -1647,7 +1645,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .get(&FieldPath::new("skills"))
         .map(|grid| grid.grid)
     {
-        h.ui()[skills_grid].select(Some((master_row, 0)));
+        h.ui()[skills_grid].set_selected(Some((master_row, 0)));
     }
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: master_doc.clone(),

@@ -139,15 +139,15 @@ pub fn build(
     let states_list = ui.add(
         states_group,
         ListView::new()
-            .accessible_name("Quest states")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Quest states")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(false)
             .align(Align::Client)
             .bounds(0, 0, 200, 100)
-            .column(Column::new("State").width(width - 30))
+            .column(Column::new("State").with_width(width - 30))
             .virtual_rows(0, |_| ListItem::new(""))
             .on_click({
                 let doc = doc_key.clone();
@@ -168,12 +168,12 @@ pub fn build(
     let used_tree = ui.add(
         used_group,
         TreeView::new()
-            .accessible_name("References used in this quest")
+            .with_accessible_name("References used in this quest")
             .show_lines(false)
             .show_buttons(true)
             .show_root(true)
             .hide_selection(false)
-            .images(ImageList::new(16, 16))
+            .with_images(ImageList::new(16, 16))
             .align(Align::Client)
             .bounds(0, 0, 200, 200)
             .on_click({
@@ -288,8 +288,8 @@ fn sync_states(
             .iter()
             .position(|row| dialect.state_key(&row.name) == key)
     });
-    if ui[side.states_list].selection() != selected {
-        ui[side.states_list].select(selected);
+    if ui[side.states_list].selected() != selected {
+        ui[side.states_list].set_selected(selected);
     }
     refresh_layout(ui, side);
 }
@@ -564,8 +564,8 @@ pub fn update_caret_state(
             .iter()
             .position(|row| dialect.state_key(&row.name) == key)
     });
-    if ui[side.states_list].selection() != selected {
-        ui[side.states_list].select(selected);
+    if ui[side.states_list].selected() != selected {
+        ui[side.states_list].set_selected(selected);
     }
 }
 

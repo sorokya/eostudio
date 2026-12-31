@@ -138,7 +138,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         .find(|row| row.id == npc_id as u16)
         .expect("npc table row")
         .x;
-    assert_eq!(h.ui()[spin0].get_value(), old_x);
+    assert_eq!(h.ui()[spin0].value(), old_x);
     let default_x = default_value(
         &h.app().open.as_ref().unwrap().project.client_tables,
         ClientGroup::Npc,
@@ -175,7 +175,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         edited_x
     );
     assert!(h.ui()[label0].caption().ends_with('*'), "changed marker");
-    assert_eq!(h.ui()[spin0].get_value(), edited_x);
+    assert_eq!(h.ui()[spin0].value(), edited_x);
     assert_eq!(doc_undo_len(&h, &doc), 1);
     let scene_after = h.ui()[preview].renderer().scene().clone();
     assert_ne!(
@@ -278,7 +278,7 @@ fn client_drawing_graphics_panels_edit_mark_coalesce_reset_undo_and_preview() {
         default_x
     );
     assert_eq!(h.ui()[label0].caption(), "X (right)");
-    assert_eq!(h.ui()[spin0].get_value(), default_x);
+    assert_eq!(h.ui()[spin0].value(), default_x);
     assert!(!h.ui()[reset0].is_enabled());
     h.send(Msg::ClientDrawing(ClientDrawingMsg::ResetAll {
         doc: doc.clone(),
@@ -450,7 +450,7 @@ fn client_drawing_record_previews_npc_item_and_spell() {
         }));
         h.paint();
         h.paint();
-        assert_eq!(h.ui()[spin0].get_value(), old_x + 6);
+        assert_eq!(h.ui()[spin0].value(), old_x + 6);
         assert!(h.ui()[label0].caption().ends_with('*'));
         assert!(h.ui()[group].is_visible());
         h.send(Msg::Menu(MenuMsg::Undo));
@@ -499,7 +499,7 @@ fn client_drawing_record_previews_npc_item_and_spell() {
             "spell record hint: {hint_text}"
         );
         let effect_id = graphic.parse::<u16>().unwrap();
-        let old_frames = h.ui()[frame_spin].get_value();
+        let old_frames = h.ui()[frame_spin].value();
         h.send(Msg::ClientDrawing(ClientDrawingMsg::SetField {
             doc: doc.clone(),
             row: 3,
@@ -641,7 +641,7 @@ fn client_drawing_document_tabs_edit_undo_resize_and_tree_key() {
         )
     };
     assert!(h.ui()[label0].caption().ends_with('*'));
-    assert_eq!(h.ui()[spin0].get_value(), pose_before + 12);
+    assert_eq!(h.ui()[spin0].value(), pose_before + 12);
     assert_eq!(doc_undo_len(&h, &doc), 1);
     h.send(Msg::Menu(MenuMsg::Undo));
     h.paint();
@@ -1141,7 +1141,7 @@ fn r7_drag_point2_drag_offsets_snap_status_undo_cancel_mirror_effect_and_labels(
         .unwrap()
         .rows[0]
         .spin;
-    assert_eq!(h.ui()[spin0].get_value(), old.x + 20);
+    assert_eq!(h.ui()[spin0].value(), old.x + 20);
     // A click without movement changes nothing.
     h.pointer_move(from);
     h.mouse_button(bevel::MouseButton::Left, true);
@@ -3480,12 +3480,12 @@ fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
 
     // Clicking a heading does nothing.
     let rect = h.widget_rect(list).expect("Positions list");
-    let before = h.ui()[list].selection();
+    let before = h.ui()[list].selected();
     let heading_y = rect.y + 2 + heading_rows[0] as i32 * 13 + 6;
     h.click(Point::new(rect.x + 20, heading_y));
     h.paint();
     assert_eq!(
-        h.ui()[list].selection(),
+        h.ui()[list].selected(),
         before,
         "clicking a heading leaves the selection alone"
     );
@@ -3498,18 +3498,18 @@ fn r7_drag3_point1_positions_headings_are_bold_indented_and_skipped() {
         rect.y + 2 + row_before_heading as i32 * 13 + 6,
     ));
     h.paint();
-    assert_eq!(h.ui()[list].selection(), Some(row_before_heading));
+    assert_eq!(h.ui()[list].selected(), Some(row_before_heading));
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.paint();
     assert_eq!(
-        h.ui()[list].selection(),
+        h.ui()[list].selected(),
         Some(row_after_heading),
         "Down skips the heading row"
     );
     h.press_key(InputKey::Up, Modifiers::NONE);
     h.paint();
     assert_eq!(
-        h.ui()[list].selection(),
+        h.ui()[list].selected(),
         Some(row_before_heading),
         "Up skips the heading row"
     );
@@ -3882,9 +3882,9 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
         "the picture choice shows a picture instead of a number"
     );
     assert!(
-        h.ui()[button].hint_text().contains("Swing Effect"),
+        h.ui()[button].hint().contains("Swing Effect"),
         "the button hint names the swing effect: {:?}",
-        h.ui()[button].hint_text()
+        h.ui()[button].hint()
     );
 
     // Real click path: open the picture choices from the panel button, then
@@ -3931,10 +3931,10 @@ fn r7_drag4_point5_swing_effect_is_a_picture_choice_with_one_undo_and_reset() {
     );
     assert!(
         h.ui()[button]
-            .hint_text()
+            .hint()
             .contains(&format!("Swing Effect {target_swing}")),
         "the button shows the picked picture: {:?}",
-        h.ui()[button].hint_text()
+        h.ui()[button].hint()
     );
     h.send(Msg::Menu(MenuMsg::Undo));
     h.paint();
@@ -4238,7 +4238,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
         "dialog fits 1024x768: {form_rect:?}"
     );
     assert!(h.ui()[export_button].is_enabled());
-    assert_eq!(h.ui()[format_combo].selection(), Some(0));
+    assert_eq!(h.ui()[format_combo].selected(), Some(0));
     assert!(h.ui()[category0].is_checked());
     assert!(!h.ui()[changed_check].is_checked());
     // Close it, then use the Project > Export > Client Drawing menu action.
@@ -4273,7 +4273,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
             dialog.changed_check,
         )
     };
-    assert_eq!(h.ui()[format_combo].selection(), Some(2));
+    assert_eq!(h.ui()[format_combo].selected(), Some(2));
     assert!(h.ui()[changed_check].is_checked());
     assert!(
         h.ui()[status_label]
@@ -4322,7 +4322,7 @@ fn client_drawing_export_dialog_writes_every_format_and_remembers_choices() {
             dialog.output.clone(),
         )
     };
-    assert_eq!(h.ui()[reopened_format].selection(), Some(2));
+    assert_eq!(h.ui()[reopened_format].selected(), Some(2));
     assert!(h.ui()[reopened_changed].is_checked());
     assert_eq!(reopened_output, output_text);
     // Unchecking every group disables Export; rechecking restores it.
@@ -4447,6 +4447,6 @@ fn r12_combo_client_drawing_pose_gender_picks_with_mouse_while_playing() {
             eostudio_core::client_tables::PoseGender::Male,
             "tick {tick_index} keeps the mouse pick"
         );
-        assert_eq!(h.ui()[combo].selection(), Some(1));
+        assert_eq!(h.ui()[combo].selected(), Some(1));
     }
 }

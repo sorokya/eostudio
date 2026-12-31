@@ -148,7 +148,7 @@ fn shop_craft_slot_cells_edit_add_pick_undo_save_and_snapshot() {
 
     // Change the new craft's first ingredient through the reference picker;
     // its amount becomes 1 in the same undo step.
-    h.ui()[crafts_grid].select(Some((new_craft_index, 1)));
+    h.ui()[crafts_grid].set_selected(Some((new_craft_index, 1)));
     h.focus_widget(crafts_grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     let pick = h.app().ref_ui.picker.pick_list();
@@ -331,10 +331,10 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
         "crafts tab is inactive at first"
     );
     // The whole editor fits: scrolling the page does not move it.
-    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 1000));
     h.paint();
     assert_eq!(
-        h.ui()[scroll].position().y,
+        h.ui()[scroll].scroll_position().y,
         0,
         "no page scroll bar inside the list tab"
     );
@@ -353,7 +353,7 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
         h.widget_rect(trades).is_none(),
         "trades tab is inactive now"
     );
-    assert_ne!(h.ui()[section_tabs].tab_index(), 0);
+    assert_ne!(h.ui()[section_tabs].selected_index(), 0);
     assert_eq!(
         h.ui()[crafts].cols(),
         9,
@@ -366,7 +366,7 @@ fn shop_lists_use_tabs_on_narrow_windows_and_split_by_need_when_wide() {
     let widths: i32 = h.ui()[crafts]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .sum();
     assert!(
         widths <= crafts_rect.width,
@@ -450,10 +450,10 @@ fn check_editor_wide(h: &mut Harness<App>, doc: &DocKey, label: &str) {
         "{label} shop readability violations: {readability:#?}"
     );
     let scroll = editor.scroll;
-    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 1000));
     h.paint();
     assert_eq!(
-        h.ui()[scroll].position().y,
+        h.ui()[scroll].scroll_position().y,
         0,
         "{label}: no page scroll bar"
     );
@@ -800,10 +800,10 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             )
         };
         // No page scroll bar when the list tab fits the editor.
-        h.ui()[scroll].scroll_to(Point::new(0, 1000));
+        h.ui()[scroll].set_scroll_position(Point::new(0, 1000));
         h.paint();
         assert_eq!(
-            h.ui()[scroll].position().y,
+            h.ui()[scroll].scroll_position().y,
             0,
             "{width}: no page scroll bar"
         );
@@ -890,7 +890,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             let widths: i32 = h.ui()[crafts]
                 .columns()
                 .iter()
-                .map(|column| column.get_width())
+                .map(|column| column.width())
                 .sum();
             assert!(
                 widths <= usable,
@@ -908,7 +908,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             let crafts_rows = h.ui()[crafts].rows();
             let mut saw_triple_digit_amount = false;
             for (col, column) in crafts_columns.iter().enumerate() {
-                let width = h.ui()[crafts].columns()[col].get_width();
+                let width = h.ui()[crafts].columns()[col].width();
                 let decoration = if column.reference { 8 + 20 + 17 } else { 8 };
                 for row in 0..crafts_rows {
                     let text = h.ui()[crafts].cell(row, col);
@@ -954,7 +954,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             );
             button_offsets.push(check_buttons(&mut h, "crafts"));
             // Focusing the grid shows the list help paragraph in the help strip.
-            h.ui()[crafts].select(None);
+            h.ui()[crafts].set_selected(None);
             h.focus_widget(crafts);
             h.paint();
             let (_title, body) = w2_editor(&h, &doc).help_text();
@@ -989,7 +989,7 @@ fn r3_shop_witch_layout_rows_at_each_size_and_screenshots() {
             assert!(visible_rows(&mut h, crafts) >= 8);
             button_offsets.push(check_buttons(&mut h, "trades"));
             button_offsets.push(check_buttons(&mut h, "crafts"));
-            h.ui()[crafts].select(None);
+            h.ui()[crafts].set_selected(None);
             h.focus_widget(crafts);
             h.paint();
             let (_title, body) = w2_editor(&h, &doc).help_text();
@@ -1090,7 +1090,7 @@ fn r3_shop_other_editors_and_empty_state_screenshots() {
     let question_widths: Vec<i32> = h.ui()[questions.grid]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .collect();
     assert!(
         question_widths[0] >= 150 && question_widths[1] >= 150,
@@ -1205,7 +1205,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     assert_ne!(row10, row11);
 
     // Picking an item in an empty slot sets amount 1 in one undo step.
-    h.ui()[grid].select(Some((0, 7)));
+    h.ui()[grid].set_selected(Some((0, 7)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     let pick = h.app().ref_ui.picker.pick_list();
@@ -1257,7 +1257,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
 
     // Clearing the item clears the amount in one undo step.
     let before_clear = undo_cursor(&h);
-    h.ui()[grid].select(Some((0, 7)));
+    h.ui()[grid].set_selected(Some((0, 7)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     let pick = h.app().ref_ui.picker.pick_list();
@@ -1283,7 +1283,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     assert_eq!(h.ui()[grid].cell(0, 8), "");
 
     // Editing amount directly works too.
-    h.ui()[grid].select(Some((0, 2)));
+    h.ui()[grid].set_selected(Some((0, 2)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("7");
@@ -1319,7 +1319,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
         .unwrap(),
         Value::Int(5)
     );
-    h.ui()[grid].select(Some((0, 7)));
+    h.ui()[grid].set_selected(Some((0, 7)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     let pick = h.app().ref_ui.picker.pick_list();
@@ -1341,7 +1341,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
 
     // Pasting a whole recipe row in one paste and one undo step.
     h.set_clipboard("Whip\tSpider Leg\t2\tSnake Tooth\t3\tSnake Rattle\t4\tWingo Claw\t5");
-    h.ui()[grid].select(Some((1, 0)));
+    h.ui()[grid].set_selected(Some((1, 0)));
     h.focus_widget(grid);
     let before_cursor = undo_cursor(&h);
     h.send(Msg::Menu(MenuMsg::Paste));
@@ -1388,7 +1388,7 @@ fn r3_shop_slot_cells_pick_clear_paste_undo_and_keyboard() {
     // Pasting just an item name in an empty slot sets amount 1 in one undo
     // step.
     h.set_clipboard("Dragon Claw");
-    h.ui()[grid].select(Some((6, 7)));
+    h.ui()[grid].set_selected(Some((6, 7)));
     h.focus_widget(grid);
     let before_item_paste = undo_cursor(&h);
     h.send(Msg::Menu(MenuMsg::Paste));
@@ -1458,7 +1458,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     };
     let cursor = undo_cursor(&h);
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.press_key(InputKey::Tab, Modifiers::NONE);
     h.paint();
     assert_eq!(
@@ -1507,7 +1507,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     );
     assert_eq!(undo_cursor(&h), cursor);
     // F12 on a slot item reference follows the item.
-    h.ui()[grid].select(Some((0, 3)));
+    h.ui()[grid].set_selected(Some((0, 3)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(12), Modifiers::NONE);
     h.paint();
@@ -1525,7 +1525,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     // The grid menu and duplicate/move act on whole recipe rows.
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     h.paint();
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Char('d'), command_modifiers());
     h.paint();
@@ -1544,7 +1544,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
         other => panic!("first craft item: {other:?}"),
     };
     let original_first = first_item(&h);
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Down, Modifiers::ALT);
     h.paint();
@@ -1560,7 +1560,7 @@ fn r3_shop_slot_cells_keyboard_f12_and_export_unchanged() {
     let rows = h.ui()[grid].rows();
     let last_row = h.ui()[grid].rows() - 1;
     let last_col = h.ui()[grid].cols() - 1;
-    h.ui()[grid].select(Some((last_row, last_col)));
+    h.ui()[grid].set_selected(Some((last_row, last_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::Tab, Modifiers::NONE);
     h.paint();
@@ -1638,7 +1638,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
         .expect("a trade the shop does not buy");
     assert!(h.ui()[trades_grid].cell(row_not_bought, 1) != "Not sold");
     // Typing a number over "Not sold" stores it and shows the number.
-    h.ui()[trades_grid].select(Some((0, 1)));
+    h.ui()[trades_grid].set_selected(Some((0, 1)));
     h.focus_widget(trades_grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("25");
@@ -1660,7 +1660,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
 
     // Reference help never shows an internal 64,008 range.
     let crafts_grid = crafts.grid;
-    h.ui()[crafts_grid].select(Some((0, 1)));
+    h.ui()[crafts_grid].set_selected(Some((0, 1)));
     h.focus_widget(crafts_grid);
     h.paint();
     let (title, body) = w2_editor(&h, &doc).help_text();
@@ -1672,7 +1672,7 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
         "ingredient reference help has no internal range: {body:?}"
     );
     // Scalar reference fields omit the range too.
-    h.ui()[trades_grid].select(Some((0, 1)));
+    h.ui()[trades_grid].set_selected(Some((0, 1)));
     h.focus_widget(trades_grid);
     h.paint();
     let (buy_title, buy_body) = w2_editor(&h, &doc).help_text();
@@ -1683,20 +1683,20 @@ fn r3_shop_price_zero_text_reference_help_and_short_tooltips() {
     );
     let class_ref = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));
     assert!(
-        !h.ui()[class_ref.link].hint_text().contains("Range")
-            && !h.ui()[class_ref.link].hint_text().contains('\n'),
+        !h.ui()[class_ref.link].hint().contains("Range")
+            && !h.ui()[class_ref.link].hint().contains('\n'),
         "class reference tooltip is short and has no internal range: {:?}",
-        h.ui()[class_ref.link].hint_text()
+        h.ui()[class_ref.link].hint()
     );
     // Every field tooltip in the shop editor is one short line.
     let tooltip_editor = w2_editor(&h, &doc);
     for (path, binding) in &tooltip_editor.fields {
         let (hint, label) = match binding {
-            FieldBinding::Str { widget } => (h.ui()[*widget].hint_text().to_owned(), None),
-            FieldBinding::IntSpin { widget } => (h.ui()[*widget].hint_text().to_owned(), None),
+            FieldBinding::Str { widget } => (h.ui()[*widget].hint().to_owned(), None),
+            FieldBinding::IntSpin { widget } => (h.ui()[*widget].hint().to_owned(), None),
             FieldBinding::Ref { field } => (
-                h.ui()[field.link].hint_text().to_owned(),
-                Some(h.ui()[field.link].hint_text().to_owned()),
+                h.ui()[field.link].hint().to_owned(),
+                Some(h.ui()[field.link].hint().to_owned()),
             ),
             _ => continue,
         };

@@ -447,9 +447,9 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             "{label}: plain reset caption"
         );
         assert!(
-            h.ui()[reset_button].hint_text().contains("Hit chance"),
+            h.ui()[reset_button].hint().contains("Hit chance"),
             "{label}: reset tooltip names the selected formula: {}",
-            h.ui()[reset_button].hint_text()
+            h.ui()[reset_button].hint()
         );
         assert!(
             reset_samples_rect.x >= sample_group_rect.x
@@ -459,11 +459,11 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
         );
         // Long expressions wrap so the whole formula stays readable.
         assert!(
-            h.ui()[expression_edit].word_wrap_on(),
+            h.ui()[expression_edit].has_word_wrap(),
             "{label}: long expressions wrap instead of running off one line"
         );
         assert_eq!(
-            h.ui()[expression_edit].scroll_bars_value(),
+            h.ui()[expression_edit].scroll_bars(),
             bevel::ScrollBars::Vertical,
             "{label}: the expression editor scrolls vertically"
         );
@@ -586,7 +586,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         .expect("formulas doc")
         .expression_edit;
     assert!(
-        h.ui()[expr_edit].word_wrap_on(),
+        h.ui()[expr_edit].has_word_wrap(),
         "long formulas wrap instead of running off one line"
     );
     // Variables and functions complete with their meanings, and the clickable
@@ -857,7 +857,7 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
         "Maximum HP lists its own inputs first"
     );
     // At 1024 the meaning column fits the full meaning text.
-    let meaning_width = h.ui()[catalog_list].columns()[1].get_width();
+    let meaning_width = h.ui()[catalog_list].columns()[1].width();
     let longest = "Adjusted CON (base, class and equipment).";
     let needed = h.ui().text_size(longest, false).width;
     assert!(

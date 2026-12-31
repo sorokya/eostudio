@@ -2169,8 +2169,8 @@ fn build_walkability_legend(
             .align(Align::Bottom)
             .visible(visible)
             .color(ui.scheme().button_face)
-            .accessible_name("Walkability legend")
-            .accessible_description("Blocked tiles cannot be walked on. Npcs blocked tiles block Npcs. Unreachable tiles cannot be reached from a warp landing tile or the relog position.")
+            .with_accessible_name("Walkability legend")
+            .with_accessible_description("Blocked tiles cannot be walked on. Npcs blocked tiles block Npcs. Unreachable tiles cannot be reached from a warp landing tile or the relog position.")
             .bounds(0, 0, 320, 24),
     )
 }
@@ -3782,10 +3782,10 @@ pub fn open_brush_shape_editor(
             );
             let cell = form.add(
                 Button::new("")
-                    .accessible_name(name)
+                    .with_accessible_name(name)
                     .toggle(true)
                     .checked(shape.get(dx, dy))
-                    .hint(hint)
+                    .with_hint(hint)
                     .bounds(x, y, SHAPE_EDITOR_CELL, SHAPE_EDITOR_CELL)
                     .on_toggle(move |_| {
                         Msg::Map(MapMsg::Edit {
@@ -3800,13 +3800,13 @@ pub fn open_brush_shape_editor(
     let summary = form.add(
         Label::new(format!("Shape: {}", shape.summary()))
             .show_accel_char(false)
-            .hint("The current brush shape")
+            .with_hint("The current brush shape")
             .bounds(12, 179, SHAPE_EDITOR_W - 24, 14),
     );
     let reset_doc = doc_key.clone();
     let reset = form.add(
         Button::new("Reset")
-            .hint("Reset the brush shape to the default 1×1 center cell")
+            .with_hint("Reset the brush shape to the default 1×1 center cell")
             .bounds(12, SHAPE_EDITOR_H - 35, 75, 23)
             .on_click(Msg::Map(MapMsg::Edit {
                 doc: reset_doc,
@@ -3960,7 +3960,7 @@ pub(crate) fn build_map_view_inner(
             Button::new("<")
                 .image(eostudio::icons::image(eostudio::icons::Icon::Back))
                 .enabled(false)
-                .hint("Back in map history (Alt+Left)")
+                .with_hint("Back in map history (Alt+Left)")
                 .bounds(4, 3, 22, 22)
                 .on_click(map_edit_button(
                     editing_doc_key.as_ref(),
@@ -3972,7 +3972,7 @@ pub(crate) fn build_map_view_inner(
             Button::new(">")
                 .image(eostudio::icons::image(eostudio::icons::Icon::Forward))
                 .enabled(false)
-                .hint("Forward in map history (Alt+Right)")
+                .with_hint("Forward in map history (Alt+Right)")
                 .bounds(28, 3, 22, 22)
                 .on_click(map_edit_button(
                     editing_doc_key.as_ref(),
@@ -3985,7 +3985,7 @@ pub(crate) fn build_map_view_inner(
                 .image(eostudio::icons::image(eostudio::icons::Icon::Grid))
                 .toggle(true)
                 .checked(false)
-                .hint("Show or hide the iso grid overlay")
+                .with_hint("Show or hide the iso grid overlay")
                 .bounds(54, 3, 24, 22)
                 .on_toggle({
                     let target = target.clone();
@@ -3998,7 +3998,7 @@ pub(crate) fn build_map_view_inner(
                 .image(eostudio::icons::image(eostudio::icons::Icon::Specs))
                 .toggle(true)
                 .checked(false)
-                .hint("Show or hide the tile-specs layer")
+                .with_hint("Show or hide the tile-specs layer")
                 .bounds(80, 3, 24, 22)
                 .on_toggle({
                     let target = target.clone();
@@ -4011,7 +4011,7 @@ pub(crate) fn build_map_view_inner(
                 .image(eostudio::icons::image(eostudio::icons::Icon::Animate))
                 .toggle(true)
                 .checked(true)
-                .hint("Animate tiles and standing NPCs")
+                .with_hint("Animate tiles and standing NPCs")
                 .bounds(106, 3, 24, 22)
                 .on_toggle({
                     let target = target.clone();
@@ -4024,7 +4024,7 @@ pub(crate) fn build_map_view_inner(
                 .image(eostudio::icons::image(eostudio::icons::Icon::Overlays))
                 .toggle(true)
                 .checked(true)
-                .hint("Editor overlays: show warp and sign markers")
+                .with_hint("Editor overlays: show warp and sign markers")
                 .bounds(132, 3, 24, 22)
                 .on_toggle({
                     let target = target.clone();
@@ -4035,7 +4035,7 @@ pub(crate) fn build_map_view_inner(
             right_panel,
             Button::new("")
                 .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
-                .hint(format!("Zoom out ({})", crate::shortcuts::zoom_out()))
+                .with_hint(format!("Zoom out ({})", crate::shortcuts::zoom_out()))
                 .bounds(168, 3, 24, 22)
                 .on_click({
                     let target = target.clone();
@@ -4046,14 +4046,14 @@ pub(crate) fn build_map_view_inner(
             right_panel,
             Label::new("100%")
                 .show_accel_char(false)
-                .hint("Current zoom level")
+                .with_hint("Current zoom level")
                 .bounds(194, 7, 32, 14),
         );
         let zoom_in_button = ui.add(
             right_panel,
             Button::new("")
                 .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
-                .hint(format!("Zoom in ({})", crate::shortcuts::zoom_in()))
+                .with_hint(format!("Zoom in ({})", crate::shortcuts::zoom_in()))
                 .bounds(228, 3, 24, 22)
                 .on_click({
                     let target = target.clone();
@@ -4064,7 +4064,7 @@ pub(crate) fn build_map_view_inner(
             right_panel,
             Button::new("")
                 .image(eostudio::icons::image(eostudio::icons::Icon::ZoomActual))
-                .hint(format!(
+                .with_hint(format!(
                     "Actual size, 100% ({})",
                     crate::shortcuts::zoom_actual()
                 ))
@@ -4122,8 +4122,8 @@ pub(crate) fn build_map_view_inner(
     let viewport = ui.add(
         content,
         Viewport::new(SceneViewport::new(source.clone()))
-            .accessible_name("Map view")
-            .accessible_description(
+            .with_accessible_name("Map view")
+            .with_accessible_description(
                 "Map viewport. Drag with the right or middle mouse button to pan; the wheel zooms.",
             )
             .align(Align::Client)
@@ -4189,7 +4189,7 @@ pub(crate) fn build_map_view_inner(
                 .mouse_transparent(true)
                 .focusable(false)
                 .visible(false)
-                .accessible_name("Arena places"),
+                .with_accessible_name("Arena places"),
         )
     });
     let warp_picture_canvas = editable.then(|| {
@@ -4200,7 +4200,7 @@ pub(crate) fn build_map_view_inner(
                 .bounds(0, 0, 1, 1)
                 .mouse_transparent(true)
                 .visible(false)
-                .accessible_name("Warp destination picture"),
+                .with_accessible_name("Warp destination picture"),
         )
     });
     let center = initial_center.unwrap_or_else(|| {
@@ -4961,6 +4961,7 @@ pub fn handle_mouse(
                     }
                 }
                 ScrollZoomAction::None => {}
+                _ => {}
             }
         }
         _ => {}
@@ -5187,8 +5188,8 @@ pub fn refresh_hover(
 /// main form; double-clicking a tile with several spawns/items fills it.
 pub fn activation_picker() -> PickList<Msg> {
     PickList::new()
-        .accessible_name("Choose what to open")
-        .placeholder("Filter\u{2026}")
+        .with_accessible_name("Choose what to open")
+        .with_placeholder("Filter\u{2026}")
         .visible_rows(8)
         .width(320)
         .on_pick(|row| Msg::Map(MapMsg::PickActivation(row)))

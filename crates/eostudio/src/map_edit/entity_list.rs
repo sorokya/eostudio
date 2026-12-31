@@ -153,9 +153,9 @@ pub fn build_dock(
     let filter = ui.add(
         body,
         Edit::new("")
-            .placeholder("Filter\u{2026}")
-            .accessible_name("Filter entities")
-            .hint("Filter entities")
+            .with_placeholder("Filter\u{2026}")
+            .with_accessible_name("Filter entities")
+            .with_hint("Filter entities")
             .align(Align::Top)
             .bounds(0, 0, 0, 21)
             .on_change(move |text| {
@@ -168,7 +168,7 @@ pub fn build_dock(
     let tree = ui.add(
         body,
         TreeView::new()
-            .accessible_name("Entities")
+            .with_accessible_name("Entities")
             .align(Align::Client)
             .show_lines(true)
             .show_buttons(true)
@@ -440,7 +440,7 @@ pub fn refresh(
         selected = Some(node);
     }
     if let Some(node) = selected {
-        ui[tree].select(Some(node));
+        ui[tree].set_selected(Some(node));
     }
 }
 

@@ -116,7 +116,7 @@ fn opens_imported_project_lists_problems_and_opens_document() {
             document_title(app.open.as_ref().map(|open| open.project.as_ref()), &doc),
         )
     };
-    assert_eq!(h.ui()[panel].title(), title);
+    assert_eq!(h.ui()[panel].caption(), title);
     let order: Vec<String> = h.ui()[dock]
         .document_order()
         .into_iter()
@@ -263,7 +263,7 @@ fn project_tree_expands_filters_and_opens_record() {
     let items_node = h.ui()[tree].find("table:items").expect("Items root");
     assert!(h.ui()[tree].children(items_node).is_none());
     h.focus_widget(tree);
-    h.ui()[tree].select(Some(items_node));
+    h.ui()[tree].set_selected(Some(items_node));
     h.press_key(BevelKey::Right, Modifiers::NONE);
 
     let tree = h.app().project_tree;
@@ -320,7 +320,7 @@ fn project_tree_expands_filters_and_opens_record() {
     if pending_row.is_some() {
         assert_eq!(generic_icon, 0, "generic table icon index");
     }
-    h.ui()[tree].select(Some(swap_row));
+    h.ui()[tree].set_selected(Some(swap_row));
 
     // Wait for every requested item thumbnail; icons swap in place in the existing tree.
     let thumb_deadline = std::time::Instant::now() + Duration::from_secs(60);
@@ -339,7 +339,7 @@ fn project_tree_expands_filters_and_opens_record() {
     let items_node = h.ui()[tree].find("table:items").expect("Items root");
     assert!(h.ui()[tree].is_expanded(items_node));
     assert_eq!(
-        h.ui()[tree].selection(),
+        h.ui()[tree].selected(),
         Some(swap_row),
         "selection survives thumbnail swaps"
     );
@@ -453,7 +453,7 @@ fn project_tree_expands_filters_and_opens_record() {
     let row = h.ui()[tree]
         .find("record:items:wooden_protector")
         .expect("selected item row");
-    h.ui()[tree].select(Some(row));
+    h.ui()[tree].set_selected(Some(row));
     h.focus_widget(tree);
     h.press_key(BevelKey::Enter, Modifiers::NONE);
     let expected_doc = DocKey::Record {
@@ -842,7 +842,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         })
         .expect("dangling-ref row in the view");
     h.paint();
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     h.paint();
     let rect = h.widget_rect(list).expect("Problems list is visible");
     let font = h.ui().font().cloned();
@@ -1675,7 +1675,7 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     let columns: Vec<i32> = h.ui()[list]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .collect();
     assert_eq!(columns.len(), 4);
     assert!(
@@ -3585,7 +3585,7 @@ fn m11_final_problems_selection_highlight_when_unfocused_and_focused() {
     assert!(!h.ui()[list].is_empty(), "Problems has rows to select");
     let rect = h.widget_rect(list).expect("Problems list visible");
     let scheme = h.ui().scheme().clone();
-    let count_color = |image: &bevel::testing::Image, color: bevel::Color| -> usize {
+    let count_color = |image: &bevel::testing::Screenshot, color: bevel::Color| -> usize {
         let rgba = [color.r, color.g, color.b, color.a];
         let mut count = 0;
         for y in rect.y.max(0)..rect.bottom().min(image.height as i32) {
@@ -3600,11 +3600,11 @@ fn m11_final_problems_selection_highlight_when_unfocused_and_focused() {
     // Clear any focus from the list before selecting programmatically.
     let tree = h.app().project_tree;
     h.focus_widget(tree);
-    h.ui()[list].select(None);
+    h.ui()[list].set_selected(None);
     let before = h.render();
     let before_inactive = count_color(&before, scheme.button_face);
     let before_highlight = count_color(&before, scheme.highlight);
-    h.ui()[list].select(Some(0));
+    h.ui()[list].set_selected(Some(0));
     let after = h.render();
     let after_inactive = count_color(&after, scheme.button_face);
     let after_highlight = count_color(&after, scheme.highlight);
@@ -3745,7 +3745,7 @@ fn ux_shell_review_layouts_and_screenshots() {
         h.paint();
         let list = h.app().problems_list;
         let count = h.ui()[list].len();
-        h.ui()[list].select(Some(0));
+        h.ui()[list].set_selected(Some(0));
         h.paint();
         save_app_screenshot(&mut h, &format!("ux-shell-problems-{width}.png"));
         let view = h.app().problem_state.view.clone();
@@ -3884,7 +3884,7 @@ fn r5_problems_one_row_per_map_leading_messages_and_status_full_text() {
         .position(|row| row.problem.code == "raw-number")
         .expect("raw number index");
     let raw_row = view[raw_index].clone();
-    h.ui()[list].select(Some(raw_index));
+    h.ui()[list].set_selected(Some(raw_index));
     h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
     h.paint();
     let status = status_message_text(&mut h);
@@ -4087,7 +4087,7 @@ fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
             caption.as_str(),
             "New Project\u{2026}" | "Open Project\u{2026}" | "Import\u{2026}"
         ) {
-            let hint = h.ui()[*button].hint_text().to_owned();
+            let hint = h.ui()[*button].hint().to_owned();
             assert!(
                 hint.contains("project") || hint.contains("Import") || hint.contains("server"),
                 "start action has a plain tooltip: {hint:?}"
@@ -5313,7 +5313,7 @@ fn w4_edits_refresh_search_tabs_grids_tree_and_problems() {
         .map(|document| document.panel)
         .expect("item document");
     assert_eq!(
-        h.ui()[item_panel].title(),
+        h.ui()[item_panel].caption(),
         new_item_name,
         "open tab title follows the display name"
     );
@@ -5548,12 +5548,10 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     h.paint();
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.paint();
-    let first = h.ui()[list]
-        .selection()
-        .expect("Down selects a problem row");
+    let first = h.ui()[list].selected().expect("Down selects a problem row");
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.paint();
-    let second = h.ui()[list].selection().expect("second row selected");
+    let second = h.ui()[list].selected().expect("second row selected");
     assert_ne!(first, second, "arrows move the Problems selection");
     assert!(
         h.app().documents.is_empty(),
@@ -5573,7 +5571,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     let first_rule = h.app().problem_state.rule_categories[0].clone();
     h.send(Msg::Problems(ProblemsMsg::SetRuleFilter(Some(1))));
     h.paint();
-    assert_eq!(h.ui()[combo].selection(), Some(1));
+    assert_eq!(h.ui()[combo].selected(), Some(1));
     assert_eq!(h.ui()[combo].text(), first_rule);
     assert!(!h.app().problem_state.view.is_empty());
     assert!(
@@ -5586,7 +5584,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
     );
     h.send(Msg::Problems(ProblemsMsg::ClearFilters));
     h.paint();
-    assert_eq!(h.ui()[combo].selection(), Some(0));
+    assert_eq!(h.ui()[combo].selected(), Some(0));
     assert_eq!(h.ui()[list].len(), original_rows);
 
     // All severities hidden: explicit empty state and clear action.
@@ -5614,7 +5612,7 @@ fn w4_problems_empty_states_rule_filter_keyboard_and_places() {
         .iter()
         .position(|row| row.count > 1)
         .expect("a grouped problem row");
-    h.ui()[list].select(Some(grouped));
+    h.ui()[list].set_selected(Some(grouped));
     h.send(Msg::Problems(ProblemsMsg::SelectionChanged));
     // A map workspace auto-hides the bottom docks; reopen Problems as a user
     // would through the auto-hide flyout before focusing its grouped-row button.
@@ -6422,15 +6420,15 @@ fn r2_find_shortcuts_toolbar_view_and_problem_navigation() {
     h.ui().focus(tree);
     h.press_key(InputKey::F(8), Modifiers::NONE);
     h.paint();
-    let first = h.ui()[list].selection().expect("F8 selects a problem");
+    let first = h.ui()[list].selected().expect("F8 selects a problem");
     h.press_key(InputKey::F(8), Modifiers::NONE);
     h.paint();
-    let second = h.ui()[list].selection().expect("F8 advances");
+    let second = h.ui()[list].selected().expect("F8 advances");
     assert_ne!(first, second, "F8 moves to the next problem");
     h.press_key(InputKey::F(8), Modifiers::SHIFT);
     h.paint();
     assert_eq!(
-        h.ui()[list].selection(),
+        h.ui()[list].selected(),
         Some(first),
         "Shift+F8 goes back to the previous problem"
     );
@@ -7624,4 +7622,47 @@ fn project_export_menu_offers_all_five_formats_including_reoserv() {
             "Export menu is missing {wanted:?}: {captions:?}"
         );
     }
+}
+
+#[test]
+fn old_settings_file_loads() {
+    // Literal settings.toml saved by the old code: keys stay as they were written.
+    let old = r#"theme = "Xp"
+color_scheme = "Luna Dark"
+reopen_last_project = false
+show_start_page_on_open = false
+recent_projects = ["/projects/old"]
+dock_layout = "(panels: [], sizes: (left: 210, right: 220, top: 160, bottom: 150))"
+paint_client_view = true
+paint_client_split = 340
+
+[map_view]
+show_iso_grid = true
+show_specs = true
+
+[project_workspace."/projects/old"]
+documents = ["items:wooden_sword"]
+active = "items:wooden_sword"
+tree_expanded = ["items"]
+"#;
+    let settings: crate::settings::Settings =
+        toml::from_str(old).expect("an old settings.toml loads");
+    assert_eq!(settings.theme, "Xp");
+    assert_eq!(settings.color_scheme, "Luna Dark");
+    assert!(!settings.reopen_last_project);
+    assert!(!settings.show_start_page_on_open);
+    assert_eq!(settings.recent_projects, vec!["/projects/old"]);
+    assert_eq!(settings.paint_client_split, Some(340));
+    assert!(settings.map_view.show_iso_grid);
+    assert!(settings.map_view.show_specs);
+    assert_eq!(
+        settings.project_workspace["/projects/old"].documents,
+        vec!["items:wooden_sword"]
+    );
+    assert_eq!(
+        settings.project_workspace["/projects/old"]
+            .active
+            .as_deref(),
+        Some("items:wooden_sword")
+    );
 }

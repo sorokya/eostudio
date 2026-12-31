@@ -1844,7 +1844,7 @@ fn fb_mapdata_warp_and_chest_forms() {
                 .expect("time spin")
         };
         assert_eq!(
-            h.ui()[time_spin].get_value(),
+            h.ui()[time_spin].value(),
             10,
             "time spin shows edited value"
         );
@@ -2238,7 +2238,7 @@ fn reveal_palette_widget<W: bevel::Widget<Msg>>(
     let rect = h
         .widget_rect(widget)
         .unwrap_or_else(|| panic!("{what}: widget has a rect"));
-    let current = h.ui()[scroll].position().y;
+    let current = h.ui()[scroll].scroll_position().y;
     let delta = if rect.y < view.y {
         rect.y - view.y
     } else if rect.bottom() > view.bottom() {
@@ -2246,7 +2246,7 @@ fn reveal_palette_widget<W: bevel::Widget<Msg>>(
     } else {
         0
     };
-    h.ui()[scroll].scroll_to(Point::new(0, (current + delta).max(0)));
+    h.ui()[scroll].set_scroll_position(Point::new(0, (current + delta).max(0)));
     h.paint();
     let view = palette_scroll_view(h, scroll);
     let rect = h
@@ -2264,14 +2264,14 @@ fn reveal_palette_label(h: &mut Harness<App>, scroll: Handle<ScrollBox>, caption
 }
 
 fn scroll_to_top(h: &mut Harness<App>, scroll: Handle<ScrollBox>) {
-    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 0));
     h.paint();
 }
 
 fn scroll_to_bottom(h: &mut Harness<App>, scroll: Handle<ScrollBox>) -> i32 {
-    h.ui()[scroll].scroll_to(Point::new(0, 100_000));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 100_000));
     h.paint();
-    h.ui()[scroll].position().y
+    h.ui()[scroll].scroll_position().y
 }
 
 #[test]
@@ -2504,9 +2504,9 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
 
     // Loading a new entity layer while the current form is scrolled down
     // starts at the first field rather than keeping the stale scroll offset.
-    h.ui()[scroll].scroll_to(Point::new(0, chest_max));
+    h.ui()[scroll].set_scroll_position(Point::new(0, chest_max));
     h.paint();
-    assert!(h.ui()[scroll].position().y > 0);
+    assert!(h.ui()[scroll].scroll_position().y > 0);
     send_layer(&mut h, &doc, LayerId::Entity(warp_key.clone()));
     let (scroll, links) = {
         let palette = h.app().palette_dock.as_ref().expect("palette");
@@ -2516,7 +2516,7 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
         )
     };
     assert_eq!(
-        h.ui()[scroll].position().y,
+        h.ui()[scroll].scroll_position().y,
         0,
         "activating an entity layer starts its form at the first field"
     );
@@ -3265,7 +3265,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
                 .find(&stack_row.key)
                 .expect("stack row still listed");
             assert_eq!(
-                h.ui()[tree].selection(),
+                h.ui()[tree].selected(),
                 Some(refreshed),
                 "Entity List keeps the selected row highlighted after refresh"
             );
@@ -3358,7 +3358,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
 }
 
 fn ui_selected_row(h: &mut Harness<App>, list: Handle<bevel::ListView<Msg>>) -> Option<usize> {
-    h.ui()[list].selection()
+    h.ui()[list].selected()
 }
 
 #[test]
@@ -3414,7 +3414,7 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
         "the first palette cell hovers as Blank with its usage: {hint:?}"
     );
     assert_eq!(
-        h.ui()[canvas].hint_text(),
+        h.ui()[canvas].hint(),
         "",
         "the palette canvas shows no tooltip"
     );
@@ -5299,12 +5299,12 @@ fn r2_maps_map_size_is_tiles_in_properties_and_resize() {
     h.ui().activate_panel(props_panel);
     h.paint();
     assert_eq!(
-        h.ui()[width_spin].get_value(),
+        h.ui()[width_spin].value(),
         50,
         "a 50-tile-wide map shows 50 in Map Properties"
     );
     assert_eq!(
-        h.ui()[height_spin].get_value(),
+        h.ui()[height_spin].value(),
         50,
         "a 50-tile-high map shows 50 in Map Properties"
     );
@@ -5337,8 +5337,8 @@ fn r2_maps_map_size_is_tiles_in_properties_and_resize() {
         message.contains("Resized map to 60\u{00d7}60"),
         "status bar reports the size in tiles: {message}"
     );
-    assert_eq!(h.ui()[width_spin].get_value(), 60);
-    assert_eq!(h.ui()[height_spin].get_value(), 60);
+    assert_eq!(h.ui()[width_spin].value(), 60);
+    assert_eq!(h.ui()[height_spin].value(), 60);
     assert_eq!(map_doc_at(&h, &doc).key, key);
 }
 
@@ -7381,11 +7381,11 @@ fn r2_mappaint_palette_ctrl_click_mix_recent_width_hover_uses_and_hint() {
     let canvas = palette_ui.canvas.expect("palette canvas");
     assert!(
         !h.ui()[canvas]
-            .accessible_description_text()
+            .accessible_description()
             .unwrap_or("")
             .contains("paints with it"),
         "palette description does not claim Enter/Space paints: {:?}",
-        h.ui()[canvas].accessible_description_text()
+        h.ui()[canvas].accessible_description()
     );
     let rect = h.widget_rect(canvas).expect("palette canvas visible");
     let columns = (((rect.width - 2) / 36).max(1)) as usize;
@@ -7837,7 +7837,7 @@ fn r2_mappaint_resize_from_anchor_moves_content_and_inbound_warps_one_undo_and_l
     h.ui().activate_panel(props_panel);
     h.paint();
     h.paint();
-    let hint = h.ui()[resize_button].hint_text().to_owned();
+    let hint = h.ui()[resize_button].hint().to_owned();
     assert!(
         hint.chars().count() <= 80 && !hint.contains('\n'),
         "resize tooltip stays one short line: {hint:?}"
@@ -8029,7 +8029,7 @@ fn r2_mappaint_resize_from_anchor_moves_content_and_inbound_warps_one_undo_and_l
     );
     // The format limit is enforced even when set programmatically.
     h.ui()[width_spin].set_value(300);
-    assert_eq!(h.ui()[width_spin].get_value(), 253);
+    assert_eq!(h.ui()[width_spin].value(), 253);
     let open = h.app().open.as_ref().expect("open");
     assert!(
         edit::plan_map_resize(
@@ -12514,8 +12514,8 @@ fn r7_map_opacity_sliders_boost_settings_and_double_click() {
         let layers = map_doc_at(&h, &doc).layers_ui.as_ref().expect("layers");
         (layers.spec_slider, layers.marker_slider)
     };
-    assert_eq!(h.ui()[spec_slider].get_position(), 35);
-    assert_eq!(h.ui()[marker_slider].get_position(), 70);
+    assert_eq!(h.ui()[spec_slider].position(), 35);
+    assert_eq!(h.ui()[marker_slider].position(), 70);
     assert_eq!(map_doc_at(&h, &doc).spec_opacity, 35);
     assert_eq!(map_doc_at(&h, &doc).marker_opacity, 70);
 
@@ -12584,7 +12584,7 @@ fn r7_map_opacity_sliders_boost_settings_and_double_click() {
         !manifest_text.contains("opacity"),
         "opacity lives in user settings, not the project"
     );
-    assert_eq!(h.ui()[spec_slider].get_position(), 80);
+    assert_eq!(h.ui()[spec_slider].position(), 80);
 
     // While Specs is the active layer the overlay is somewhat stronger but
     // still follows the slider.
@@ -12662,7 +12662,7 @@ fn r7_map_opacity_sliders_boost_settings_and_double_click() {
         35,
         "double-click resets Specs to 35%"
     );
-    assert_eq!(h.ui()[spec_slider].get_position(), 35);
+    assert_eq!(h.ui()[spec_slider].position(), 35);
     let marker_rect = h.widget_rect(marker_slider).expect("marker slider visible");
     h.double_click(Point::new(
         marker_rect.x + marker_rect.width / 2,
@@ -13501,7 +13501,7 @@ fn perf_map_entity_list_step_under_8ms() {
     let first = npc_rows.first().expect("first NPC row");
     let second = npc_rows.get(1).expect("second NPC row");
     let node = h.ui()[tree].find(&first.key).expect("first node");
-    h.ui()[tree].select(Some(node));
+    h.ui()[tree].set_selected(Some(node));
     h.focus_widget(tree);
     h.paint();
     assert!(h.ui().focused() == Some(tree.id()));

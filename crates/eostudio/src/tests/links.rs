@@ -582,7 +582,7 @@ fn r3_links_problems_line_screenshots_both_sizes() {
             .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
             .expect("linkable numbers hint row");
         let list = h.app().problem_state.list;
-        h.ui()[list].select(Some(row));
+        h.ui()[list].set_selected(Some(row));
         h.paint();
         save_app_screenshot(
             &mut h,
@@ -1370,7 +1370,7 @@ fn r7_link_question_not_asked_after_import_into_open_project() {
         .position(|row| row.info.label == "Items")
         .expect("Items row");
     let list = h.app().import_dialog.as_ref().unwrap().list;
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
     h.send(Msg::Work(WorkMsg::ImportExisting(true)));
     h.paint();

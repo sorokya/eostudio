@@ -75,7 +75,7 @@ fn collect_menu_bindings(
         } else {
             format!("{prefix} > {caption}")
         };
-        if let Some(shortcut) = item.shortcut_value() {
+        if let Some(shortcut) = item.shortcut() {
             out.push(Binding {
                 context,
                 label: label.clone(),

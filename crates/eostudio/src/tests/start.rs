@@ -114,7 +114,7 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         let expected_name = document_title(Some(&project), &doc);
         assert_eq!(item.text(0), expected_name);
         assert_eq!(item.text(1), "Item");
-        assert!(h.ui()[list].image_list().is_some());
+        assert!(h.ui()[list].images().is_some());
         assert_eq!(
             h.ui()[list].len(),
             1,
@@ -141,7 +141,7 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         let base_icons = eostudio::icons::image_list().len();
         assert!(
             h.ui()[list]
-                .image_list()
+                .images()
                 .map(|images| images.len())
                 .unwrap_or(0)
                 > base_icons,
@@ -264,7 +264,7 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         .find(|row| h.ui()[list].item(*row).text(1) == "Item")
         .expect("opened item is recent");
     h.focus_widget(list);
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     settle(&mut h);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     settle(&mut h);

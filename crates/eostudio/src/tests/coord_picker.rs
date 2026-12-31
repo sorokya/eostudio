@@ -102,9 +102,9 @@ fn scroll_widget_visible(
     if target_rect.y >= scroll_rect.y && target_rect.bottom() <= scroll_rect.bottom() {
         return;
     }
-    let current = h.ui()[scroll].position().y;
+    let current = h.ui()[scroll].scroll_position().y;
     let new_y = current + (target_rect.y - scroll_rect.y) - 12;
-    h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
+    h.ui()[scroll].set_scroll_position(Point::new(0, new_y.max(0)));
     h.paint();
 }
 
@@ -234,7 +234,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
     h.paint();
     let pick_list = h.app().coord_picker.as_ref().expect("picker open").map_list;
     assert!(h.ui()[pick_list].is_open(), "map selector list opens");
-    assert_eq!(h.ui()[pick_list].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[pick_list].placeholder(), "Filter\u{2026}");
     h.send(Msg::CoordPicker(CoordPickerMsg::MapPicked(other_index)));
     h.paint();
     let switched = h

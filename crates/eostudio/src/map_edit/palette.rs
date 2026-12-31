@@ -505,7 +505,7 @@ pub fn refresh(
         if matches!(active, LayerId::Entity(_))
             && let Some(scroll) = palette.scroll
         {
-            ui[scroll].scroll_to(Point::new(0, 0));
+            ui[scroll].set_scroll_position(Point::new(0, 0));
         }
     } else {
         if width_changed {
@@ -962,8 +962,8 @@ fn build_recent_canvas(
         content,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Recent tiles")
-            .accessible_description("Recently painted tiles on this layer; click one or use the arrow keys to select it")
+            .with_accessible_name("Recent tiles")
+            .with_accessible_description("Recently painted tiles on this layer; click one or use the arrow keys to select it")
             .align(Align::Top)
             .bounds(0, 0, width, RECENT_ROW_HEIGHT)
             .on_key(move |event| {
@@ -1135,8 +1135,8 @@ fn build_graphic_palette(
         scroll,
         Canvas::new()
             .focusable(true)
-            .accessible_name(def.label.clone())
-            .accessible_description("Arrow keys choose a tile; Enter or Space selects it.")
+            .with_accessible_name(def.label.clone())
+            .with_accessible_description("Arrow keys choose a tile; Enter or Space selects it.")
             .bounds(
                 0,
                 0,
@@ -1259,8 +1259,8 @@ fn build_graphic_palette(
         content,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Palette selection")
-            .accessible_description("Current palette selection")
+            .with_accessible_name("Palette selection")
+            .with_accessible_description("Current palette selection")
             .align(Align::Bottom)
             .bounds(0, 0, width, SELECTION_INFO_HEIGHT)
             .on_key(move |event| {
@@ -1318,7 +1318,7 @@ fn ensure_selected_visible(ui: &mut Ui<Msg>, palette: &PaletteUi) {
         let band = (index / columns) as i32;
         let y = band * TILE_CELL;
         let height = ui.widget_rect(scroll).map_or(200, |rect| rect.height);
-        let position = ui[scroll].position();
+        let position = ui[scroll].scroll_position();
         let top = position.y;
         let bottom = top + height;
         let target = if y < top {
@@ -1329,7 +1329,7 @@ fn ensure_selected_visible(ui: &mut Ui<Msg>, palette: &PaletteUi) {
             position.y
         };
         if target != position.y {
-            ui[scroll].scroll_to(Point::new(0, target.max(0)));
+            ui[scroll].set_scroll_position(Point::new(0, target.max(0)));
         }
     }
 }
@@ -1342,8 +1342,8 @@ pub fn scroll_palette(ui: &mut Ui<Msg>, palette: &mut PaletteUi, layer: &str, de
     let Some(scroll) = palette.scroll else {
         return;
     };
-    let position = ui[scroll].position();
-    ui[scroll].scroll_to(Point::new(0, (position.y - delta).max(0)));
+    let position = ui[scroll].scroll_position();
+    ui[scroll].set_scroll_position(Point::new(0, (position.y - delta).max(0)));
 }
 
 fn palette_cell_index(point: bevel::Point, columns: usize) -> Option<usize> {
@@ -1445,8 +1445,8 @@ fn build_grid_palette(
         scroll,
         Canvas::new()
             .focusable(true)
-            .accessible_name(def.label.clone())
-            .accessible_description("Arrow keys choose a spec; Enter or Space selects it.")
+            .with_accessible_name(def.label.clone())
+            .with_accessible_description("Arrow keys choose a spec; Enter or Space selects it.")
             .bounds(
                 0,
                 0,
@@ -1548,8 +1548,8 @@ fn build_grid_palette(
         content,
         Canvas::new()
             .focusable(true)
-            .accessible_name("Palette selection")
-            .accessible_description("Current palette selection")
+            .with_accessible_name("Palette selection")
+            .with_accessible_description("Current palette selection")
             .align(Align::Bottom)
             .bounds(0, 0, width, SELECTION_INFO_HEIGHT)
             .on_key(move |event| {
@@ -2190,10 +2190,10 @@ fn add_numeric_control(
         parent,
         SpinEdit::new()
             .range(min_i32, max_i32)
-            .value(number_i32)
-            .accessible_name(crate::editor::record::field_label(field))
-            .hint(crate::editor::record::compact_field_hint(help))
-            .accessible_description(help.to_owned())
+            .with_value(number_i32)
+            .with_accessible_name(crate::editor::record::field_label(field))
+            .with_hint(crate::editor::record::compact_field_hint(help))
+            .with_accessible_description(help.to_owned())
             .bounds(x, y, spin_width, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -2234,8 +2234,8 @@ fn add_numeric_control(
             parent,
             Label::new(unit)
                 .show_accel_char(false)
-                .hint(crate::editor::record::compact_field_hint(help))
-                .accessible_description(help.to_owned())
+                .with_hint(crate::editor::record::compact_field_hint(help))
+                .with_accessible_description(help.to_owned())
                 .bounds(cursor_x, y + 4, unit_width, 14),
         );
         widgets.push(label.id());
@@ -2247,7 +2247,7 @@ fn add_numeric_control(
             Label::new(range)
                 .show_accel_char(false)
                 .text_color(ColorRole::GrayText)
-                .hint(range_hint)
+                .with_hint(range_hint)
                 .bounds(cursor_x, y + 4, range_width, 14),
         );
         widgets.push(label.id());
@@ -2305,8 +2305,8 @@ fn add_lookup_control(
     );
     let plain = caption == "(none)";
     let mut link = LinkLabel::new(caption)
-        .hint(crate::editor::record::compact_field_hint(help))
-        .accessible_description(help.to_owned())
+        .with_hint(crate::editor::record::compact_field_hint(help))
+        .with_accessible_description(help.to_owned())
         .bounds(x + 5, y + 1, (width - 28).max(40), 18)
         .on_click(click_msg);
     if plain {
@@ -2323,7 +2323,7 @@ fn add_lookup_control(
         Button::new("")
             .frameless(true)
             .image(crate::art::drop_arrow())
-            .hint("Choose a key item")
+            .with_hint("Choose a key item")
             .bounds(x + width - 22, y, 22, 21)
             .on_click(Msg::Map(MapMsg::Edit {
                 doc: doc_key.clone(),
@@ -2500,8 +2500,8 @@ fn build_entity_palette(
                     form,
                     Label::new(format!("{}:", field.label))
                         .show_accel_char(false)
-                        .hint(crate::editor::record::compact_field_hint(&help))
-                        .accessible_description(help.clone())
+                        .with_hint(crate::editor::record::compact_field_hint(&help))
+                        .with_accessible_description(help.clone())
                         .bounds(cell_x, y + 2, cell_w, 14),
                 );
                 let value = record_value_path(record, &field.path).cloned();
@@ -2534,8 +2534,8 @@ fn build_entity_palette(
             form,
             Label::new(label_text.as_str())
                 .show_accel_char(false)
-                .hint(crate::editor::record::compact_field_hint(&help))
-                .accessible_description(help.clone())
+                .with_hint(crate::editor::record::compact_field_hint(&help))
+                .with_accessible_description(help.clone())
                 .bounds(FORM_LABEL_X, y + 3, FORM_LABEL_WIDTH, 14),
         );
         let value = record_value_path(record, &stamp_field.path).cloned();
@@ -2612,11 +2612,11 @@ fn build_stack_list(
     let list = ui.add(
         stamp_panel,
         ListView::new()
-            .style(ListViewStyle::List)
+            .with_style(ListViewStyle::List)
             .show_header(false)
             .row_select(true)
             .hide_selection(false)
-            .images(palette.images.clone())
+            .with_images(palette.images.clone())
             .bounds(8, 2, (width - 16).max(40), 48)
             .on_change({
                 let doc = doc_key.clone();
@@ -2634,13 +2634,13 @@ fn build_stack_list(
     );
     ui[list].set_items(stamp_list_items(palette));
     ui[list].set_images(palette.images.clone());
-    ui[list].select(Some(selected_index));
+    ui[list].set_selected(Some(selected_index));
     palette.list = Some(list);
     let add_caption = add_caption(def);
     ui.add(
         stamp_panel,
         Button::new(add_caption.as_str())
-            .hint("Add another entry to this stack")
+            .with_hint("Add another entry to this stack")
             .bounds(8, 54, 92, 20)
             .on_click(Msg::Map(MapMsg::Edit {
                 doc: doc_key.clone(),
@@ -2652,7 +2652,7 @@ fn build_stack_list(
     ui.add(
         stamp_panel,
         Button::new("Remove")
-            .hint("Remove the selected entry")
+            .with_hint("Remove the selected entry")
             .bounds(104, 54, 76, 20)
             .on_click(Msg::Map(MapMsg::Edit {
                 doc: doc_key.clone(),
@@ -2706,8 +2706,8 @@ fn build_chest_form(
             form,
             Label::new(format!("{key_label_text}:"))
                 .show_accel_char(false)
-                .hint(crate::editor::record::compact_field_hint(&key_help))
-                .accessible_description(key_help.clone())
+                .with_hint(crate::editor::record::compact_field_hint(&key_help))
+                .with_accessible_description(key_help.clone())
                 .bounds(FORM_LABEL_X, y + 3, FORM_LABEL_WIDTH, 14),
         );
         if let Some(lookup) = &key_pres.lookup {
@@ -2752,8 +2752,8 @@ fn build_chest_form(
         Label::new("Slots")
             .bold(true)
             .show_accel_char(false)
-            .hint(crate::editor::record::compact_field_hint(&slot_help))
-            .accessible_description(slot_help.clone())
+            .with_hint(crate::editor::record::compact_field_hint(&slot_help))
+            .with_accessible_description(slot_help.clone())
             .bounds(FORM_LABEL_X, y + 2, 60, 14),
     );
     let max_label = ui.add(
@@ -2761,8 +2761,8 @@ fn build_chest_form(
         Label::new(format!("max {slot_limit} slots"))
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .hint("Server slot limit (default 5)")
-            .accessible_description(
+            .with_hint("Server slot limit (default 5)")
+            .with_accessible_description(
                 "Server slot limit (default 5; EOSERV and REOSERV can configure it); slots are stored 0-based and shown 1-based",
             )
             .bounds(form_width - 6 - 84, y + 3, 84, 14),
@@ -2812,14 +2812,14 @@ fn build_chest_form(
             Label::new(slot_heading)
                 .bold(true)
                 .show_accel_char(false)
-                .hint(crate::editor::record::compact_field_hint(&slot_help))
-                .accessible_description(slot_help.clone())
+                .with_hint(crate::editor::record::compact_field_hint(&slot_help))
+                .with_accessible_description(slot_help.clone())
                 .bounds(card_x, y + 2, 110, 14),
         );
         let add_item = ui.add(
             form,
             Button::new("Add Item")
-                .hint("Add another alternative item to this slot")
+                .with_hint("Add another alternative item to this slot")
                 .bounds(form_width - 8 - 72, y, 72, 19)
                 .on_click(Msg::Map(MapMsg::Edit {
                     doc: doc_key.clone(),
@@ -2879,8 +2879,8 @@ fn build_chest_form(
                 form,
                 Label::new(format!("{item_title}:"))
                     .show_accel_char(false)
-                    .hint(crate::editor::record::compact_field_hint(&item_help))
-                    .accessible_description(item_help.clone())
+                    .with_hint(crate::editor::record::compact_field_hint(&item_help))
+                    .with_accessible_description(item_help.clone())
                     .bounds(card_x, y + 3, item_label_width, 14),
             );
             let link_x = card_x + item_label_width + 2;
@@ -2901,8 +2901,8 @@ fn build_chest_form(
             );
             let plain = caption == "(none)";
             let mut link = LinkLabel::new(caption)
-                .hint(crate::editor::record::compact_field_hint(&item_help))
-                .accessible_description(item_help.clone())
+                .with_hint(crate::editor::record::compact_field_hint(&item_help))
+                .with_accessible_description(item_help.clone())
                 .bounds(link_x, y + 1, link_width, 18)
                 .on_click(click_msg);
             if plain {
@@ -2919,8 +2919,8 @@ fn build_chest_form(
                 Button::new("")
                     .frameless(true)
                     .image(crate::art::drop_arrow())
-                    .accessible_name(format!("Choose {}", item_title))
-                    .hint("Choose an item")
+                    .with_accessible_name(format!("Choose {}", item_title))
+                    .with_hint("Choose an item")
                     .bounds(drop_x, y, drop_width, 21)
                     .on_click(Msg::Map(MapMsg::Edit {
                         doc: doc_key.clone(),
@@ -2930,8 +2930,8 @@ fn build_chest_form(
             let remove = ui.add(
                 form,
                 Button::new("x")
-                    .accessible_name(format!("Remove {}", item_title))
-                    .hint("Remove this item from the slot")
+                    .with_accessible_name(format!("Remove {}", item_title))
+                    .with_hint("Remove this item from the slot")
                     .enabled(stamp.records.len() > 1)
                     .bounds(remove_x, y + 1, 18, 19)
                     .on_click(Msg::Map(MapMsg::Edit {
@@ -2969,8 +2969,8 @@ fn build_chest_form(
                 form,
                 Label::new(amount_label_text)
                     .show_accel_char(false)
-                    .hint(crate::editor::record::compact_field_hint(&amount_help))
-                    .accessible_description(amount_help.clone())
+                    .with_hint(crate::editor::record::compact_field_hint(&amount_help))
+                    .with_accessible_description(amount_help.clone())
                     .bounds(card_x, y + 3, amount_lw, 14),
             );
             let amount_map_key =
@@ -3006,8 +3006,8 @@ fn build_chest_form(
                 form,
                 Label::new(time_label_text)
                     .show_accel_char(false)
-                    .hint(crate::editor::record::compact_field_hint(&time_help))
-                    .accessible_description(time_help.clone())
+                    .with_hint(crate::editor::record::compact_field_hint(&time_help))
+                    .with_accessible_description(time_help.clone())
                     .bounds(card_x, y + 3, time_lw, 14),
             );
             let time_map_key =
@@ -3041,7 +3041,7 @@ fn build_chest_form(
         ui.add(
             form,
             Button::new("Add Slot")
-                .hint("Add another slot to this chest")
+                .with_hint("Add another slot to this chest")
                 .bounds(FORM_LABEL_X, y, 88, 21)
                 .on_click(Msg::Map(MapMsg::Edit {
                     doc: doc_key.clone(),
@@ -3344,14 +3344,14 @@ fn build_sign_form(
         form,
         Label::new("Title:")
             .show_accel_char(false)
-            .hint(title_help)
+            .with_hint(title_help)
             .bounds(FORM_LABEL_X, 4, field_width, 14),
     );
     let title_edit = ui.add(
         form,
         Edit::new(text.title)
-            .accessible_name("Title")
-            .hint(title_help)
+            .with_accessible_name("Title")
+            .with_hint(title_help)
             .on_change({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
@@ -3371,16 +3371,16 @@ fn build_sign_form(
         form,
         Label::new("Message:")
             .show_accel_char(false)
-            .hint(message_help)
+            .with_hint(message_help)
             .bounds(FORM_LABEL_X, 48, field_width, 14),
     );
     let message_memo = ui.add(
         form,
         bevel::Memo::new(text.message)
-            .accessible_name("Message")
+            .with_accessible_name("Message")
             .word_wrap(true)
-            .scroll_bars(bevel::ScrollBars::Vertical)
-            .hint(message_help)
+            .with_scroll_bars(bevel::ScrollBars::Vertical)
+            .with_hint(message_help)
             .on_change({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
@@ -3467,8 +3467,8 @@ fn build_stamp_field(
         );
         let plain = caption == "(none)";
         let mut link = LinkLabel::new(caption)
-            .hint(crate::editor::record::compact_field_hint(help))
-            .accessible_description(help.to_owned())
+            .with_hint(crate::editor::record::compact_field_hint(help))
+            .with_accessible_description(help.to_owned())
             .bounds(x + 5, y + 1, (width - 28).max(40), 18)
             .on_click(click_msg);
         if plain {
@@ -3485,7 +3485,7 @@ fn build_stamp_field(
             Button::new("")
                 .frameless(true)
                 .image(crate::art::drop_arrow())
-                .hint("Choose a record")
+                .with_hint("Choose a record")
                 .bounds(x + width - 22, y, 22, 21)
                 .on_click(Msg::Map(MapMsg::Edit {
                     doc: doc_key.clone(),
@@ -3500,7 +3500,7 @@ fn build_stamp_field(
             let pick = ui.add(
                 form,
                 Button::new("Pick Landing Tile\u{2026}")
-                    .hint("Choose the destination map and landing tile")
+                    .with_hint("Choose the destination map and landing tile")
                     .bounds(x, y + 24, width, 21)
                     .on_click(Msg::Map(MapMsg::Edit {
                         doc: doc_key.clone(),
@@ -3536,9 +3536,9 @@ fn build_stamp_field(
             form,
             CheckBox::new("")
                 .checked(checked)
-                .accessible_name(title.clone())
-                .hint(crate::editor::record::compact_field_hint(help))
-                .accessible_description(help.to_owned())
+                .with_accessible_name(title.clone())
+                .with_hint(crate::editor::record::compact_field_hint(help))
+                .with_accessible_description(help.to_owned())
                 .bounds(x, y + 2, width, 17)
                 .on_change({
                     let doc = doc_key.clone();
@@ -3561,8 +3561,8 @@ fn build_stamp_field(
             form,
             Label::new("Key:")
                 .show_accel_char(false)
-                .hint(crate::editor::record::compact_field_hint(help))
-                .accessible_description(help.to_owned())
+                .with_hint(crate::editor::record::compact_field_hint(help))
+                .with_accessible_description(help.to_owned())
                 .bounds(FORM_LABEL_X, y + 24 + 3, FORM_LABEL_WIDTH, 14),
         );
         let mut ids = vec![label.id(), check.id(), key_label.id()];
@@ -3615,11 +3615,11 @@ fn build_stamp_field(
                     None
                 };
                 let mut combo = ComboBox::new()
-                    .accessible_name(title.clone())
+                    .with_accessible_name(title.clone())
                     .style(ComboStyle::DropDownList)
                     .items(labels)
-                    .hint(crate::editor::record::compact_field_hint(help))
-                    .accessible_description(help.to_owned())
+                    .with_hint(crate::editor::record::compact_field_hint(help))
+                    .with_accessible_description(help.to_owned())
                     .bounds(x, y, width, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -3637,7 +3637,7 @@ fn build_stamp_field(
                         }
                     });
                 if let Some(selected) = selected {
-                    combo = combo.selected(selected);
+                    combo = combo.with_selected(selected);
                 }
                 let combo = ui.add(form, combo);
                 palette.stamp_combos.insert(path.clone(), combo);
@@ -3674,9 +3674,9 @@ fn build_stamp_field(
             let edit = ui.add(
                 form,
                 Edit::new(text)
-                    .accessible_name(title.clone())
-                    .hint(crate::editor::record::compact_field_hint(help))
-                    .accessible_description(help.to_owned())
+                    .with_accessible_name(title.clone())
+                    .with_hint(crate::editor::record::compact_field_hint(help))
+                    .with_accessible_description(help.to_owned())
                     .bounds(x, y, width, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -3708,9 +3708,9 @@ fn build_stamp_field(
                 form,
                 CheckBox::new("")
                     .checked(checked)
-                    .accessible_name(title.clone())
-                    .hint(crate::editor::record::compact_field_hint(help))
-                    .accessible_description(help.to_owned())
+                    .with_accessible_name(title.clone())
+                    .with_hint(crate::editor::record::compact_field_hint(help))
+                    .with_accessible_description(help.to_owned())
                     .bounds(x, y + 2, width, 17)
                     .on_change({
                         let doc = doc_key.clone();
@@ -3748,11 +3748,11 @@ fn build_stamp_field(
             let selected = variants.iter().position(|label| *label == current);
             let commit_variants = variants.clone();
             let mut combo = ComboBox::new()
-                .accessible_name(title.clone())
+                .with_accessible_name(title.clone())
                 .style(ComboStyle::DropDownList)
                 .items(labels)
-                .hint(crate::editor::record::compact_field_hint(help))
-                .accessible_description(help.to_owned())
+                .with_hint(crate::editor::record::compact_field_hint(help))
+                .with_accessible_description(help.to_owned())
                 .bounds(x, y, width, 21)
                 .on_change({
                     let doc = doc_key.clone();
@@ -3773,7 +3773,7 @@ fn build_stamp_field(
                     }
                 });
             if let Some(selected) = selected {
-                combo = combo.selected(selected);
+                combo = combo.with_selected(selected);
             }
             let combo = ui.add(form, combo);
             palette.stamp_combos.insert(path.clone(), combo);
@@ -3899,7 +3899,7 @@ fn refresh_dynamic(
                         continue;
                     };
                     let value = i32::try_from(*number).unwrap_or(0);
-                    if ui[binding.handle].get_value() != value {
+                    if ui[binding.handle].value() != value {
                         ui[binding.handle].set_value(value);
                     }
                 }
@@ -3956,7 +3956,7 @@ pub fn update_animation(
             .scroll
             .and_then(|scroll| ui.widget_rect(scroll))
             .map(|rect| {
-                let position = ui[palette.scroll.expect("scroll handle")].position();
+                let position = ui[palette.scroll.expect("scroll handle")].scroll_position();
                 let top_row = (position.y.max(0) / TILE_CELL) as usize;
                 let rows = ((rect.height + TILE_CELL - 1).max(TILE_CELL) / TILE_CELL) as usize + 1;
                 state
@@ -4025,11 +4025,11 @@ fn apply_palette_thumb_ready(
         palette.thumb_indices.insert(key.clone(), image_index);
         let items = stamp_list_items(palette);
         if let Some(list) = palette.list {
-            let selected = ui[list].selection();
+            let selected = ui[list].selected();
             ui[list].set_images(palette.images.clone());
             ui[list].set_items(items);
             if let Some(row) = selected {
-                ui[list].select(Some(row));
+                ui[list].set_selected(Some(row));
             }
         }
         return;

@@ -514,7 +514,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
     let groups = h.ui()[list].group_list().to_vec();
     let titles: Vec<String> = groups
         .iter()
-        .map(|group| group.title().to_owned())
+        .map(|group| group.caption().to_owned())
         .collect();
     eprintln!("M5-B wraith result groups: {titles:?}");
     assert!(
@@ -572,7 +572,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
         let total: i32 = h.ui()[list]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .sum();
         let border = h.ui().theme_metrics().field_border.max(0) * 2;
         assert!(

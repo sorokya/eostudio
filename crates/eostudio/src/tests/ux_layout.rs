@@ -401,7 +401,7 @@ fn ux_layout_quest_graph_reflows_legibly_and_tooltips_full_state() {
         "hovering a state shows its full name and description in the status bar: {hint:?}"
     );
     assert_eq!(
-        h.ui()[canvas].hint_text(),
+        h.ui()[canvas].hint(),
         "",
         "the quest graph canvas shows no tooltip"
     );
@@ -454,7 +454,7 @@ fn ux_layout_schema_fields_fit_columns_and_format_ranges() {
         let widths: Vec<i32> = h.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         let captions: Vec<String> = h.ui()[grid]
             .columns()
@@ -505,7 +505,7 @@ fn ux_layout_schema_fields_fit_columns_and_format_ranges() {
         let widths: Vec<i32> = h.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         (grid, rect, widths)
     };
@@ -549,7 +549,7 @@ fn ux_layout_schema_fields_fit_columns_and_format_ranges() {
         let widths: Vec<i32> = h.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         (grid, rect, widths)
     };
@@ -600,7 +600,7 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
         .grid;
     let rect = h.widget_rect(grid).expect("trades grid visible");
     let columns = h.ui()[grid].columns().to_vec();
-    let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
+    let widths: Vec<i32> = columns.iter().map(|column| column.width()).collect();
     let usable = grid_usable(h.ui(), grid, rect.width, rect.height);
     assert!(
         widths.iter().sum::<i32>() <= usable + 1,
@@ -612,7 +612,7 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
     );
     for (col, column) in columns.iter().enumerate().skip(1) {
         assert_eq!(
-            column.get_alignment(),
+            column.alignment(),
             Alignment::Right,
             "trade numeric column {col} {:?} is right-aligned",
             column.caption()
@@ -656,7 +656,7 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
             .grid;
         let rect = h.widget_rect(grid).expect("drops grid visible");
         let columns = h.ui()[grid].columns().to_vec();
-        let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
+        let widths: Vec<i32> = columns.iter().map(|column| column.width()).collect();
         let usable = grid_usable(h.ui(), grid, rect.width, rect.height);
         assert!(
             widths.iter().sum::<i32>() <= usable + 1,
@@ -668,7 +668,7 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
         );
         for column in columns.iter().skip(1) {
             assert_eq!(
-                column.get_alignment(),
+                column.alignment(),
                 Alignment::Right,
                 "drops numeric column {:?} is right-aligned",
                 column.caption()
@@ -687,18 +687,18 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
             .expect("skills grid")
             .grid;
         let columns = h.ui()[grid].columns().to_vec();
-        let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
+        let widths: Vec<i32> = columns.iter().map(|column| column.width()).collect();
         assert!(
             widths[0] > widths[1] * 2,
             "Spell column stretches: {widths:?}"
         );
         assert_eq!(
-            columns[1].get_alignment(),
+            columns[1].alignment(),
             Alignment::Right,
             "Level right-aligned"
         );
         assert_eq!(
-            columns[3].get_alignment(),
+            columns[3].alignment(),
             Alignment::Right,
             "Price right-aligned"
         );
@@ -724,14 +724,14 @@ fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
         let rect = h.widget_rect(grid).expect("strings grid visible");
         let columns = h.ui()[grid].columns().to_vec();
         assert_eq!(
-            columns[0].get_alignment(),
+            columns[0].alignment(),
             Alignment::Right,
             "Line right-aligned"
         );
         assert!(
-            columns[1].get_width() > rect.width / 2,
+            columns[1].width() > rect.width / 2,
             "Text column takes the remaining width: {} of {}",
-            columns[1].get_width(),
+            columns[1].width(),
             rect.width
         );
     }
@@ -1010,7 +1010,7 @@ fn ux_layout_map_problems_message_column_and_tooltip() {
     let widths: Vec<i32> = h.ui()[list]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .collect();
     assert_eq!(widths.len(), 4);
     assert!(
@@ -1094,7 +1094,7 @@ fn ux_layout_graphics_selection_is_visibly_painted() {
         .and_then(|document| document.gfx.as_ref())
         .expect("gfx doc")
         .list;
-    assert_eq!(h.ui()[list].selection(), Some(4));
+    assert_eq!(h.ui()[list].selected(), Some(4));
     let rect = h.widget_rect(list).expect("gfx list visible");
     let image = h.render();
     let (cols, _page, _bands) =
@@ -1114,7 +1114,7 @@ fn ux_layout_graphics_selection_is_visibly_painted() {
         .unwrap_or(0);
     let x = rect.x + border + col * cell_w + 4;
     let y = rect.y + border + (band - top_band) * cell_h + 4;
-    let pixel = |image: &bevel::testing::Image, x: i32, y: i32| -> [u8; 4] {
+    let pixel = |image: &bevel::testing::Screenshot, x: i32, y: i32| -> [u8; 4] {
         image.pixel(x.max(0) as u32, y.max(0) as u32)
     };
     let selected = pixel(&image, x, y);

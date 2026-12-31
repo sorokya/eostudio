@@ -657,7 +657,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
     let name = "New Window".to_owned();
     let name_edit = form.add(
         Edit::new(&name)
-            .accessible_name("Screen name")
+            .with_accessible_name("Screen name")
             .max_length(64)
             .bounds(64, 40, 344, 21)
             .on_change(|text| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(text)))),
@@ -665,7 +665,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
     form.add(Label::new("&Kind:").bounds(430, 44, 40, 14));
     let kind_combo = form.add(
         ComboBox::new()
-            .accessible_name("Screen kind")
+            .with_accessible_name("Screen kind")
             .items(KIND_LABELS.to_vec())
             .bounds(474, 40, 154, 21)
             .on_change(|row| {
@@ -678,8 +678,8 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
     let width_spin = form.add(
         SpinEdit::new()
             .range(40, 2000)
-            .value(ANY_SIZE_DEFAULT_WIDTH)
-            .accessible_name("Screen width")
+            .with_value(ANY_SIZE_DEFAULT_WIDTH)
+            .with_accessible_name("Screen width")
             .visible(false)
             .bounds(64, 72, 72, 21)
             .on_change(|value| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Width(value)))),
@@ -692,8 +692,8 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
     let height_spin = form.add(
         SpinEdit::new()
             .range(40, 2000)
-            .value(ANY_SIZE_DEFAULT_HEIGHT)
-            .accessible_name("Screen height")
+            .with_value(ANY_SIZE_DEFAULT_HEIGHT)
+            .with_accessible_name("Screen height")
             .visible(false)
             .bounds(208, 72, 72, 21)
             .on_change(|value| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Height(value)))),
@@ -735,13 +735,13 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
     let frame_list = form.add_to(
         start_group,
         ListView::new()
-            .accessible_name("Client window backgrounds")
-            .style(ListViewStyle::LargeIcon)
+            .with_accessible_name("Client window backgrounds")
+            .with_style(ListViewStyle::LargeIcon)
             .large_cell_size(
                 crate::gfx_doc::GFX_SMALL_CELL_WIDTH,
                 crate::gfx_doc::GFX_SMALL_CELL_HEIGHT,
             )
-            .images(ImageList::new(48, 48))
+            .with_images(ImageList::new(48, 48))
             .row_select(true)
             .hide_selection(false)
             .show_header(false)
@@ -752,14 +752,14 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
     let screen_list = form.add_to(
         start_group,
         ListView::new()
-            .accessible_name("Screens to copy")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Screens to copy")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(bevel::Column::new("Screen").width(330))
-            .column(bevel::Column::new("Kind").width(130))
+            .column(bevel::Column::new("Screen").with_width(330))
+            .column(bevel::Column::new("Kind").with_width(130))
             .bounds(10, 48, width - 44, 318)
             .on_change(|row| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Copy(row))))
             .on_activate(|row| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::CopyActivate(row)))),
@@ -773,7 +773,7 @@ pub(crate) fn open_new_screen(app: &mut App, ui: &mut Ui<Msg>, source: Option<&A
     let ok = form.add(
         Button::new("Create")
             .default(true)
-            .accessible_name("Create the new screen")
+            .with_accessible_name("Create the new screen")
             .modal_result(ModalResult::Ok)
             .bounds(width - 12 - 82 - 8 - 76, height - 35, 82, 23),
     );
@@ -851,7 +851,7 @@ fn refresh_new_dialog(
     {
         dialog.frame_selected = (!dialog.frames.is_empty()).then_some(0);
     }
-    ui[dialog.frame_list].select(dialog.frame_selected);
+    ui[dialog.frame_list].set_selected(dialog.frame_selected);
     let screen_items: Vec<ListItem> = dialog
         .screens
         .iter()
@@ -864,7 +864,7 @@ fn refresh_new_dialog(
     {
         dialog.screen_selected = (!dialog.screens.is_empty()).then_some(0);
     }
-    ui[dialog.screen_list].select(dialog.screen_selected);
+    ui[dialog.screen_list].set_selected(dialog.screen_selected);
 
     for (index, radio) in dialog.radios.iter().enumerate() {
         ui[*radio].set_checked(dialog.start == index);
@@ -872,7 +872,7 @@ fn refresh_new_dialog(
     ui[dialog.empty_hint].set_visible(dialog.start == 0);
     ui[dialog.frame_list].set_visible(dialog.start == 1);
     ui[dialog.screen_list].set_visible(dialog.start == 2);
-    ui[dialog.kind_combo].select(Some(dialog.kind.min(KIND_LABELS.len() - 1)));
+    ui[dialog.kind_combo].set_selected(Some(dialog.kind.min(KIND_LABELS.len() - 1)));
     let any_size = dialog.start == 1
         && dialog
             .frame_selected
@@ -884,10 +884,10 @@ fn refresh_new_dialog(
     for handle in [dialog.width_spin, dialog.height_spin] {
         ui[handle].set_visible(any_size);
     }
-    if ui[dialog.width_spin].get_value() != dialog.width {
+    if ui[dialog.width_spin].value() != dialog.width {
         ui[dialog.width_spin].set_value(dialog.width);
     }
-    if ui[dialog.height_spin].get_value() != dialog.height {
+    if ui[dialog.height_spin].value() != dialog.height {
         ui[dialog.height_spin].set_value(dialog.height);
     }
 
@@ -938,7 +938,7 @@ pub(crate) fn open_rename_screen(app: &mut App, ui: &mut Ui<Msg>, screen_key: &s
     form.add(Label::new("Screen &name:").bounds(12, 16, 90, 14));
     let edit = form.add(
         Edit::new(&name)
-            .accessible_name("Screen name")
+            .with_accessible_name("Screen name")
             .max_length(64)
             .bounds(12, 34, width - 24, 21)
             .on_change(|text| Msg::Gui(GuiMsg::ScreenDialog(ScreenDialogMsg::Name(text)))),
@@ -1705,12 +1705,12 @@ pub(crate) fn show_delete_prompt(
             .collect();
         form.add(
             ListView::new()
-                .accessible_name("Where it is used")
-                .style(ListViewStyle::Report)
+                .with_accessible_name("Where it is used")
+                .with_style(ListViewStyle::Report)
                 .row_height(crate::list_style::TEXT_ROW_HEIGHT)
                 .row_select(true)
                 .show_header(false)
-                .column(bevel::Column::new("Used by").width(width - 34))
+                .column(bevel::Column::new("Used by").with_width(width - 34))
                 .items(items)
                 .bounds(
                     12,
@@ -1723,7 +1723,7 @@ pub(crate) fn show_delete_prompt(
     let button_y = height - 35;
     let delete = form.add(
         Button::new("Delete")
-            .accessible_name("Delete it anyway")
+            .with_accessible_name("Delete it anyway")
             .bounds(width - 12 - 82 - 8 - 76, button_y, 82, 23)
             .on_click(Msg::Gui(GuiMsg::DeletePromptClosed(ModalResult::Ok))),
     );

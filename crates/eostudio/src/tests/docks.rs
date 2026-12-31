@@ -114,7 +114,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     };
     assert_eq!(group_of(palette_id), group_of(entity_id));
     assert_eq!(group_of(entity_id), group_of(properties_id));
-    assert_eq!(h.ui()[host].panel_title(palette_id), Some("Ground"));
+    assert_eq!(h.ui()[host].panel_caption(palette_id), Some("Ground"));
     assert_eq!(h.ui()[host].is_panel_active(palette_id), Some(true));
     save_app_screenshot(&mut h, "fb2-docks-right-tabs.png");
 
@@ -153,7 +153,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         "selecting a layer activates the layer palette/properties tab"
     );
     assert_eq!(
-        h.ui()[host].panel_title(palette_id),
+        h.ui()[host].panel_caption(palette_id),
         Some(entity_label.as_str()),
         "the tab title follows the selected layer"
     );
@@ -176,7 +176,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     }));
     h.paint();
     assert_eq!(h.ui()[host].is_panel_active(palette_id), Some(true));
-    assert_eq!(h.ui()[host].panel_title(palette_id), Some("Ground"));
+    assert_eq!(h.ui()[host].panel_caption(palette_id), Some("Ground"));
 
     // Eye Dropper activates the layer tab too.
     h.send(Msg::Map(MapMsg::Edit {
@@ -281,7 +281,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     );
     let git_list = h.app().git.widgets.list;
     assert_eq!(
-        h.ui()[git_list].columns()[0].get_width(),
+        h.ui()[git_list].columns()[0].width(),
         333,
         "Git column widths restored per project"
     );
@@ -303,7 +303,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         );
     }
     assert_eq!(
-        h.ui()[host].panel_title(palette_id),
+        h.ui()[host].panel_caption(palette_id),
         Some("Ground"),
         "layer tab title is restored dynamically"
     );
@@ -506,12 +506,12 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     let problems_list = h.app().problems_list;
     let find_list = h.app().find.widgets.list;
     assert_eq!(
-        h.ui()[problems_list].columns()[3].get_width(),
+        h.ui()[problems_list].columns()[3].width(),
         411,
         "Problems column widths restored"
     );
     assert_eq!(
-        h.ui()[find_list].columns()[0].get_width(),
+        h.ui()[find_list].columns()[0].width(),
         255,
         "Find column widths restored"
     );
@@ -807,7 +807,7 @@ fn expanded_item_keys(h: &mut Harness<App>, count: usize) -> Vec<Key> {
     h.send(Msg::Tree(TreeMsg::Expand(root)));
     h.paint();
     let tree = h.app().project_tree;
-    h.ui()[tree].select(Some(root));
+    h.ui()[tree].set_selected(Some(root));
     h.paint();
     let tree = h.app().project_tree;
     let children = h.ui()[tree]
@@ -1952,7 +1952,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
         .find(&format!("record:items:{}", keys[0].as_str()))
         .expect("clicked document tree node");
     assert!(
-        h.ui()[tree].selected_nodes().contains(&node),
+        h.ui()[tree].selected_rows().contains(&node),
         "Show in Project Tree selects the clicked tab's record"
     );
 
@@ -2129,9 +2129,9 @@ fn r12_schema_rebuild_keeps_tabs_order_active_pin_and_scroll_with_real_clicks() 
     select_doc_tab(&mut h, &d1, "Stats");
     h.paint();
     let scroll = w2_editor(&h, &d1).scroll;
-    h.ui()[scroll].scroll_to(Point::new(0, 40));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 40));
     h.paint();
-    let before_scroll = h.ui()[scroll].position();
+    let before_scroll = h.ui()[scroll].scroll_position();
     assert!(
         before_scroll.y > 0,
         "item Stats form is scrollable: {before_scroll:?}"
@@ -2197,7 +2197,7 @@ fn r12_schema_rebuild_keeps_tabs_order_active_pin_and_scroll_with_real_clicks() 
         "rebuilt form has the new schema field"
     );
     assert_eq!(
-        h.ui()[editor.scroll].position(),
+        h.ui()[editor.scroll].scroll_position(),
         before_scroll,
         "scroll position survives the schema rebuild"
     );
@@ -2220,7 +2220,7 @@ fn r12_schema_rebuild_keeps_tabs_order_active_pin_and_scroll_with_real_clicks() 
     );
     let editor = w2_editor(&h, &d1);
     assert_eq!(
-        h.ui()[editor.scroll].position(),
+        h.ui()[editor.scroll].scroll_position(),
         before_scroll,
         "scroll position returns with the tab"
     );

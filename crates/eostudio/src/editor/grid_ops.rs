@@ -121,7 +121,7 @@ fn focus_new_row(
     path: &FieldPath,
     row: usize,
 ) {
-    ui[grid].select(Some((row, 0)));
+    ui[grid].set_selected(Some((row, 0)));
     ui.focus(grid);
     app.refresh_after_selection(ui, doc);
     app.refresh_commands(ui);
@@ -934,7 +934,7 @@ pub(crate) fn show_grid_menu(
         row >= lo && row <= hi
     });
     if !inside {
-        ui[info.grid].select(Some((row, col)));
+        ui[info.grid].set_selected(Some((row, col)));
     }
     ui.focus(info.grid);
     app.refresh_after_selection(ui, &doc);
@@ -956,7 +956,7 @@ pub(crate) fn show_grid_menu(
     let mut menu = Menu::new()
         .item(
             MenuItem::new("&Pick\u{2026}")
-                .shortcut(Shortcut::new(BevelKey::F(2), Modifiers::NONE))
+                .with_shortcut(Shortcut::new(BevelKey::F(2), Modifiers::NONE))
                 .enabled(can_pick)
                 .on_click(Msg::Editor(EditorMsg::GridPick {
                     doc: doc.clone(),
@@ -967,7 +967,7 @@ pub(crate) fn show_grid_menu(
         )
         .item(
             MenuItem::new("&Open")
-                .shortcut(Shortcut::new(BevelKey::F(12), Modifiers::NONE))
+                .with_shortcut(Shortcut::new(BevelKey::F(12), Modifiers::NONE))
                 .enabled(can_pick)
                 .on_click(Msg::Editor(EditorMsg::GridOpen {
                     doc: doc.clone(),
@@ -978,7 +978,7 @@ pub(crate) fn show_grid_menu(
         )
         .item(
             MenuItem::new("&Duplicate")
-                .shortcut(Shortcut::command('d'))
+                .with_shortcut(Shortcut::command('d'))
                 .enabled(has_selection && !fixed)
                 .on_click(Msg::Editor(EditorMsg::DuplicateRow {
                     doc: doc.clone(),
@@ -987,7 +987,7 @@ pub(crate) fn show_grid_menu(
         )
         .item(
             MenuItem::new("&Insert")
-                .shortcut(Shortcut::new(BevelKey::Insert, Modifiers::NONE))
+                .with_shortcut(Shortcut::new(BevelKey::Insert, Modifiers::NONE))
                 .enabled(!fixed)
                 .on_click(Msg::Editor(EditorMsg::InsertRow {
                     doc: doc.clone(),
@@ -996,7 +996,7 @@ pub(crate) fn show_grid_menu(
         )
         .item(
             MenuItem::new("Move &Up")
-                .shortcut(Shortcut::new(BevelKey::Up, Modifiers::ALT))
+                .with_shortcut(Shortcut::new(BevelKey::Up, Modifiers::ALT))
                 .enabled(can_move_up)
                 .on_click(Msg::Editor(EditorMsg::MoveRow {
                     doc: doc.clone(),
@@ -1006,7 +1006,7 @@ pub(crate) fn show_grid_menu(
         )
         .item(
             MenuItem::new("Move &Down")
-                .shortcut(Shortcut::new(BevelKey::Down, Modifiers::ALT))
+                .with_shortcut(Shortcut::new(BevelKey::Down, Modifiers::ALT))
                 .enabled(can_move_down)
                 .on_click(Msg::Editor(EditorMsg::MoveRow {
                     doc: doc.clone(),
@@ -1017,25 +1017,25 @@ pub(crate) fn show_grid_menu(
         .separator()
         .item(
             MenuItem::new("Cu&t")
-                .shortcut(Shortcut::command('x'))
+                .with_shortcut(Shortcut::command('x'))
                 .enabled(has_selection && !fixed)
                 .on_click(Msg::Menu(crate::msg::MenuMsg::Cut)),
         )
         .item(
             MenuItem::new("&Copy")
-                .shortcut(Shortcut::command('c'))
+                .with_shortcut(Shortcut::command('c'))
                 .enabled(has_selection)
                 .on_click(Msg::Menu(crate::msg::MenuMsg::Copy)),
         )
         .item(
             MenuItem::new("&Paste")
-                .shortcut(Shortcut::command('v'))
+                .with_shortcut(Shortcut::command('v'))
                 .enabled(!ui.clipboard_text().is_empty())
                 .on_click(Msg::Menu(crate::msg::MenuMsg::Paste)),
         )
         .item(
             MenuItem::new("&Delete")
-                .shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
+                .with_shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
                 .enabled(has_selection && !fixed)
                 .on_click(Msg::Menu(crate::msg::MenuMsg::Delete)),
         );
@@ -2712,10 +2712,10 @@ fn show_paste_dialog(
                 ui.add(
                     scroll,
                     ComboBox::new()
-                        .accessible_name(format!("{} choice", group.column_label))
+                        .with_accessible_name(format!("{} choice", group.column_label))
                         .style(ComboStyle::DropDownList)
                         .items(items)
-                        .selected(0)
+                        .with_selected(0)
                         .bounds(combo_x, y, combo_width, 21)
                         .on_change(move |row| {
                             Msg::Editor(EditorMsg::GridPasteChoice {

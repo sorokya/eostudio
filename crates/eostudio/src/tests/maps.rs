@@ -343,16 +343,16 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
     h.pointer_move(click);
     h.paint();
     assert_eq!(
-        h.ui()[viewport].hint_text(),
+        h.ui()[viewport].hint(),
         "",
         "the map viewport shows no tooltip"
     );
     assert!(
         h.ui()[viewport]
-            .accessible_description_text()
+            .accessible_description()
             .is_some_and(|text| text.starts_with("Warp to ")),
         "the screen-reader description shows the destination map and tile: {:?}",
-        h.ui()[viewport].accessible_description_text()
+        h.ui()[viewport].accessible_description()
     );
     let status = {
         let mapdoc = h.app().documents[index].map.as_ref().unwrap();
@@ -1863,7 +1863,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         "hovering a spec tile shows its name in the status bar: {hint:?}"
     );
     assert_eq!(
-        h.ui()[palette_canvas].hint_text(),
+        h.ui()[palette_canvas].hint(),
         "",
         "the spec palette canvas shows no tooltip"
     );
