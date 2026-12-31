@@ -1198,6 +1198,7 @@ impl App {
         dialog.scan_token = None;
         dialog.scan_folder.clear();
         dialog.scan_files = 0;
+        let scanned = result.is_ok();
         match result {
             Ok(done) => {
                 for path in done.paths {
@@ -1242,6 +1243,9 @@ impl App {
             }
         }
         update_dialog(ui, &mut dialog);
+        if scanned {
+            focus_continue_if_enabled(ui, &dialog);
+        }
         self.import_dialog = Some(dialog);
     }
 
@@ -1418,9 +1422,6 @@ impl App {
                     bevel::FileDialogResult::Open { path, .. } => {
                         status::set_message(ui, self.status, "File chosen");
                         self.add_import_paths(ui, &[PathBuf::from(path)]);
-                        if let Some(dialog) = self.import_dialog.as_ref() {
-                            focus_continue_if_enabled(ui, dialog);
-                        }
                     }
                     bevel::FileDialogResult::Cancelled => {
                         status::set_message(ui, self.status, "File picker canceled");

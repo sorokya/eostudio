@@ -53,6 +53,40 @@ fn last_request(fake: &bevel::testing::FakePicker) -> PickerRequest {
         .expect("a picker request was recorded")
 }
 
+fn stop_waiting_button(h: &mut Harness<App>) -> Option<Handle<Button<Msg>>> {
+    h.widgets::<Button<Msg>>().into_iter().find(|button| {
+        h.widget_rect(*button).is_some()
+            && h.ui()[*button].caption().replace('&', "") == "Stop Waiting"
+    })
+}
+
+fn advance(h: &mut Harness<App>, millis: u64) {
+    h.set_elapsed(Duration::from_millis(millis));
+    h.fire_due_timers();
+    h.paint();
+}
+
+fn wait_for_import_scan(h: &mut Harness<App>) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        h.paint();
+        let scanning = h
+            .app()
+            .import_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.scanning());
+        if !scanning {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "import scan timed out"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    h.paint();
+}
+
 fn late_cancel(h: &mut Harness<App>, fake: &bevel::testing::FakePicker, clock: &mut Duration) {
     *clock += Duration::from_secs(1);
     h.set_elapsed(*clock);
@@ -771,6 +805,7 @@ fn import_browse_focuses_import_when_it_is_enabled() {
         &fake,
         PickerOutcome::Picked(server.join("pub/dat001.eif")),
     );
+    wait_for_import_scan(&mut h);
     let import = button_in(&mut h, form, "Import").expect("Import button");
     assert!(!h.ui()[import].is_enabled(), "new project needs a folder");
     assert!(!h.has_focus(import), "disabled Import is not focused");
@@ -786,6 +821,19 @@ fn import_browse_focuses_import_when_it_is_enabled() {
     assert!(
         h.has_focus(import),
         "Import focuses Import after Browse chooses the project folder"
+    );
+
+    // Add Folder runs the background scan; Import takes the focus when the scan finishes.
+    let add_folder = button_in(&mut h, form, "Add Folder\u{2026}").expect("Add Folder button");
+    h.focus_widget(add_folder);
+    h.click_widget(add_folder);
+    answer(&mut h, &fake, PickerOutcome::Picked(server.join("pub")));
+    wait_for_import_scan(&mut h);
+    let import = button_in(&mut h, form, "Import").expect("Import button");
+    assert!(h.ui()[import].is_enabled());
+    assert!(
+        h.has_focus(import),
+        "Import takes the focus when the Add Folder scan finishes"
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
@@ -884,4 +932,295 @@ fn closing_a_waiting_form_abandons_the_picker_and_ignores_its_late_answer() {
     );
     assert!(h.app().new_project_dialog.is_none());
     assert!(h.app().open.is_none(), "late answer creates nothing");
+}
+
+#[test]
+fn picker_watchdog_shows_file_box_after_focus_and_answer_closes_it() {
+    let (mut h, temp, _hooks) = start_app("r12-native-watch-file");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    let form = open_project_dialog(&mut h);
+    h.send(Msg::Project(ProjectMsg::OpenDialogPath(
+        "before-watch".to_owned(),
+    )));
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.pending(), 1);
+
+    // No focus change yet: no box even after the delay.
+    advance(&mut h, 1000);
+    assert!(
+        stop_waiting_button(&mut h).is_none(),
+        "no box without focus change"
+    );
+
+    // Focus returns to the waiting form: the box appears 400 ms later, once.
+    h.form_focus_returned(form);
+    advance(&mut h, 1399);
+    assert!(stop_waiting_button(&mut h).is_none(), "box waits 400 ms");
+    advance(&mut h, 1400);
+    let button = stop_waiting_button(&mut h).expect("watchdog box appears");
+    let box_form = h.ui().form_of(button).expect("box form");
+    assert_eq!(h.ui().form_caption(box_form), Some("Open Project"));
+    assert!(
+        h.widgets::<Label>().into_iter().any(|label| {
+            h.widget_rect(label).is_some()
+                && h.ui()[label].caption()
+                    == "The file window is still open. It may be behind this window."
+        }),
+        "file picker wording"
+    );
+    h.form_focus_returned(form);
+    advance(&mut h, 1000);
+    assert_eq!(
+        h.widgets::<Button<Msg>>()
+            .into_iter()
+            .filter(|button| {
+                h.widget_rect(*button).is_some()
+                    && h.ui()[*button].caption().replace('&', "") == "Stop Waiting"
+            })
+            .count(),
+        1,
+        "never more than one box"
+    );
+
+    // The answer closes the box and still counts.
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(temp.path.join("answered/eostudio.toml")),
+    );
+    assert!(
+        stop_waiting_button(&mut h).is_none(),
+        "answer closes the box"
+    );
+    assert_eq!(
+        h.app().open_dialog_path,
+        temp.path.join("answered").to_string_lossy()
+    );
+}
+
+#[test]
+fn picker_watchdog_no_box_when_answer_arrives_at_once() {
+    let (mut h, temp, _hooks) = start_app("r12-native-watch-fast");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    let form = open_project_dialog(&mut h);
+    click_in(&mut h, form, "Browse\u{2026}");
+    h.form_focus_returned(form);
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(temp.path.join("instant/eostudio.toml")),
+    );
+    advance(&mut h, 1000);
+    assert!(
+        stop_waiting_button(&mut h).is_none(),
+        "an answer right after focus never shows the box"
+    );
+    assert_eq!(
+        h.app().open_dialog_path,
+        temp.path.join("instant").to_string_lossy()
+    );
+}
+
+#[test]
+fn picker_watchdog_stop_waiting_abandons_picker_and_late_answer_is_ignored() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-watch-stop");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::ImportProject));
+    settle(&mut h);
+    let (form, add_folder) = {
+        let dialog = h.app().import_dialog.as_ref().expect("Import dialog");
+        (dialog.form, dialog.add_folder)
+    };
+    let main = h.app().form;
+    h.click_widget(add_folder);
+    assert_eq!(fake.pending(), 1);
+
+    // Focus returning to the blocked main window watches the Import form waiting for a
+    // folder picker.
+    h.form_focus_returned(main);
+    advance(&mut h, 400);
+    let button = stop_waiting_button(&mut h).expect("folder watchdog box");
+    let box_form = h.ui().form_of(button).expect("box form");
+    assert_eq!(h.ui().form_parent(box_form), Some(form));
+    assert_eq!(h.ui().form_caption(box_form), Some("Choose Folder"));
+    assert!(
+        h.widgets::<Label>().into_iter().any(|label| {
+            h.widget_rect(label).is_some()
+                && h.ui()[label].caption()
+                    == "The folder window is still open. It may be behind this window."
+        }),
+        "folder picker wording"
+    );
+
+    h.click_widget(button);
+    settle(&mut h);
+    assert!(stop_waiting_button(&mut h).is_none(), "box closed");
+    assert!(h.app().import_dialog.is_some(), "form still open");
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(crate::shell::status::MESSAGE),
+        Some("Folder picker canceled")
+    );
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(PathBuf::from("late-folder")),
+    );
+    assert!(h.app().import_dialog.is_some());
+    assert_eq!(
+        h.ui()[status].text(crate::shell::status::MESSAGE),
+        Some("Folder picker canceled"),
+        "late answer ignored"
+    );
+
+    // The form works again.
+    let add_folder = h.app().import_dialog.as_ref().unwrap().add_folder;
+    h.click_widget(add_folder);
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[test]
+fn picker_watchdog_box_closes_with_form_and_closing_it_abandons_picker() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-watch-close");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    settle(&mut h);
+    let form = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project dialog")
+        .form;
+    let browse = button_in(&mut h, form, "Browse\u{2026}").expect("Browse button");
+    h.click_widget(browse);
+    h.form_focus_returned(form);
+    advance(&mut h, 400);
+    assert!(stop_waiting_button(&mut h).is_some());
+
+    // Closing the waiting form closes its box and abandons the picker.
+    h.ui().close(form);
+    h.paint();
+    assert!(
+        stop_waiting_button(&mut h).is_none(),
+        "box closes with its form"
+    );
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(PathBuf::from("late-project")),
+    );
+    assert!(h.app().open.is_none(), "late answer creates nothing");
+
+    // Also: closing the box itself (Esc) abandons the picker like Esc in the form.
+    let (mut h, _temp, _hooks) = start_app("r12-native-watch-box-close");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    settle(&mut h);
+    let form = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project dialog")
+        .form;
+    let browse = button_in(&mut h, form, "Browse\u{2026}").expect("Browse button");
+    h.click_widget(browse);
+    h.form_focus_returned(form);
+    advance(&mut h, 400);
+    assert!(stop_waiting_button(&mut h).is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(stop_waiting_button(&mut h).is_none(), "Esc closes the box");
+    assert!(h.app().new_project_dialog.is_some(), "form stays usable");
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(PathBuf::from("late-project")),
+    );
+    assert!(h.app().open.is_none());
+}
+
+#[test]
+fn picker_watchdog_texts_can_be_translated_through_strings() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-watch-strings");
+    h.use_virtual_clock();
+    let mut strings = h.ui().strings().clone();
+    strings.file_dialog.picker_still_open_folder = "Fenêtre dossier encore ouverte.".into();
+    strings.file_dialog.picker_stop_waiting = "Arrêter".into();
+    h.ui().set_strings(strings);
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    settle(&mut h);
+    let form = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project dialog")
+        .form;
+    let browse = button_in(&mut h, form, "Browse\u{2026}").expect("Browse button");
+    h.click_widget(browse);
+    h.form_focus_returned(form);
+    advance(&mut h, 400);
+    let stop = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| {
+            h.widget_rect(*button).is_some()
+                && h.ui()[*button].caption().replace('&', "") == "Arrêter"
+        })
+        .expect("translated stop button");
+    assert!(
+        h.widgets::<Label>().into_iter().any(|label| {
+            h.widget_rect(label).is_some()
+                && h.ui()[label].caption() == "Fenêtre dossier encore ouverte."
+        }),
+        "translated folder message"
+    );
+    h.click_widget(stop);
+    settle(&mut h);
+    assert!(h.app().new_project_dialog.is_some(), "form works again");
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
+}
+
+#[test]
+fn picker_watchdog_pending_drops_on_focus_loss_and_shown_box_stays() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-watch-focus-lost");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    settle(&mut h);
+    let form = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project dialog")
+        .form;
+    let browse = button_in(&mut h, form, "Browse\u{2026}").expect("Browse button");
+    h.click_widget(browse);
+    h.form_focus_returned(form);
+    h.form_focus_lost(form);
+    advance(&mut h, 1000);
+    assert!(
+        stop_waiting_button(&mut h).is_none(),
+        "a pending watchdog drops when the focus leaves again"
+    );
+
+    h.form_focus_returned(form);
+    advance(&mut h, 1400);
+    assert!(stop_waiting_button(&mut h).is_some());
+    h.form_focus_lost(form);
+    advance(&mut h, 2000);
+    assert!(
+        stop_waiting_button(&mut h).is_some(),
+        "a shown box stays when the focus moves away"
+    );
+    let stop = stop_waiting_button(&mut h).expect("Stop Waiting button");
+    h.click_widget(stop);
+    settle(&mut h);
+    assert!(h.app().new_project_dialog.is_some());
+    answer(&mut h, &fake, PickerOutcome::Cancelled);
 }

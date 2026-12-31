@@ -158,9 +158,6 @@ impl App {
             }
             FolderTarget::ImportFolder => {
                 self.add_import_paths(ui, &[PathBuf::from(path)]);
-                if let Some(dialog) = self.import_dialog.as_ref() {
-                    crate::dialogs::import::focus_continue_if_enabled(ui, dialog);
-                }
             }
             FolderTarget::ImportProjectFolder => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
