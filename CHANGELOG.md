@@ -13,6 +13,7 @@ You can now change everything about your server's data in the schema editor, inc
 - **Arenas:** see waiting tiles and arena tiles on the map and move them with the mouse. Import and build arenas for the original server, EOSERV and REOSERV.
 - **REOSERV:** a new build target with the folders REOSERV expects.
 - **File pickers:** opening, saving and choosing folders uses the picker of your system.
+- **Import** looks through folders in the background, and you can cancel it. If you choose a folder that is far too big, it says so.
 - **Command line:** every command has `--help`, wrong folders are explained, and capital letters in file names don't matter.
 
 ### Security
@@ -24,6 +25,8 @@ You can now change everything about your server's data in the schema editor, inc
 
 - Importing into an existing project with **Replace** could give maps, items and NPCs with equal names each other's contents. Records are now matched by their number.
 - After adding a field to items, NPCs, spells or classes of an imported project, the project could no longer be built. Projects that already have this problem build again.
+- On Linux with Wayland, a dialog could disappear behind the main window, and the program seemed frozen. Dialogs now stay in front.
+- New Project suggests your Documents folder.
 - Frame names and previews of equipment, NPCs and effects now match the game, and frames the game never draws are marked.
 - Tooltips and previews in lists appear next to the mouse pointer.
 - Lines of other panels no longer cross the project tree when it slides out.
