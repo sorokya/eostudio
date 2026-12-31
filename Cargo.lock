@@ -133,6 +133,7 @@ name = "bevel"
 version = "0.0.1"
 dependencies = [
  "arboard",
+ "bevel-fonts",
  "bytemuck",
  "js-sys",
  "libc",
@@ -152,6 +153,10 @@ dependencies = [
  "winit",
  "x11rb 0.14.0",
 ]
+
+[[package]]
+name = "bevel-fonts"
+version = "0.0.1"
 
 [[package]]
 name = "bit-set"
@@ -687,6 +692,7 @@ name = "eostudio"
 version = "0.2.0"
 dependencies = [
  "bevel",
+ "bevel-fonts",
  "eostudio-core",
  "eostudio-egf",
  "eostudio-formats",
@@ -708,6 +714,7 @@ name = "eostudio-cli"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "bevel-fonts",
  "eostudio-core",
  "eostudio-egf",
  "eostudio-formats",
@@ -780,6 +787,7 @@ name = "eostudio-render"
 version = "0.2.0"
 dependencies = [
  "bevel",
+ "bevel-fonts",
  "eostudio-core",
  "eostudio-egf",
  "eostudio-formats",

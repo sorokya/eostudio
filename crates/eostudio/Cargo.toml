@@ -20,7 +20,8 @@ dist = true
 include = ["share"]
 
 [dependencies]
-bevel = { workspace = true, features = ["theme-xp", "theme-vista", "native-dialogs"] }
+bevel = { workspace = true, features = ["theme-classic", "theme-xp", "theme-vista", "native-dialogs"] }
+bevel-fonts = { workspace = true, features = ["xp-sans", "vista-sans", "ui-sans", "caption-sans", "arial-metric", "mono"] }
 eostudio-core = { path = "../eostudio-core" }
 indexmap = { workspace = true }
 eostudio-egf = { path = "../eostudio-egf" }

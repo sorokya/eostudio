@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn bevel's pixel UI font into web fonts: every pixel becomes a square outline.
 
-usage: python3 -I site/tools/webfont.py ../bevel/assets/fonts/bevel-xp-sans.bvf site/fonts
+usage: python3 -I site/tools/webfont.py ../bevel/crates/bevel-fonts/fonts/bevel-xp-sans.bvf site/fonts
 
 Reads the .bvf format of bevel/crates/bevel/src/text/font.rs and writes one TrueType file per
 strike (ui-11.ttf, ui-11-bold.ttf, ui-22.ttf, ui-22-bold.ttf). Set at exactly 11 or 22 CSS
