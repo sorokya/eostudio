@@ -342,9 +342,22 @@ pub(super) struct TestHooks;
 
 impl TestHooks {
     pub(super) fn set(config_dir: Option<PathBuf>, startup_path: Option<PathBuf>) -> Self {
+        // Keep the default New Project folder inside the test's temporary directory rather
+        // than the real user's Documents or home folder.
+        let test_home = config_dir
+            .as_ref()
+            .and_then(|config| config.parent())
+            .map(|temp| temp.join("home"));
+        settings::set_home_folder_for_test(test_home);
         settings::set_config_dir_for_test(config_dir);
         set_startup_path_for_test(startup_path);
         Self
+    }
+
+    /// Injects the home folder that the New Project dialog uses when no default project
+    /// folder is configured.
+    pub(super) fn home_folder(&self, home: PathBuf) {
+        settings::set_home_folder_for_test(Some(home));
     }
 }
 
@@ -352,6 +365,7 @@ impl Drop for TestHooks {
     fn drop(&mut self) {
         settings::set_config_dir_for_test(None);
         set_startup_path_for_test(None);
+        settings::set_home_folder_for_test(None);
         crate::watch::set_watching_off_for_test(false);
     }
 }

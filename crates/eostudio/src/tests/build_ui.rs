@@ -2761,13 +2761,10 @@ fn w3_new_project_uses_game_version_and_plain_git_caption() {
         h.ui()[git_check].caption().replace('&', ""),
         "Track Changes with Git"
     );
-    assert!(
-        h.ui()[git_check]
-            .hint_text()
-            .contains("ID-lock merge driver")
-            && h.ui()[git_check].hint_text().contains("ids.lock.toml"),
-        "the merge-driver detail stays in the tooltip: {}",
-        h.ui()[git_check].hint_text()
+    assert_eq!(
+        h.ui()[git_check].hint_text(),
+        "Creates a Git repository, so you can see and undo changes.",
+        "the Git tooltip is one plain line"
     );
     assert_eq!(h.ui()[preset_combo].text(), "EO 0.3.x (default)");
     assert!(
@@ -3543,4 +3540,54 @@ fn r5_import_rechecks_edits_made_while_saving() {
         h.app().import_dialog.is_none(),
         "the import continues after Don't Save without asking again"
     );
+}
+
+#[test]
+fn new_project_defaults_to_documents_or_home_without_a_configured_folder() {
+    let temp = TempDir::new("new-project-default-folder");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let home = temp.path.join("home");
+    fs::create_dir_all(&home).expect("create injected home");
+    let hooks = TestHooks::set(Some(config), None);
+    hooks.home_folder(home.clone());
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+
+    // No Documents folder: the home folder is the parent.
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    h.paint();
+    let dialog = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project opens");
+    let folder_edit = dialog.folder_edit;
+    assert_eq!(
+        h.ui()[folder_edit].text(),
+        home.join("New Project").to_string_lossy(),
+        "without Documents, New Project starts in the home folder"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    h.paint();
+    assert!(h.app().new_project_dialog.is_none());
+
+    // A Documents folder wins over the home folder.
+    let documents = home.join("Documents");
+    fs::create_dir_all(&documents).expect("create Documents");
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    h.paint();
+    let dialog = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project opens");
+    let folder_edit = dialog.folder_edit;
+    assert_eq!(
+        h.ui()[folder_edit].text(),
+        documents.join("New Project").to_string_lossy(),
+        "with Documents present, New Project uses it"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    h.paint();
 }

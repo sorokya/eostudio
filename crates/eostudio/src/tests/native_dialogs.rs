@@ -791,3 +791,97 @@ fn import_browse_focuses_import_when_it_is_enabled() {
     settle(&mut h);
     assert!(h.app().import_dialog.is_none());
 }
+
+#[test]
+fn waiting_picker_escape_click_and_second_picker_keep_the_form_usable() {
+    let (mut h, temp, _hooks) = start_app("r12-native-wait-escape");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    let form = open_project_dialog(&mut h);
+    h.send(Msg::Project(ProjectMsg::OpenDialogPath(
+        "before-picker".to_owned(),
+    )));
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.pending(), 1);
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(crate::shell::status::MESSAGE),
+        Some(crate::dialogs::WAITING_FOR_PICKER),
+        "the waiting message is shown in the status bar"
+    );
+
+    // Clicking the waiting form does nothing (OK does not close it, Browse does not open
+    // a second picker).
+    click_in(&mut h, form, "OK");
+    assert!(h.app().open_dialog, "OK is ignored while waiting");
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.requests().len(), 1, "no second picker while waiting");
+
+    // Esc abandons the picker, returns the form to normal input and ignores its later answer.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().open_dialog, "Esc cancels the picker, not the form");
+    assert!(h.app().open_file_dialog.is_none());
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(temp.path.join("late/eostudio.toml")),
+    );
+    assert_eq!(
+        h.app().open_dialog_path,
+        "before-picker",
+        "the abandoned picker's late answer is ignored"
+    );
+
+    // The form works again: Browse opens a fresh picker whose answer is accepted.
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.requests().len(), 2);
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(temp.path.join("fresh/eostudio.toml")),
+    );
+    assert_eq!(
+        h.app().open_dialog_path,
+        temp.path.join("fresh").to_string_lossy(),
+        "the new picker updates the form"
+    );
+}
+
+#[test]
+fn closing_a_waiting_form_abandons_the_picker_and_ignores_its_late_answer() {
+    let (mut h, _temp, _hooks) = start_app("r12-native-wait-close");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    settle(&mut h);
+    let form = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project dialog")
+        .form;
+    click_in(&mut h, form, "Browse\u{2026}");
+    assert_eq!(fake.pending(), 1);
+
+    // Alt+F4 closes the waiting form instead of being blocked by the picker.
+    h.press_key(
+        InputKey::F(4),
+        Modifiers {
+            alt: true,
+            ..Modifiers::NONE
+        },
+    );
+    settle(&mut h);
+    assert!(
+        h.app().new_project_dialog.is_none(),
+        "closing the waiting form works"
+    );
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(PathBuf::from("late-project")),
+    );
+    assert!(h.app().new_project_dialog.is_none());
+    assert!(h.app().open.is_none(), "late answer creates nothing");
+}

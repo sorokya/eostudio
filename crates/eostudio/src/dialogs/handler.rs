@@ -132,7 +132,7 @@ impl App {
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default()
         } else {
-            std::env::current_dir()
+            crate::settings::default_project_parent()
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default()
         };

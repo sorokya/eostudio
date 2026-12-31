@@ -2679,6 +2679,7 @@ impl App {
             ProjectMsg::OpenFileDialogResult(result) => {
                 self.open_file_dialog = None;
                 if let bevel::FileDialogResult::Open { path, .. } = result {
+                    status::set_message(ui, self.status, "File chosen");
                     let root = dialogs::project_root_from_path(PathBuf::from(path));
                     let text = root.to_string_lossy().into_owned();
                     self.open_dialog_path = text.clone();
@@ -2694,6 +2695,8 @@ impl App {
                     {
                         ui.focus(ok);
                     }
+                } else if matches!(result, bevel::FileDialogResult::Cancelled) {
+                    status::set_message(ui, self.status, "File picker canceled");
                 }
             }
             ProjectMsg::Loaded {
@@ -3027,7 +3030,11 @@ impl App {
         }
         let owner = self.open_dialog_form.unwrap_or(self.form);
         let initial = self.open_dialog_path.clone();
-        self.open_file_dialog = Some(dialogs::show_browse_project_dialog(ui, owner, &initial));
+        let dialog = dialogs::show_browse_project_dialog(ui, owner, &initial);
+        if dialog.is_native() {
+            status::set_message(ui, self.status, dialogs::WAITING_FOR_PICKER);
+        }
+        self.open_file_dialog = Some(dialog);
     }
 
     fn select_recent_dialog_path(&mut self, ui: &mut Ui<Msg>, index: usize) -> Option<String> {

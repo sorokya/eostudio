@@ -95,9 +95,7 @@ pub fn show_new_project_dialog(
     );
     let git_check = form.add(
         CheckBox::new("Track Changes with Git")
-            .hint(
-                "Creates a Git repository and configures the ID-lock merge driver so ids.lock.toml merges cleanly.",
-            )
+            .hint("Creates a Git repository, so you can see and undo changes.")
             .checked(true)
             .bounds(90, 144, 520, 17)
             .on_change(|checked| Msg::Work(WorkMsg::NewProjectGitInit(checked))),

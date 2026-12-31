@@ -831,10 +831,35 @@ fn config_dir() -> Option<PathBuf> {
     }
 }
 
+/// The user's home folder, read from the same environment as [`config_dir`].
+pub(crate) fn home_folder() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME_FOLDER.with(|home| home.borrow().clone()) {
+        return Some(home);
+    }
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("HOME").filter(|value| !value.is_empty()));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
+    home.map(PathBuf::from)
+}
+
+/// The folder where a new or imported project starts when no default or open project
+/// folder is available: the user's Documents folder if it exists, else the home folder.
+pub(crate) fn default_project_parent() -> Option<PathBuf> {
+    let home = home_folder()?;
+    let documents = home.join("Documents");
+    Some(if documents.is_dir() { documents } else { home })
+}
+
 #[cfg(test)]
 thread_local! {
     /// Per-thread override so app tests in parallel isolate their settings files.
     static TEST_CONFIG_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// Per-thread injected home folder for tests that open the New Project dialog.
+    static TEST_HOME_FOLDER: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -846,4 +871,10 @@ fn test_config_dir() -> Option<PathBuf> {
 #[cfg(test)]
 pub(crate) fn set_config_dir_for_test(dir: Option<PathBuf>) {
     TEST_CONFIG_DIR.with(|slot| *slot.borrow_mut() = dir);
+}
+
+/// Replaces the home folder used by [`default_project_parent`] in tests.
+#[cfg(test)]
+pub(crate) fn set_home_folder_for_test(home: Option<PathBuf>) {
+    TEST_HOME_FOLDER.with(|slot| *slot.borrow_mut() = home);
 }

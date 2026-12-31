@@ -1161,6 +1161,9 @@ impl App {
                 .map(|path| path.to_string_lossy().into_owned())
         };
         let file_dialog = show_import_files_dialog(ui, owner, initial_dir.as_deref());
+        if file_dialog.is_native() {
+            status::set_message(ui, self.status, crate::dialogs::WAITING_FOR_PICKER);
+        }
         self.import_file_dialog = Some(file_dialog);
     }
 
@@ -1303,11 +1306,19 @@ impl App {
             }
             WorkMsg::ImportFileDialogResult(result) => {
                 let _ = self.import_file_dialog.take();
-                if let bevel::FileDialogResult::Open { path, .. } = result {
-                    self.add_import_paths(ui, &[PathBuf::from(path)]);
-                    if let Some(dialog) = self.import_dialog.as_ref() {
-                        focus_continue_if_enabled(ui, dialog);
+                match result {
+                    bevel::FileDialogResult::Open { path, .. } => {
+                        status::set_message(ui, self.status, "File chosen");
+                        self.add_import_paths(ui, &[PathBuf::from(path)]);
+                        if let Some(dialog) = self.import_dialog.as_ref() {
+                            focus_continue_if_enabled(ui, dialog);
+                        }
                     }
+                    bevel::FileDialogResult::Cancelled => {
+                        status::set_message(ui, self.status, "File picker canceled");
+                    }
+                    bevel::FileDialogResult::Save { .. }
+                    | bevel::FileDialogResult::Failed { .. } => {}
                 }
             }
             WorkMsg::ImportProjectFolder(text) => {
