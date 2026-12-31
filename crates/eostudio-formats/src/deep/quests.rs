@@ -20,6 +20,10 @@ pub fn classify_path(path: &str) -> Option<u32> {
     shared::classify_deep_path(path)
 }
 
+pub(crate) fn classify_path_lower(lower: &str) -> Option<u32> {
+    shared::classify_deep_path_lower(lower)
+}
+
 pub(crate) fn import(
     entries: &[(String, u32, Vec<u8>)],
     project: &mut Project,

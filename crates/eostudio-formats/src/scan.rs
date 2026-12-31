@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use eostudio_core::project::{FileMetadata, Fs, LinkStatus, Project};
+use eostudio_core::schema::{BuildKind, FileMap, presets};
 
 use crate::{client, deep, eoserv, reoserv, vanilla};
 
@@ -18,29 +19,137 @@ pub const TOO_MANY_FILES_MESSAGE: &str =
 /// Largest file any reader accepts (the EGF reader caps files at 64 MiB).
 pub const MAX_IMPORT_FILE_BYTES: u64 = eostudio_egf::MAX_EGF_FILE_SIZE as u64;
 
-/// Whether any reader of EO Studio tries to parse `path` (forward-slash
-/// relative path). `setup.ini` is handled separately as a known skipped file.
-pub fn recognizes_data(path: &str, project: Option<&Project>) -> bool {
-    let candidates = path_candidates(path);
-    candidates.into_iter().any(|candidate| {
-        let candidate = candidate.as_str();
-        match project {
-            Some(project) => {
-                vanilla::recognizes_data_in(project, candidate)
-                    || client::recognizes_data_in(project, candidate)
-                    || eoserv::recognizes_data_in(project, candidate)
-                    || deep::recognizes_data_in(project, candidate)
-                    || reoserv::recognizes_data_in(project, candidate)
-            }
-            None => {
-                vanilla::recognizes_data(candidate)
-                    || client::recognizes_data(candidate)
-                    || eoserv::recognizes_data(candidate)
-                    || deep::recognizes_data(candidate)
-                    || reoserv::recognizes_data(candidate)
+/// Bit flags returned by [`Recognizer::format_bits`].
+pub const FORMAT_VANILLA: u8 = 1 << 0;
+pub const FORMAT_CLIENT: u8 = 1 << 1;
+pub const FORMAT_EOSERV: u8 = 1 << 2;
+pub const FORMAT_DEEP: u8 = 1 << 3;
+pub const FORMAT_REOSERV: u8 = 1 << 4;
+
+/// Path-only format recognition with the schema file maps built once.
+///
+/// Build one from the open project (or `None` for the built-in preset) and
+/// reuse it for every path in a scan; building the maps per path is slow.
+pub struct Recognizer {
+    file_map: FileMap,
+    /// Folder prefixes of the file map's entries, for a quick reject before
+    /// matching every entry.
+    map_dirs: Vec<String>,
+}
+
+impl Recognizer {
+    pub fn new(project: Option<&Project>) -> Self {
+        let file_map = match project {
+            Some(project) => FileMap::for_project(project),
+            None => FileMap::for_preset(presets::DEFAULT_PRESET),
+        };
+        let mut map_dirs: Vec<String> = file_map
+            .entries()
+            .iter()
+            .map(|entry| {
+                let file = entry.file.replace('\\', "/").to_ascii_lowercase();
+                file.rsplit_once('/')
+                    .map(|(dir, _)| dir.to_owned())
+                    .unwrap_or_default()
+            })
+            .collect();
+        map_dirs.sort();
+        map_dirs.dedup();
+        Self { file_map, map_dirs }
+    }
+
+    /// The underlying schema file map, shared with detection.
+    pub fn file_map(&self) -> &FileMap {
+        &self.file_map
+    }
+
+    fn map_build_mask_lower(&self, lower: &str) -> u8 {
+        let dir = lower.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+        if !self.map_dirs.iter().any(|candidate| candidate == dir) {
+            return 0;
+        }
+        let mut mask = 0u8;
+        for entry in self.file_map.entries() {
+            if entry.matches_path_lower(lower).is_some() {
+                for build in &entry.builds {
+                    mask |= match build {
+                        BuildKind::Server => 1 << 0,
+                        BuildKind::Client => 1 << 1,
+                        BuildKind::Eoserv => 1 << 2,
+                        BuildKind::Deep => 1 << 3,
+                        BuildKind::Reoserv => 1 << 4,
+                    };
+                }
             }
         }
-    })
+        mask
+    }
+
+    /// Bits of [`FORMAT_VANILLA`] ... [`FORMAT_REOSERV`] that recognize `path`.
+    /// The path is normalised and checked against the file map once.
+    pub fn format_bits(&self, path: &str) -> u8 {
+        let lower = crate::paths::lower_path(path);
+        let mask = self.map_build_mask_lower(&lower);
+        let root_mask = if lower.contains('/') {
+            0
+        } else {
+            self.map_build_mask_lower(&format!("pub/{lower}"))
+        };
+        let map_or_root = mask | root_mask;
+        let mut bits = 0u8;
+        if mask & (1 << 0) != 0 || vanilla::recognizes_path_only_lower(&lower) {
+            bits |= FORMAT_VANILLA;
+        }
+        if mask & (1 << 1) != 0 || client::recognizes_client_file_lower(&lower) {
+            bits |= FORMAT_CLIENT;
+        }
+        if map_or_root & (1 << 2) != 0 || eoserv::recognizes_path_only_lower(&lower) {
+            bits |= FORMAT_EOSERV;
+        }
+        if map_or_root & ((1 << 3) | (1 << 2)) != 0 || deep::recognizes_path_only_lower(&lower) {
+            bits |= FORMAT_DEEP;
+        }
+        if reoserv::recognizes_data_lower(&lower, |stripped| {
+            self.map_build_mask_lower(stripped) & (1 << 4) != 0
+        }) {
+            bits |= FORMAT_REOSERV;
+        }
+        bits
+    }
+
+    /// Whether `path` belongs to a Vanilla server data file.
+    pub fn vanilla(&self, path: &str) -> bool {
+        self.format_bits(path) & FORMAT_VANILLA != 0
+    }
+
+    /// Whether `path` belongs to a client data file.
+    pub fn client(&self, path: &str) -> bool {
+        self.format_bits(path) & FORMAT_CLIENT != 0
+    }
+
+    /// Whether `path` belongs to an EOSERV data file.
+    pub fn eoserv(&self, path: &str) -> bool {
+        self.format_bits(path) & FORMAT_EOSERV != 0
+    }
+
+    /// Whether `path` belongs to a Deep data file.
+    pub fn deep(&self, path: &str) -> bool {
+        self.format_bits(path) & FORMAT_DEEP != 0
+    }
+
+    /// Whether `path` belongs to a REOSERV data file.
+    pub fn reoserv(&self, path: &str) -> bool {
+        self.format_bits(path) & FORMAT_REOSERV != 0
+    }
+
+    /// Whether any reader of EO Studio tries to parse `path` (forward-slash
+    /// relative path, or a bare file name with a known data folder).
+    /// `setup.ini` is handled separately as a known skipped file.
+    pub fn recognizes(&self, path: &str) -> bool {
+        path_candidates(path)
+            .iter()
+            .any(|candidate| self.format_bits(candidate) != 0)
+    }
 }
 
 fn path_candidates(path: &str) -> Vec<String> {
@@ -227,7 +336,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
                 (self.progress)(&label, self.files_seen);
             }
         } else if metadata.is_file {
-            self.scan_file(root, root, &label, false, metadata, &label);
+            self.scan_file(root, root, &label, false, Some(metadata), &label);
             if !self.stopped() {
                 (self.progress)(&label, self.files_seen);
             }
@@ -266,7 +375,8 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
                 return;
             }
             let child = join_path(dir, &name);
-            if matches!(self.fs.link_status(root, &child), Ok(LinkStatus::Outside)) {
+            if entry.is_link && matches!(self.fs.link_status(root, &child), Ok(LinkStatus::Outside))
+            {
                 if self.options.report_outside_links {
                     self.result.errors.push(format!(
                         "{child} leads outside the chosen folder and was not read."
@@ -290,30 +400,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
                 }
                 continue;
             }
-            let metadata = match self.fs.file_metadata(&child) {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    self.result
-                        .errors
-                        .push(format!("Could not read {child}: {error}"));
-                    continue;
-                }
-            };
-            if metadata.is_dir {
-                if is_hidden_folder_name(&name) {
-                    continue;
-                }
-                self.scan_dir(root, &child, &relative, label);
-                if self.stopped() {
-                    return;
-                }
-            } else if metadata.is_file {
-                self.scan_file(&child, root, &relative, true, metadata, label);
-            } else {
-                self.result
-                    .errors
-                    .push(format!("{child} is not a file or folder."));
-            }
+            self.scan_file(&child, root, &relative, true, None, label);
         }
     }
 
@@ -323,7 +410,7 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
         origin: &str,
         relative: &str,
         in_folder: bool,
-        metadata: FileMetadata,
+        metadata: Option<FileMetadata>,
         label: &str,
     ) {
         if self.cancelled() {
@@ -331,29 +418,49 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
         }
         self.result.all_paths.push(relative.to_owned());
         self.files_seen = self.files_seen.saturating_add(1);
-        let file = ScannedFile {
+        let mut file = ScannedFile {
             path: path.to_owned(),
             origin: origin.to_owned(),
             relative: relative.to_owned(),
             in_folder,
-            modified_ms: metadata.modified_ms,
+            modified_ms: metadata.as_ref().and_then(|meta| meta.modified_ms),
         };
         if relative.split('/').any(|part| part.starts_with('.')) {
             self.result.not_imported.push(file);
             self.report_file(label);
             return;
         }
-        if self.options.client_skipped && is_known_skipped(relative) {
+        let known_skipped = self.options.client_skipped && is_known_skipped(relative);
+        if !known_skipped && !(self.recognizes)(relative) {
+            self.result.not_imported.push(file);
+            self.report_file(label);
+            return;
+        }
+        let metadata = match metadata {
+            Some(metadata) => metadata,
+            None => match self.fs.file_metadata(path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    self.result
+                        .errors
+                        .push(format!("Could not read {path}: {error}"));
+                    return;
+                }
+            },
+        };
+        if !metadata.is_file {
+            self.result
+                .errors
+                .push(format!("{path} is not a file or folder."));
+            return;
+        }
+        file.modified_ms = metadata.modified_ms;
+        if known_skipped {
             self.result.files.push(ScannedInput {
                 file,
                 bytes: Vec::new(),
                 known_skipped: true,
             });
-            self.report_file(label);
-            return;
-        }
-        if !(self.recognizes)(relative) {
-            self.result.not_imported.push(file);
             self.report_file(label);
             return;
         }
@@ -384,6 +491,20 @@ impl<F: Fn(&str) -> bool> Scanner<'_, F> {
             (self.progress)(label, self.files_seen);
         }
     }
+}
+
+/// The status line shown while looking through a large folder.
+pub fn scan_status_text(folder: &str, files: usize) -> String {
+    let noun = if files == 1 { "file" } else { "files" };
+    let digits = files.to_string();
+    let mut count = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            count.push(',');
+        }
+        count.push(ch);
+    }
+    format!("Looking through {folder}\u{2026} {count} {noun}")
 }
 
 fn is_hidden_folder_name(name: &str) -> bool {
@@ -427,12 +548,13 @@ mod tests {
             client_skipped: true,
             report_outside_links: false,
         };
+        let recognizer = Recognizer::new(None);
         scan_import_paths(
             fs,
             &["root".to_owned()],
             &options,
             cancel,
-            |path| recognizes_data(path, None),
+            |path| recognizer.recognizes(path),
             progress,
         )
     }
@@ -532,12 +654,13 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let mut progress = |_label: &str, _files: usize| {};
+        let recognizer = Recognizer::new(None);
         let scan = scan_import_paths(
             &fs,
             &[root.to_owned()],
             &options,
             &cancel,
-            |path| recognizes_data(path, None),
+            |path| recognizer.recognizes(path),
             &mut progress,
         );
         assert_eq!(scan.stop, None);
@@ -554,6 +677,188 @@ mod tests {
             fs.read_paths().is_empty(),
             "an over-limit file is not read: {:?}",
             fs.read_paths()
+        );
+    }
+
+    const PETS: &str = r#"
+table = "pets"
+label = "Pets"
+singular = "Pet"
+icon = "npcs"
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 32
+default = ""
+roles = ["name"]
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+
+[layouts.vanilla]
+file = "pub/dpt001.epf"
+split = 2
+builds = ["server", "client", "eoserv", "deep", "reoserv"]
+
+[layouts.vanilla.header]
+magic = "EPT"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+"#;
+
+    fn custom_project() -> Project {
+        let mut project = Project::from_preset("0.3.x", "Recognizer Test").expect("preset");
+        let mut known: Vec<String> = project.schemas.keys().cloned().collect();
+        known.push("pets".to_owned());
+        let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+        let schema = eostudio_core::schema::Schema::parse("schema/pets.toml", PETS, &known_refs)
+            .expect("pets schema");
+        project.set_schema("pets", schema, PETS.as_bytes().to_vec());
+        project
+    }
+
+    #[test]
+    fn recognizer_matches_every_format_with_and_without_a_custom_project() {
+        // (path, vanilla, client, eoserv, deep, reoserv)
+        let cases: &[(&str, [bool; 5])] = &[
+            ("pub/dat001.eif", [true, true, true, true, false]),
+            ("data/pub/dat001.eif", [false, false, false, false, true]),
+            ("pub/serv_shops.epf", [false, false, false, true, false]),
+            ("shops.ini", [false, false, true, false, false]),
+            ("gfx/gfx001.egf", [false, true, false, false, false]),
+            ("data/dat001.edf", [false, true, false, false, false]),
+            ("help/intro.ehf", [false, true, false, false, false]),
+            ("maps/00001.emf", [true, false, true, true, false]),
+            ("data/maps/00001.emf", [false, false, false, false, true]),
+            ("quests/00001.txt", [true, false, false, false, false]),
+            ("quests/00001.eqf", [false, false, true, true, false]),
+            ("data/quests/00001.eqf", [false, false, false, false, true]),
+            ("config/Arenas.ron", [false, false, false, false, true]),
+            ("Arenas.ron", [false, false, false, false, true]),
+            ("notes.txt", [false, false, false, false, false]),
+        ];
+        let built_in = Recognizer::new(None);
+        for (path, expected) in cases {
+            let actual = [
+                built_in.vanilla(path),
+                built_in.client(path),
+                built_in.eoserv(path),
+                built_in.deep(path),
+                built_in.reoserv(path),
+            ];
+            assert_eq!(actual, *expected, "built-in recognition for {path}");
+        }
+        // Bare names only get the folder prefixes in the combined `recognizes`.
+        assert!(!built_in.vanilla("dat001.eif"));
+        assert!(built_in.recognizes("dat001.eif"));
+        assert!(built_in.recognizes("gfx001.egf"));
+        assert!(built_in.recognizes("dat001.edf"));
+
+        let project = custom_project();
+        let custom = Recognizer::new(Some(&project));
+        for (path, expected) in cases {
+            let actual = [
+                custom.vanilla(path),
+                custom.client(path),
+                custom.eoserv(path),
+                custom.deep(path),
+                custom.reoserv(path),
+            ];
+            assert_eq!(
+                actual, *expected,
+                "built-in paths stay the same with a project open: {path}"
+            );
+        }
+        assert_eq!(
+            [
+                custom.vanilla("pub/dpt001.epf"),
+                custom.client("pub/dpt001.epf"),
+                custom.eoserv("pub/dpt001.epf"),
+                custom.deep("pub/dpt001.epf"),
+                custom.reoserv("pub/dpt001.epf"),
+            ],
+            [true, true, true, true, false],
+            "custom record type is recognized for the builds in its layout"
+        );
+        assert!(custom.reoserv("data/pub/dpt001.epf"));
+        assert!(custom.recognizes("pub/dpt001.epf"));
+        assert!(
+            !built_in.vanilla("pub/dpt001.epf")
+                && !built_in.client("pub/dpt001.epf")
+                && !built_in.eoserv("pub/dpt001.epf")
+                && !built_in.deep("pub/dpt001.epf"),
+            "the custom path is unknown without its project"
+        );
+    }
+
+    #[test]
+    fn scanning_fifty_thousand_names_stays_fast() {
+        let fs = MemoryFs::new();
+        let root = "root";
+        fs.create_dir_all(&format!("{root}/sub")).unwrap();
+        for index in 0..50_000 {
+            fs.write(&format!("{root}/sub/file{index:05}.tmp"), b"x")
+                .unwrap();
+        }
+        let options = ImportScanOptions {
+            max_entries: 60_000,
+            ..ImportScanOptions::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_label: &str, _files: usize| {};
+        let recognizer = Recognizer::new(None);
+        let start = std::time::Instant::now();
+        let scan = scan_import_paths(
+            &fs,
+            &[root.to_owned()],
+            &options,
+            &cancel,
+            |path| recognizer.recognizes(path),
+            &mut progress,
+        );
+        let elapsed = start.elapsed();
+        eprintln!("scan of 50,000 names took {elapsed:?}");
+        assert_eq!(scan.not_imported.len(), 50_000);
+        assert!(scan.files.is_empty());
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "scanning 50,000 names took {elapsed:?} in a debug build"
         );
     }
 }

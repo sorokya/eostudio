@@ -16,7 +16,10 @@ use super::DeepError;
 
 /// Classifies a Deep map path exactly as the EoPub loader does.
 pub fn classify_path(path: &str) -> Option<u32> {
-    let lower = crate::paths::lower_path(path);
+    classify_path_lower(&crate::paths::lower_path(path))
+}
+
+pub(crate) fn classify_path_lower(lower: &str) -> Option<u32> {
     let rest = lower.strip_prefix("maps/")?;
     if rest.contains('/') || !rest.ends_with(".emf") {
         return None;

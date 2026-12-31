@@ -348,34 +348,7 @@ struct ParsedClientFiles {
 
 const SETUP_INI_SKIP_REASON: &str = "per-user client configuration, not tracked";
 
-/// Whether `path` is a client pub file for an open project.
-fn client_pub_match(project: &Project, path: &str) -> Option<eostudio_core::schema::FileMatch> {
-    FileMap::for_project(project).classify_for_build(path, BuildKind::Client)
-}
-
-/// Whether `path` is one of the built-in client data files the importer reads.
-/// Prefer [`recognizes_data_in`] with the open project.
-pub fn recognizes_data(path: &str) -> bool {
-    let built_in = FileMap::for_preset(eostudio_core::schema::presets::DEFAULT_PRESET)
-        .classify_for_build(path, BuildKind::Client)
-        .is_some();
-    if built_in {
-        return true;
-    }
-    recognizes_client_file(path)
-}
-
-/// Whether `path` is a client data file of `project` (including custom
-/// record types whose layouts belong to the `client` build).
-pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
-    if client_pub_match(project, path).is_some() {
-        return true;
-    }
-    recognizes_client_file(path)
-}
-
-fn recognizes_client_file(path: &str) -> bool {
-    let lower = crate::paths::lower_path(path);
+pub(crate) fn recognizes_client_file_lower(lower: &str) -> bool {
     if let Some(rest) = lower.strip_prefix("gfx/") {
         let name = rest.rsplit('/').next().unwrap_or(rest);
         if name.ends_with(".egf") {

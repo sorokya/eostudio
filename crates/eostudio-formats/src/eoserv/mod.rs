@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value, ids_to_refs};
-use eostudio_core::schema::{Field, Schema};
+use eostudio_core::schema::{Field, FileMap, Schema};
 use thiserror::Error;
 
 use crate::codec::CodecError;
@@ -131,30 +131,10 @@ pub const EOSERV_INI_FILES: &[&str] = &[
     "arenas.ini",
 ];
 
-/// Whether `path` is one of the built-in EOSERV data files the importer
-/// reads. Prefer [`recognizes_data_in`] with the open project.
-pub fn recognizes_data(path: &str) -> bool {
-    if pubs::recognizes_data(path)
-        || maps::classify_etheos_path(path).is_some()
-        || quests::classify_eoserv_path(path).is_some()
-    {
-        return true;
-    }
-    let lower = crate::paths::lower_path(path);
-    !lower.contains('/') && EOSERV_INI_FILES.contains(&lower.as_str())
-}
-
-/// Whether `path` is an EOSERV data file of `project` (including custom
-/// record types whose layouts belong to the `eoserv` build).
-pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
-    if pubs::classify_path(project, path).is_some()
-        || maps::classify_etheos_path(path).is_some()
-        || quests::classify_eoserv_path(path).is_some()
-    {
-        return true;
-    }
-    let lower = crate::paths::lower_path(path);
-    !lower.contains('/') && EOSERV_INI_FILES.contains(&lower.as_str())
+pub(crate) fn recognizes_path_only_lower(lower: &str) -> bool {
+    maps::classify_etheos_path_lower(lower).is_some()
+        || quests::classify_eoserv_path_lower(lower).is_some()
+        || (!lower.contains('/') && EOSERV_INI_FILES.contains(&lower))
 }
 
 /// Parse a signed integer from an INI field, with a `file:line` error.
@@ -273,10 +253,11 @@ pub(crate) fn import_with_policy_mode(
         }
     };
 
+    let file_map = FileMap::for_project(project);
     for file in normalized {
         let original = file.path.clone();
         let lower = crate::paths::lower_path(&original);
-        if let Some(matched) = pubs::classify_path(project, &original) {
+        if let Some(matched) = pubs::classify_with_map(&file_map, &original) {
             let canonical = matched.entry.file.to_ascii_lowercase();
             claim_data(&mut seen_data, &canonical, &original)?;
             pub_files.push(file);

@@ -743,7 +743,7 @@ fn new_project(dir: &Path, preset: &str, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ImportFormat {
     Vanilla,
     Client,
@@ -822,64 +822,19 @@ impl ImportFormat {
         }
     }
 
-    fn recognizes(self, path: &str, project: Option<&Project>) -> bool {
+    fn bit(self) -> u8 {
         match self {
-            Self::Vanilla => match project {
-                Some(project) => vanilla::recognizes_data_in(project, path),
-                None => vanilla::recognizes_data(path),
-            },
-            Self::Client => match project {
-                Some(project) => client::recognizes_data_in(project, path),
-                None => client::recognizes_data(path),
-            },
-            Self::Eoserv => match project {
-                Some(project) => eoserv::recognizes_data_in(project, path),
-                None => eoserv::recognizes_data(path),
-            },
-            Self::Deep => match project {
-                Some(project) => deep::recognizes_data_in(project, path),
-                None => deep::recognizes_data(path),
-            },
-            Self::Reoserv => match project {
-                Some(project) => reoserv::recognizes_data_in(project, path),
-                None => reoserv::recognizes_data(path),
-            },
+            Self::Vanilla => eostudio_formats::scan::FORMAT_VANILLA,
+            Self::Client => eostudio_formats::scan::FORMAT_CLIENT,
+            Self::Eoserv => eostudio_formats::scan::FORMAT_EOSERV,
+            Self::Deep => eostudio_formats::scan::FORMAT_DEEP,
+            Self::Reoserv => eostudio_formats::scan::FORMAT_REOSERV,
         }
     }
-}
 
-fn recognized_count(format: ImportFormat, paths: &[String], project: Option<&Project>) -> usize {
-    paths
-        .iter()
-        .filter(|path| format.recognizes(path, project))
-        .count()
-}
-
-fn find_data_subfolder(
-    format: ImportFormat,
-    paths: &[String],
-    project: Option<&Project>,
-) -> Option<String> {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for path in paths {
-        let parts: Vec<&str> = path.split('/').collect();
-        for depth in 1..parts.len() {
-            let rest = parts[depth..].join("/");
-            if format.recognizes(&rest, project) {
-                *counts.entry(parts[..depth].join("/")).or_insert(0) += 1;
-            }
-        }
+    fn recognizes(self, path: &str, recognizer: &eostudio_formats::scan::Recognizer) -> bool {
+        recognizer.format_bits(path) & self.bit() != 0
     }
-    let mut candidates: Vec<(String, usize)> =
-        counts.into_iter().filter(|(_, count)| *count > 0).collect();
-    candidates.sort_by(|left, right| {
-        right
-            .1
-            .cmp(&left.1)
-            .then_with(|| left.0.split('/').count().cmp(&right.0.split('/').count()))
-            .then_with(|| left.0.cmp(&right.0))
-    });
-    candidates.into_iter().next().map(|(path, _)| path)
 }
 
 fn join_display(base: &Path, relative: &str) -> String {
@@ -888,47 +843,26 @@ fn join_display(base: &Path, relative: &str) -> String {
     text.strip_prefix("./").unwrap_or(&text).to_owned()
 }
 
-fn other_format_suggestion(
-    requested: ImportFormat,
-    paths: &[String],
-    project: Option<&Project>,
-) -> Option<(ImportFormat, Option<String>)> {
-    let mut best: Option<(ImportFormat, usize)> = None;
-    for format in IMPORT_FORMATS {
-        if format == requested {
-            continue;
-        }
-        let count = recognized_count(format, paths, project);
-        if count > 0 && best.is_none_or(|(_, best_count)| count > best_count) {
-            best = Some((format, count));
-        }
-    }
-    if let Some((format, _)) = best {
-        return Some((format, None));
-    }
-    let mut best: Option<(ImportFormat, String, usize)> = None;
-    for format in IMPORT_FORMATS {
-        if format == requested {
-            continue;
-        }
-        if let Some(subfolder) = find_data_subfolder(format, paths, project) {
-            let count = paths
-                .iter()
-                .filter(|path| {
-                    path.strip_prefix(&format!("{subfolder}/"))
-                        .is_some_and(|rest| format.recognizes(rest, project))
-                })
-                .count();
-            if count > 0
-                && best
-                    .as_ref()
-                    .is_none_or(|(_, _, best_count)| count > *best_count)
-            {
-                best = Some((format, subfolder, count));
-            }
-        }
-    }
-    best.map(|(format, subfolder, _)| (format, Some(subfolder)))
+fn best_subfolder(
+    format: ImportFormat,
+    subfolders: &BTreeMap<(ImportFormat, String), usize>,
+) -> Option<(String, usize)> {
+    let mut candidates: Vec<(&String, usize)> = subfolders
+        .iter()
+        .filter(|((candidate, _), _)| *candidate == format)
+        .map(|((_, subfolder), count)| (subfolder, *count))
+        .collect();
+    candidates.sort_by(|left, right| {
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| left.0.split('/').count().cmp(&right.0.split('/').count()))
+            .then_with(|| left.0.cmp(right.0))
+    });
+    candidates
+        .first()
+        .filter(|(_, count)| *count > 0)
+        .map(|(subfolder, count)| ((*subfolder).clone(), *count))
 }
 
 fn ensure_recognized(
@@ -937,8 +871,48 @@ fn ensure_recognized(
     src_dir: &Path,
     project: Option<&Project>,
 ) -> Result<()> {
-    if recognized_count(format, paths, project) > 0 {
+    let recognizer = eostudio_formats::scan::Recognizer::new(project);
+    let requested_bit = format.bit();
+    let mut requested_direct = 0usize;
+    let mut path_bits: Vec<u8> = Vec::with_capacity(paths.len());
+    for path in paths {
+        let bits = recognizer.format_bits(path);
+        if bits & requested_bit != 0 {
+            requested_direct += 1;
+        }
+        path_bits.push(bits);
+    }
+    if requested_direct > 0 {
         return Ok(());
+    }
+    let mut direct: BTreeMap<ImportFormat, usize> = BTreeMap::new();
+    let mut subfolders: BTreeMap<(ImportFormat, String), usize> = BTreeMap::new();
+    for (path, bits) in paths.iter().zip(path_bits) {
+        if bits != 0 {
+            for candidate in IMPORT_FORMATS {
+                if candidate != format && bits & candidate.bit() != 0 {
+                    *direct.entry(candidate).or_insert(0) += 1;
+                }
+            }
+        }
+        for (slash, _) in path.match_indices('/') {
+            let subfolder = &path[..slash];
+            let rest = &path[slash + 1..];
+            if subfolder.is_empty() || rest.is_empty() {
+                continue;
+            }
+            let bits = recognizer.format_bits(rest);
+            if bits == 0 {
+                continue;
+            }
+            for candidate in IMPORT_FORMATS {
+                if bits & candidate.bit() != 0 {
+                    *subfolders
+                        .entry((candidate, subfolder.to_owned()))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
     }
     let mut message = format!(
         "no {} data files found in {}\n{}",
@@ -946,25 +920,51 @@ fn ensure_recognized(
         src_dir.display(),
         format.expected()
     );
-    if let Some(subfolder) = find_data_subfolder(format, paths, project) {
+    if let Some((subfolder, _)) = best_subfolder(format, &subfolders) {
         message.push_str(&format!(
             "\nFound {} data in `{}`: import that folder instead",
             format.data_name(),
             join_display(src_dir, &subfolder)
         ));
-    } else if let Some((other, subfolder)) = other_format_suggestion(format, paths, project) {
-        match subfolder {
-            Some(subfolder) => message.push_str(&format!(
-                "\nThis looks like {} in `{}`: use `import {}`.",
-                other.looks_like(),
-                join_display(src_dir, &subfolder),
-                other.cli_name()
-            )),
-            None => message.push_str(&format!(
+    } else {
+        let mut best: Option<(ImportFormat, usize)> = None;
+        for candidate in IMPORT_FORMATS {
+            if candidate == format {
+                continue;
+            }
+            let count = direct.get(&candidate).copied().unwrap_or(0);
+            if count > 0 && best.is_none_or(|(_, best_count)| count > best_count) {
+                best = Some((candidate, count));
+            }
+        }
+        if let Some((other, _)) = best {
+            message.push_str(&format!(
                 "\nThis looks like {}: use `import {}`.",
                 other.looks_like(),
                 other.cli_name()
-            )),
+            ));
+        } else {
+            let mut best: Option<(ImportFormat, String, usize)> = None;
+            for candidate in IMPORT_FORMATS {
+                if candidate == format {
+                    continue;
+                }
+                if let Some((subfolder, count)) = best_subfolder(candidate, &subfolders)
+                    && best
+                        .as_ref()
+                        .is_none_or(|(_, _, best_count)| count > *best_count)
+                {
+                    best = Some((candidate, subfolder, count));
+                }
+            }
+            if let Some((other, subfolder, _)) = best {
+                message.push_str(&format!(
+                    "\nThis looks like {} in `{}`: use `import {}`.",
+                    other.looks_like(),
+                    join_display(src_dir, &subfolder),
+                    other.cli_name()
+                ));
+            }
         }
     }
     bail!("{message}")
@@ -2441,6 +2441,22 @@ struct ImportSource {
     not_imported: Vec<String>,
 }
 
+const SCAN_PROGRESS_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn scan_progress_line(
+    elapsed: std::time::Duration,
+    printed: &mut bool,
+    folder: &str,
+    files: usize,
+) -> Option<String> {
+    if !*printed && elapsed >= SCAN_PROGRESS_DELAY {
+        *printed = true;
+        Some(eostudio_formats::scan::scan_status_text(folder, files))
+    } else {
+        None
+    }
+}
+
 fn read_import_source(
     root: &Path,
     format: ImportFormat,
@@ -2473,13 +2489,22 @@ fn read_import_source_with_limit(
         ..eostudio_formats::scan::ImportScanOptions::default()
     };
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let mut progress = |_folder: &str, _files: usize| {};
+    let started = std::time::Instant::now();
+    let mut progress_printed = false;
+    let mut progress = |folder: &str, files: usize| {
+        if let Some(line) =
+            scan_progress_line(started.elapsed(), &mut progress_printed, folder, files)
+        {
+            eprintln!("{line}");
+        }
+    };
+    let recognizer = eostudio_formats::scan::Recognizer::new(project);
     let scan = eostudio_formats::scan::scan_import_paths(
         fs,
         &[root.to_owned()],
         &options,
         &cancel,
-        |relative| format.recognizes(relative, project),
+        |relative| format.recognizes(relative, &recognizer),
         &mut progress,
     );
     match scan.stop {
@@ -4022,6 +4047,39 @@ fn non_resource_content(info: &EgfInfo) -> String {
 mod tests {
     use super::*;
     use eostudio_core::project::{Fs as _, MemoryFs};
+
+    #[test]
+    fn scan_progress_line_waits_and_prints_once() {
+        let mut printed = false;
+        assert_eq!(
+            scan_progress_line(
+                std::time::Duration::from_millis(500),
+                &mut printed,
+                "eostudio",
+                20_000,
+            ),
+            None
+        );
+        assert_eq!(
+            scan_progress_line(
+                std::time::Duration::from_secs(2),
+                &mut printed,
+                "eostudio",
+                20_000,
+            )
+            .as_deref(),
+            Some("Looking through eostudio\u{2026} 20,000 files")
+        );
+        assert_eq!(
+            scan_progress_line(
+                std::time::Duration::from_secs(4),
+                &mut printed,
+                "eostudio",
+                30_000,
+            ),
+            None
+        );
+    }
 
     #[test]
     fn import_scan_limit_returns_the_plain_message() {

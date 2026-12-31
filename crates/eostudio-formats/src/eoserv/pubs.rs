@@ -24,21 +24,9 @@ use crate::vanilla::{self, VanillaFile};
 
 use super::{EoservError, EoservFile, EoservImportReport};
 
-/// Classifies `path` as an EOSERV pub file of `project`.
-pub(crate) fn classify_path(project: &Project, path: &str) -> Option<FileMatch> {
-    FileMap::for_project(project).classify_for_build_or_root(path, BuildKind::Eoserv)
-}
-
-/// Whether `path` is one of the built-in EOSERV pub files (no project open).
-pub fn recognizes_data(path: &str) -> bool {
-    FileMap::for_preset(eostudio_core::schema::presets::DEFAULT_PRESET)
-        .classify_for_build_or_root(path, BuildKind::Eoserv)
-        .is_some()
-}
-
-/// Whether `path` is an EOSERV pub file of `project`.
-pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
-    classify_path(project, path).is_some()
+/// Classifies `path` as an EOSERV pub file in a prebuilt schema file map.
+pub(crate) fn classify_with_map(map: &FileMap, path: &str) -> Option<FileMatch> {
+    map.classify_for_build_or_root(path, BuildKind::Eoserv)
 }
 
 fn map_error(error: vanilla::VanillaError) -> EoservError {

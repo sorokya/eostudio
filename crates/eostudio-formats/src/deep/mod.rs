@@ -170,29 +170,8 @@ pub fn canonical_path_for(project: &Project, table: &str) -> Option<String> {
         .map(|entry| entry.file)
 }
 
-/// Classifies a Deep path to its schema table for an open project.
-pub(crate) fn classify_path(project: &Project, path: &str) -> Option<FileMatch> {
-    FileMap::for_project(project).classify_for_build_or_root(path, BuildKind::Deep)
-}
-
-/// Whether `path` is one of the built-in Deep data files the importer reads.
-/// Prefer [`recognizes_data_in`] with the open project.
-pub fn recognizes_data(path: &str) -> bool {
-    FileMap::for_preset(presets::DEFAULT_PRESET)
-        .classify_for_build_or_root(path, BuildKind::Deep)
-        .is_some()
-        || crate::eoserv::pubs::recognizes_data(path)
-        || maps::classify_path(path).is_some()
-        || quests::classify_path(path).is_some()
-}
-
-/// Whether `path` is a Deep data file of `project` (including custom record
-/// types whose layouts belong to the `deep` build).
-pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
-    classify_path(project, path).is_some()
-        || crate::eoserv::pubs::recognizes_data_in(project, path)
-        || maps::classify_path(path).is_some()
-        || quests::classify_path(path).is_some()
+pub(crate) fn recognizes_path_only_lower(lower: &str) -> bool {
+    maps::classify_path_lower(lower).is_some() || quests::classify_path_lower(lower).is_some()
 }
 
 fn collect_export_ids(project: &Project) -> BTreeMap<(String, Key), u32> {
@@ -366,7 +345,7 @@ pub(crate) fn import_with_policy_mode(
     report.counts.insert("maps".to_owned(), map_count);
 
     for (file, matched) in &server_files {
-        import_server_file(file, matched, project, &mut report, policy)?;
+        import_server_file(file, matched, &file_map, project, &mut report, policy)?;
     }
 
     let quest_count = quests::import(&quest_files, project, policy, &mut report.conflicts)?;
@@ -386,6 +365,7 @@ pub(crate) fn import_with_policy_mode(
 fn import_server_file(
     file: &DeepFile,
     matched: &FileMatch,
+    map: &FileMap,
     project: &mut Project,
     report: &mut DeepImportReport,
     policy: ConflictPolicy,
@@ -425,7 +405,6 @@ fn import_server_file(
     if write_manifest {
         // A new source path replaces any previous manifest entry for the same
         // table so export writes the file back where it came from.
-        let map = FileMap::for_project(project);
         let stale: Vec<String> = project
             .manifest
             .files

@@ -180,7 +180,10 @@ fn classify_pub(map: &FileMap, path: &str, build: BuildKind) -> Option<FileMatch
 }
 
 fn classify_map(path: &str) -> Option<(u32, String)> {
-    let lower = crate::paths::lower_path(path);
+    classify_map_lower(&crate::paths::lower_path(path))
+}
+
+fn classify_map_lower(lower: &str) -> Option<(u32, String)> {
     let rest = lower.strip_prefix("maps/")?;
     if rest.contains('/') {
         return None;
@@ -194,7 +197,10 @@ fn classify_map(path: &str) -> Option<(u32, String)> {
 }
 
 fn classify_quest(path: &str) -> Option<(u32, String)> {
-    let lower = crate::paths::lower_path(path);
+    classify_quest_lower(&crate::paths::lower_path(path))
+}
+
+fn classify_quest_lower(lower: &str) -> Option<(u32, String)> {
     let rest = lower.strip_prefix("quests/")?;
     if rest.contains('/') {
         return None;
@@ -207,23 +213,8 @@ fn classify_quest(path: &str) -> Option<(u32, String)> {
     Some((id, stem.to_owned()))
 }
 
-/// Whether `path` is one of the built-in Vanilla server data files the
-/// importer reads. Prefer [`recognizes_data_in`] with the open project.
-pub fn recognizes_data(path: &str) -> bool {
-    let map = FileMap::for_preset(presets::DEFAULT_PRESET);
-    recognizes_data_with(&map, path)
-}
-
-/// Whether `path` belongs to a Vanilla server data file of `project`.
-pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
-    let map = FileMap::for_project(project);
-    recognizes_data_with(&map, path)
-}
-
-fn recognizes_data_with(map: &FileMap, path: &str) -> bool {
-    classify_pub(map, path, BuildKind::Server).is_some()
-        || classify_map(path).is_some()
-        || classify_quest(path).is_some()
+pub(crate) fn recognizes_path_only_lower(lower: &str) -> bool {
+    classify_map_lower(lower).is_some() || classify_quest_lower(lower).is_some()
 }
 
 // ---------------------------------------------------------------------------

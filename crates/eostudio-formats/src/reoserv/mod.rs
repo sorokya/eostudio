@@ -895,38 +895,17 @@ pub fn export(project: &mut Project) -> Result<ReoservExport, ReoservError> {
     Ok(ReoservExport { files: out, losses })
 }
 
-/// Whether `path` is one of the built-in REOSERV files the importer reads.
-pub fn recognizes_data(path: &str) -> bool {
-    let lower = crate::paths::lower_path(path);
-    if arena_file_role(path).is_some() {
+pub(crate) fn recognizes_data_lower(lower: &str, map_matches: impl FnOnce(&str) -> bool) -> bool {
+    if arena_file_role(lower).is_some() {
         return true;
     }
-    let Some(stripped) = strip_data(path) else {
-        return false;
-    };
-    let _ = lower;
-    let stripped = crate::paths::lower_path(stripped);
-    let map = FileMap::for_preset(eostudio_core::schema::presets::DEFAULT_PRESET);
-    map.classify_for_build(&stripped, BuildKind::Reoserv)
-        .is_some()
-        || eoserv::maps::classify_etheos_path(&stripped).is_some()
-        || eoserv::quests::classify_deep_path(&stripped).is_some()
-}
-
-/// Whether `path` is a REOSERV data file of `project`.
-pub fn recognizes_data_in(project: &Project, path: &str) -> bool {
-    if arena_file_role(path).is_some() {
-        return true;
-    }
-    let Some(stripped) = strip_data(path) else {
+    let Some(stripped) = strip_data(lower) else {
         return false;
     };
     let stripped = crate::paths::lower_path(stripped);
-    FileMap::for_project(project)
-        .classify_for_build(&stripped, BuildKind::Reoserv)
-        .is_some()
-        || eoserv::maps::classify_etheos_path(&stripped).is_some()
-        || eoserv::quests::classify_deep_path(&stripped).is_some()
+    map_matches(&stripped)
+        || eoserv::maps::classify_etheos_path_lower(&stripped).is_some()
+        || eoserv::quests::classify_deep_path_lower(&stripped).is_some()
 }
 
 #[cfg(test)]

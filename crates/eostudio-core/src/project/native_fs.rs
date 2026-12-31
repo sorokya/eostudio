@@ -517,16 +517,34 @@ impl Fs for NativeFs {
         for entry in entries {
             let entry = entry.map_err(|error| map_error(path, error))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            let link_metadata =
-                std::fs::symlink_metadata(entry.path()).map_err(|error| map_error(path, error))?;
-            let is_link = is_reparse_point(&link_metadata);
-            let is_dir = if is_link {
-                entry
-                    .metadata()
-                    .map(|metadata| metadata.is_dir())
-                    .unwrap_or(false)
-            } else {
-                link_metadata.is_dir()
+            #[cfg(unix)]
+            let (is_link, is_dir) = {
+                let file_type = entry.file_type().map_err(|error| map_error(path, error))?;
+                let is_link = file_type.is_symlink();
+                let is_dir = if is_link {
+                    entry
+                        .metadata()
+                        .map(|metadata| metadata.is_dir())
+                        .unwrap_or(false)
+                } else {
+                    file_type.is_dir()
+                };
+                (is_link, is_dir)
+            };
+            #[cfg(not(unix))]
+            let (is_link, is_dir) = {
+                let link_metadata = std::fs::symlink_metadata(entry.path())
+                    .map_err(|error| map_error(path, error))?;
+                let is_link = is_reparse_point(&link_metadata);
+                let is_dir = if is_link {
+                    entry
+                        .metadata()
+                        .map(|metadata| metadata.is_dir())
+                        .unwrap_or(false)
+                } else {
+                    link_metadata.is_dir()
+                };
+                (is_link, is_dir)
             };
             out.push(DirEntry {
                 name,
