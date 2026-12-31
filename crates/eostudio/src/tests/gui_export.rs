@@ -118,8 +118,8 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
         form_rect.width <= 1024 && form_rect.height <= 768,
         "dialog fits 1024x768: {form_rect:?}"
     );
-    assert_eq!(h.ui()[format_combo].selection(), Some(0));
-    assert_eq!(h.ui()[pictures_combo].selection(), Some(0));
+    assert_eq!(h.ui()[format_combo].selected(), Some(0));
+    assert_eq!(h.ui()[pictures_combo].selected(), Some(0));
     assert!(h.ui()[example_check].is_checked());
     assert!(!h.ui()[previews_check].is_checked());
     assert!(!h.ui()[include_pictures_check].is_checked());
@@ -144,7 +144,7 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
     h.send(Msg::GuiExport(GuiExportMsg::Previews(true)));
     h.send(Msg::GuiExport(GuiExportMsg::IncludePictures(true)));
     h.paint();
-    assert_eq!(h.ui()[pictures_combo].selection(), Some(1));
+    assert_eq!(h.ui()[pictures_combo].selected(), Some(1));
     assert!(h.ui()[previews_check].is_checked());
     assert!(h.ui()[include_pictures_check].is_checked());
     let button = h
@@ -236,8 +236,8 @@ fn gui_export_dialog_writes_json_xml_and_remembers_choices() {
             dialog.output_edit,
         )
     };
-    assert_eq!(h.ui()[format_combo].selection(), Some(0));
-    assert_eq!(h.ui()[pictures_combo].selection(), Some(1));
+    assert_eq!(h.ui()[format_combo].selected(), Some(0));
+    assert_eq!(h.ui()[pictures_combo].selected(), Some(1));
     assert!(h.ui()[example_check].is_checked());
     assert!(h.ui()[previews_check].is_checked());
     assert!(h.ui()[include_pictures_check].is_checked());

@@ -631,11 +631,11 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
         )
     };
     assert_eq!(title_field, "Goat \u{2014} NPC graphic");
-    assert_eq!(h.ui()[panel].title(), "Goat \u{2014} NPC graphic");
+    assert_eq!(h.ui()[panel].caption(), "Goat \u{2014} NPC graphic");
     assert!(
-        h.ui()[panel].hint_text().contains("gfx021"),
+        h.ui()[panel].hint().contains("gfx021"),
         "tab tooltip keeps the file id: {:?}",
-        h.ui()[panel].hint_text()
+        h.ui()[panel].hint()
     );
     let frame_count = sheet_doc(&h, &goat).frames.len();
     assert_eq!(frame_count, 18);
@@ -646,7 +646,7 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
     );
     assert_plain_sheet_text("header", &info_caption);
     assert!(!info_caption.contains("resource"));
-    let info_hint = h.ui()[info].hint_text().to_owned();
+    let info_hint = h.ui()[info].hint().to_owned();
     assert!(
         info_hint.contains("gfx021") && info_hint.contains("resource #"),
         "header tooltip carries file and resource ids: {info_hint:?}"
@@ -666,7 +666,7 @@ fn fb5_sheetwords_titles_detail_selection_and_tooltips() {
     );
     assert_plain_sheet_text("selection", &selection);
     assert_eq!(h.ui()[selected_label].caption(), "");
-    let selection_hint = h.ui()[frame_label].hint_text().to_owned();
+    let selection_hint = h.ui()[frame_label].hint().to_owned();
     assert!(
         selection_hint.contains(&format!("resource #{}", frame.resource)),
         "selection tooltip keeps the resource id: {selection_hint:?}"
@@ -795,7 +795,11 @@ fn fb5_sheetwords_screenshots_npc_character_effect_and_kinds_both_sizes() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
 
         for (file, id, name, select_caption) in &shots {
@@ -905,7 +909,7 @@ fn fb5_sheets_palette_fitted_list_shortcuts_icons_and_empty_row() {
         empty_rect.height,
         one_rect.height
     );
-    assert_eq!(h.ui()[pick].empty_text_text(), "No matches");
+    assert_eq!(h.ui()[pick].empty_text(), "No matches");
 }
 
 #[test]
@@ -932,7 +936,11 @@ fn fb5_sheets_palette_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
         h.press_key(InputKey::Char('p'), command_modifiers());
         h.paint();
@@ -1683,12 +1691,12 @@ fn r4_libraries_sheet_grid_touchpad_zooms_around_pointer_and_plain_scroll_pans()
     h.hold(Modifiers::NONE);
 
     // Plain two-finger scroll pans the grid without changing zoom.
-    let before_scroll = h.ui()[scroll].position();
+    let before_scroll = h.ui()[scroll].scroll_position();
     h.wheel_pixels(global, 0.0, -24.0);
     h.paint();
     assert_eq!(sheet_doc(&h, &doc).zoom, 300);
     assert_ne!(
-        h.ui()[scroll].position(),
+        h.ui()[scroll].scroll_position(),
         before_scroll,
         "plain touchpad scroll pans the sheet grid"
     );

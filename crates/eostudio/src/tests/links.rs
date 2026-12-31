@@ -303,7 +303,11 @@ fn open_link_undo_fixture(
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, size.0 as i32, size.1 as i32);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(form, __r.x, __r.y, size.0 as i32, size.1 as i32)
+    };
     h.paint();
     if r7_link_prompt_form(&mut h).is_some() {
         h.press_key(InputKey::Escape, Modifiers::NONE);
@@ -582,7 +586,7 @@ fn r3_links_problems_line_screenshots_both_sizes() {
             .position(|row| row.problem.code == eostudio_core::validate::LINKABLE_NUMBERS)
             .expect("linkable numbers hint row");
         let list = h.app().problem_state.list;
-        h.ui()[list].select(Some(row));
+        h.ui()[list].set_selected(Some(row));
         h.paint();
         save_app_screenshot(
             &mut h,
@@ -615,7 +619,11 @@ fn r3_links_npc_free_quest_number_screenshots_both_sizes() {
             assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         let doc = DocKey::Record {
             table: "npcs".to_owned(),
             key: npc_key,
@@ -730,7 +738,11 @@ fn r3_links_import_summary_screenshots_both_sizes() {
             loss.content.notes
         );
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
         h.paint();
         save_app_screenshot(
@@ -806,7 +818,11 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
         h.paint();
 
@@ -1370,7 +1386,7 @@ fn r7_link_question_not_asked_after_import_into_open_project() {
         .position(|row| row.info.label == "Items")
         .expect("Items row");
     let list = h.app().import_dialog.as_ref().unwrap().list;
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
     h.send(Msg::Work(WorkMsg::ImportExisting(true)));
     h.paint();

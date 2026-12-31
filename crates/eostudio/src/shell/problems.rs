@@ -362,9 +362,9 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         row,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Filter by rule")
+            .with_accessible_name("Filter by rule")
             .items(["All rules"])
-            .selected(0)
+            .with_selected(0)
             .bounds(508, 1, 158, 21)
             .on_change(|row| Msg::Problems(ProblemsMsg::SetRuleFilter(row))),
     );
@@ -372,7 +372,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         row,
         Button::new("Go to Place\u{2026}")
             .enabled(false)
-            .hint("Choose one of a grouped problem's places")
+            .with_hint("Choose one of a grouped problem's places")
             .bounds(672, 1, 122, 21)
             .on_click(Msg::Problems(ProblemsMsg::PlacesForSelected)),
     );
@@ -387,18 +387,18 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
     let list = ui.add(
         body,
         ListView::new()
-            .accessible_name("Problems")
-            .style(bevel::ListViewStyle::Report)
+            .with_accessible_name("Problems")
+            .with_style(bevel::ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
             .align(Align::Client)
             .small_images(severity_images())
-            .column(Column::new("Severity").width(88))
-            .column(Column::new("Category").width(132))
-            .column(Column::new("Location").width(170))
-            .column(Column::new("Message").width(360))
+            .column(Column::new("Severity").with_width(88))
+            .column(Column::new("Category").with_width(132))
+            .column(Column::new("Location").with_width(170))
+            .column(Column::new("Message").with_width(360))
             .virtual_rows(0, |_| ListItem::new(""))
             .on_click(|row| Msg::Problems(ProblemsMsg::Preview(row)))
             .on_activate(|row| Msg::Problems(ProblemsMsg::Activate(row)))
@@ -833,13 +833,13 @@ impl App {
                 self.refresh_problems_view(ui);
             }
             ProblemsMsg::SelectionChanged => {
-                if let Some(row) = ui[self.problem_state.list].selection() {
+                if let Some(row) = ui[self.problem_state.list].selected() {
                     self.show_problem_status(ui, row);
                 }
                 self.refresh_problem_buttons(ui);
             }
             ProblemsMsg::PlacesForSelected => {
-                if let Some(row) = ui[self.problem_state.list].selection() {
+                if let Some(row) = ui[self.problem_state.list].selected() {
                     self.problems_places_menu(ui, row);
                 }
             }
@@ -936,14 +936,14 @@ impl App {
             return;
         }
         let list = self.problem_state.list;
-        let current = ui[list].selection();
+        let current = ui[list].selected();
         let target = match (current, forward) {
             (None, true) => 0,
             (None, false) => count - 1,
             (Some(current), true) => (current + 1) % count,
             (Some(current), false) => (current + count - 1) % count,
         };
-        ui[list].select(Some(target));
+        ui[list].set_selected(Some(target));
         self.refresh_problem_buttons(ui);
         self.activate_problem_row_mode(ui, target, false);
     }
@@ -1100,7 +1100,7 @@ impl App {
                     .position(|category| category == filter)
             })
             .map_or(0, |index| index + 1);
-        ui[combo].select(Some(selected));
+        ui[combo].set_selected(Some(selected));
     }
 
     pub(crate) fn refresh_problems_view(&mut self, ui: &mut Ui<Msg>) {
@@ -1192,7 +1192,7 @@ impl App {
         let list = self.problem_state.list;
         let places = self.problem_state.places_button;
         let grouped_selected = ui[list]
-            .selection()
+            .selected()
             .and_then(|row| self.problem_state.view.get(row))
             .is_some_and(|row| row.count > 1);
         ui[places].set_enabled(grouped_selected && !self.problem_state.collapsed);
@@ -1288,7 +1288,7 @@ impl App {
             return;
         };
         let client = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
-        ui[list].select(Some(row));
+        ui[list].set_selected(Some(row));
         let entry = self.problem_state.view[row].clone();
         if entry.problem.code == LINKABLE_NUMBERS {
             let menu = Menu::new()

@@ -30,7 +30,10 @@ fn open_app(label: &str, width: i32, height: i32) -> Option<(Harness<App>, TempD
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     settle(&mut h);
     Some((h, temp, hooks))
 }
@@ -142,11 +145,11 @@ fn review_shots(h: &mut Harness<App>, suffix: &str) {
     shot(h, &format!("{suffix}-tree"));
     let filter = h.app().tree.filter_edit();
     assert!(
-        h.ui()[filter].hint_text().contains("Filter"),
+        h.ui()[filter].hint().contains("Filter"),
         "the filter box has hint text"
     );
     assert_eq!(
-        h.ui()[filter].placeholder_text(),
+        h.ui()[filter].placeholder(),
         "Filter\u{2026}",
         "the empty filter box shows its cue banner"
     );
@@ -224,12 +227,12 @@ fn ux_tree_no_raw_ids_plain_captions_and_tooltips() {
     };
     let filter = h.app().tree.filter_edit();
     assert_eq!(
-        h.ui()[filter].hint_text(),
+        h.ui()[filter].hint(),
         "Filter records, maps and files",
         "the project tree filter keeps its tooltip"
     );
     assert_eq!(
-        h.ui()[filter].placeholder_text(),
+        h.ui()[filter].placeholder(),
         "Filter\u{2026}",
         "the project tree filter shows a cue banner inside the empty box"
     );
@@ -362,7 +365,7 @@ fn ux_tree_unnamed_maps_and_records_use_plain_names() {
         .find(|document| document.key == map_doc)
         .map(|document| document.panel)
         .expect("map document open");
-    assert_eq!(h.ui()[panel].title(), "Unnamed map");
+    assert_eq!(h.ui()[panel].caption(), "Unnamed map");
     let name_edit = h
         .app()
         .properties_dock
@@ -380,7 +383,7 @@ fn ux_tree_unnamed_maps_and_records_use_plain_names() {
         .expect("Map Properties name edit");
     assert_eq!(h.ui()[name_edit].text(), "");
     assert_eq!(
-        h.ui()[name_edit].placeholder_text(),
+        h.ui()[name_edit].placeholder(),
         "Unnamed map \u{2014} type a name",
         "an empty map name shows a placeholder explaining the fallback title"
     );
@@ -473,7 +476,7 @@ fn ux_tree_unnamed_maps_and_records_use_plain_names() {
         .find(|document| document.key == map_doc)
         .map(|document| document.panel)
         .expect("renamed map document open");
-    assert_eq!(h.ui()[panel].title(), "Unnamed map 9001");
+    assert_eq!(h.ui()[panel].caption(), "Unnamed map 9001");
 
     // New unnamed record: caption is plain, not the generated item_0491 key,
     // and the status bar reports the created name rather than a raw path.
@@ -524,7 +527,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
 
     // Right expands Items quickly, Down moves into the rows, Enter opens.
     let items = h.ui()[tree].find("table:items").expect("Items root");
-    h.ui()[tree].select(Some(items));
+    h.ui()[tree].set_selected(Some(items));
     h.focus_widget(tree);
     let started = Instant::now();
     h.press_key(InputKey::Right, Modifiers::NONE);
@@ -544,7 +547,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
     h.press_key(InputKey::Down, Modifiers::NONE);
     h.paint();
     let selected = h.ui()[tree]
-        .selection()
+        .selected()
         .and_then(|node| h.ui()[tree].key(node).map(str::to_owned))
         .expect("Down selects the first item row");
     assert_eq!(selected, "record:items:gold");
@@ -584,7 +587,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         .expect("record row");
     let table = table.to_owned();
     let key = Key::new(key).unwrap();
-    h.ui()[tree].select(Some(target));
+    h.ui()[tree].set_selected(Some(target));
     let doc = DocKey::Record {
         table: table.clone(),
         key: key.clone(),
@@ -622,7 +625,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         .map(|document| document.panel)
         .expect("record panel");
     assert_eq!(
-        h.ui()[panel].title(),
+        h.ui()[panel].caption(),
         "Scrolled Item",
         "tab title follows the display name edit"
     );
@@ -646,7 +649,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
         tree_caption(&mut h, &target_key).as_deref(),
         Some(old_name.as_str())
     );
-    assert_eq!(h.ui()[panel].title(), old_name);
+    assert_eq!(h.ui()[panel].caption(), old_name);
     assert_eq!(
         h.ui()[tree_handle].top_row(),
         top_before_edit,
@@ -769,7 +772,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
     settle(&mut h);
     let tree = h.app().project_tree;
     let gfx_node = h.ui()[tree].find("gfx:gfx021").expect("gfx node");
-    h.ui()[tree].select(Some(gfx_node));
+    h.ui()[tree].set_selected(Some(gfx_node));
     settle(&mut h);
     let point = m47_v1_tree_point(&mut h, gfx_node).expect("gfx point");
     h.right_click(point);
@@ -783,7 +786,7 @@ fn ux_tree_keyboard_scroll_filter_and_context_menus() {
     close_menus(&mut h);
     // F2 on a graphics library opens the rename dialog.
     h.focus_widget(tree);
-    h.ui()[tree].select(Some(gfx_node));
+    h.ui()[tree].set_selected(Some(gfx_node));
     h.press_key(InputKey::F(2), Modifiers::NONE);
     settle(&mut h);
     assert!(h.app().rename_gfx_number.is_some(), "F2 renames a library");
@@ -900,7 +903,7 @@ fn ux_tree_lifecycle_new_duplicate_rename_delete_undo() {
         let selected = {
             let ui = h.ui();
             let tree = &ui[tree_handle];
-            tree.selection()
+            tree.selected()
                 .and_then(|node| tree.key(node).map(str::to_owned))
         };
         assert_eq!(
@@ -1199,7 +1202,7 @@ fn ux_tree_lifecycle_new_duplicate_rename_delete_undo() {
         .find(|document| document.key == item_doc)
         .map(|document| document.panel)
         .unwrap();
-    assert_eq!(h.ui()[panel].title(), new_name);
+    assert_eq!(h.ui()[panel].caption(), new_name);
     h.focus_widget(name_edit);
     h.send(Msg::Menu(MenuMsg::Undo));
     settle(&mut h);
@@ -1207,7 +1210,7 @@ fn ux_tree_lifecycle_new_duplicate_rename_delete_undo() {
         tree_caption(&mut h, &node_key).as_deref(),
         Some(old_name.as_str())
     );
-    assert_eq!(h.ui()[panel].title(), old_name);
+    assert_eq!(h.ui()[panel].caption(), old_name);
     m47_v1_tree_clear_filter(&mut h);
 
     // Client strings: add/remove line with undo feedback (line-level lifecycle).
@@ -1562,11 +1565,8 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         return;
     };
     let tree_filter = h.app().tree.filter_edit();
-    assert_eq!(h.ui()[tree_filter].placeholder_text(), "Filter\u{2026}");
-    assert_eq!(
-        h.ui()[tree_filter].hint_text(),
-        "Filter records, maps and files"
-    );
+    assert_eq!(h.ui()[tree_filter].placeholder(), "Filter\u{2026}");
+    assert_eq!(h.ui()[tree_filter].hint(), "Filter records, maps and files");
     assert_eq!(h.ui()[tree_filter].text(), "");
 
     // The caption workaround is gone and the tree starts right under the filter.
@@ -1585,15 +1585,15 @@ fn ux_placeholder_all_search_and_filter_boxes() {
     );
 
     let find_query = h.app().find.widgets.query;
-    assert_eq!(h.ui()[find_query].placeholder_text(), "Search the project");
+    assert_eq!(h.ui()[find_query].placeholder(), "Search the project");
     assert_eq!(h.ui()[find_query].text(), "");
 
     let goto_pick = h.app().search_state.pick;
-    assert_eq!(h.ui()[goto_pick].placeholder_text(), "Search the project");
+    assert_eq!(h.ui()[goto_pick].placeholder(), "Search the project");
     let ref_pick = h.app().ref_ui.picker.pick_list();
-    assert_eq!(h.ui()[ref_pick].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[ref_pick].placeholder(), "Filter\u{2026}");
     let map_pick = h.app().map_pick;
-    assert_eq!(h.ui()[map_pick].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[map_pick].placeholder(), "Filter\u{2026}");
 
     // Graphics browser filter.
     let gfx_doc = m47_v1_open_gfx(&mut h, "gfx024");
@@ -1605,9 +1605,9 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         .and_then(|document| document.gfx.as_ref())
         .map(|gfx| gfx.search)
         .expect("graphics browser open");
-    assert_eq!(h.ui()[gfx_search].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[gfx_search].placeholder(), "Filter\u{2026}");
     assert_eq!(
-        h.ui()[gfx_search].hint_text(),
+        h.ui()[gfx_search].hint(),
         "Filter by id or by a record using it"
     );
     assert_eq!(h.ui()[gfx_search].text(), "");
@@ -1634,9 +1634,9 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         .and_then(|document| document.strings.as_ref())
         .map(|strings| strings.search)
         .expect("strings editor open");
-    assert_eq!(h.ui()[strings_search].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[strings_search].placeholder(), "Filter\u{2026}");
     assert_eq!(
-        h.ui()[strings_search].hint_text(),
+        h.ui()[strings_search].hint(),
         "Filter by text or line number"
     );
     assert_eq!(h.ui()[strings_search].text(), "");
@@ -1651,8 +1651,8 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         .as_ref()
         .map(|dock| dock.filter)
         .expect("Entity List dock created with the map");
-    assert_eq!(h.ui()[entity_filter].placeholder_text(), "Filter\u{2026}");
-    assert_eq!(h.ui()[entity_filter].hint_text(), "Filter entities");
+    assert_eq!(h.ui()[entity_filter].placeholder(), "Filter\u{2026}");
+    assert_eq!(h.ui()[entity_filter].hint(), "Filter entities");
     assert_eq!(h.ui()[entity_filter].text(), "");
 }
 
@@ -1723,7 +1723,7 @@ fn ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project()
     };
     let filter = h.app().tree.filter_edit();
     assert!(h.ui()[filter].is_visible(), "filter returns with a project");
-    assert_eq!(h.ui()[filter].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[filter].placeholder(), "Filter\u{2026}");
     let filter_rect = h.widget_rect(filter).expect("project filter visible");
     let tree = h.app().project_tree;
     let tree_rect = h.widget_rect(tree).expect("project tree visible");
@@ -1751,8 +1751,8 @@ fn ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project()
         let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
         (dock.filter, dock.tree)
     };
-    assert_eq!(h.ui()[entity_filter].placeholder_text(), "Filter\u{2026}");
-    assert_eq!(h.ui()[entity_filter].hint_text(), "Filter entities");
+    assert_eq!(h.ui()[entity_filter].placeholder(), "Filter\u{2026}");
+    assert_eq!(h.ui()[entity_filter].hint(), "Filter entities");
     let entity_filter_rect = h.widget_rect(entity_filter).expect("entity filter visible");
     let entity_tree_rect = h.widget_rect(entity_tree).expect("entity tree visible");
     assert!(
@@ -1773,7 +1773,7 @@ fn ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project()
         .and_then(|document| document.gfx.as_ref())
         .map(|gfx| gfx.search)
         .expect("graphics library open");
-    assert_eq!(h.ui()[gfx_search].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[gfx_search].placeholder(), "Filter\u{2026}");
     assert!(
         h.find::<Label>("Filter:").is_none(),
         "Graphics library uses its placeholder, not a separate Filter: label"
@@ -1802,7 +1802,7 @@ fn ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project()
         .and_then(|document| document.strings.as_ref())
         .map(|strings| strings.search)
         .expect("strings editor open");
-    assert_eq!(h.ui()[strings_search].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[strings_search].placeholder(), "Filter\u{2026}");
     assert!(
         h.find::<Label>("Filter:").is_none(),
         "Client Strings uses its placeholder, not a separate Filter: label"
@@ -1814,7 +1814,7 @@ fn ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project()
     h.ui().activate_panel(find_panel);
     settle(&mut h);
     let find_query = h.app().find.widgets.query;
-    assert_eq!(h.ui()[find_query].placeholder_text(), "Search the project");
+    assert_eq!(h.ui()[find_query].placeholder(), "Search the project");
     assert!(
         h.find::<Label>("Find:").is_none(),
         "Find uses its placeholder, not a separate Find: label"
@@ -2073,7 +2073,7 @@ fn r2_fix_delete_on_focused_button_or_disabled_command_does_nothing() {
     let point = tree_label_point(&mut h, alpha).expect("alpha point");
     h.click(point);
     h.paint();
-    assert_eq!(h.ui()[tree].selection(), Some(alpha));
+    assert_eq!(h.ui()[tree].selected(), Some(alpha));
 
     let button = h
         .widgets::<bevel::Button<Msg>>()
@@ -2132,7 +2132,7 @@ fn r2_fix_duplicate_opens_one_copy_and_selects_all_new_rows() {
         .map(|key| key.as_str().to_owned())
         .collect();
     let first_key = h.ui()[tree].key(rows[0]).expect("first row key").to_owned();
-    h.ui()[tree].select_many(rows);
+    h.ui()[tree].set_selected_rows(rows);
     h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Duplicate,
@@ -2151,7 +2151,7 @@ fn r2_fix_duplicate_opens_one_copy_and_selects_all_new_rows() {
         "Duplicate opens only the first copy, not a tab for every row"
     );
     let tree = h.app().project_tree;
-    let selected = h.ui()[tree].selected_nodes();
+    let selected = h.ui()[tree].selected_rows();
     assert_eq!(selected.len(), 12, "all new rows are selected in the tree");
     let selected_keys: Vec<String> = selected
         .iter()
@@ -2181,7 +2181,7 @@ fn r2_fix_open_many_asks_above_ten_rows() {
     let rows = h.ui()[tree].children(root).expect("items rows").to_vec();
     assert_eq!(rows.len(), 11);
     let first_key = h.ui()[tree].key(rows[0]).expect("first key").to_owned();
-    h.ui()[tree].select_many(rows);
+    h.ui()[tree].set_selected_rows(rows);
     h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Open,
@@ -2300,7 +2300,7 @@ fn r2_find_tree_multi_select_delete_duplicate_and_open() {
     h.hold(Modifiers::NONE);
     h.paint();
     assert_eq!(
-        h.ui()[tree].selected_nodes().len(),
+        h.ui()[tree].selected_rows().len(),
         2,
         "two tree rows selected"
     );
@@ -2399,7 +2399,7 @@ fn r2_find_tree_show_in_tree_and_status_has_no_raw_key() {
     h.paint();
     assert_eq!(
         h.ui()[tree]
-            .selection()
+            .selected()
             .and_then(|node| h.ui()[tree].key(node).map(str::to_owned)),
         Some("record:items:alpha".to_owned()),
         "Cmd/Ctrl+Shift+P selects the active document in the Project tree"
@@ -2453,7 +2453,7 @@ fn perf_duplicate_and_delete_one_and_hundred_items() {
         let rows = rows(&mut h);
         assert!(rows.len() >= count, "enough item rows");
         let tree = h.app().project_tree;
-        h.ui()[tree].select_many(rows[..count].iter().copied());
+        h.ui()[tree].set_selected_rows(rows[..count].iter().copied());
         h.paint();
         let first_key = h.ui()[tree]
             .key(rows[0])
@@ -2482,7 +2482,7 @@ fn perf_duplicate_and_delete_one_and_hundred_items() {
         let rows = rows(&mut h);
         assert!(rows.len() >= count, "enough item rows to delete");
         let tree = h.app().project_tree;
-        h.ui()[tree].select_many(rows[..count].iter().copied());
+        h.ui()[tree].set_selected_rows(rows[..count].iter().copied());
         h.paint();
         let first_key = h.ui()[tree]
             .key(rows[0])

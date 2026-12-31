@@ -66,7 +66,11 @@ fn open_watch_fixture_prepared(
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let form = h.app().form;
-    h.ui().set_form_size(form, width as i32, height as i32);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+    };
     assert!(
         h.wait_for_message(Duration::from_secs(30)),
         "project load did not deliver a message"
@@ -1695,7 +1699,10 @@ fn open_watch_gfx_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHoo
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1100, 720).expect("GPU adapter");
     let form = h.app().form;
-    h.ui().set_form_size(form, 1100, 720);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1100, 720)
+    };
     let deadline = Instant::now() + Duration::from_secs(30);
     while h.app().open.is_none() {
         assert!(Instant::now() < deadline, "project load timed out");
@@ -2112,7 +2119,10 @@ fn open_watch_fixture_with_client_file(label: &str) -> Option<(Harness<App>, Tem
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     let form = h.app().form;
-    h.ui().set_form_size(form, 1100, 720);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1100, 720)
+    };
     let deadline = Instant::now() + Duration::from_secs(30);
     while h.app().open.is_none() {
         assert!(Instant::now() < deadline, "project load timed out");

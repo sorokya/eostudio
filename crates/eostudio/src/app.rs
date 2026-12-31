@@ -1529,7 +1529,7 @@ impl App {
                     continue;
                 }
                 let title = document_title(Some(&project), &key);
-                ui.set_panel_title(panel, title);
+                ui.set_panel_caption(panel, title);
             }
         }
         self.refresh_window_menu(ui);
@@ -1758,7 +1758,7 @@ impl App {
                     return;
                 }
                 if ui.has_focus(self.problem_state.list) {
-                    if let Some(row) = ui[self.problem_state.list].selection()
+                    if let Some(row) = ui[self.problem_state.list].selected()
                         && self
                             .problem_state
                             .view
@@ -2611,7 +2611,7 @@ impl App {
             document.dirty = !document.undo.is_clean_at(document.save_point);
             let panel = document.panel;
             let dirty = document.dirty;
-            ui.set_panel_dirty(panel, dirty);
+            ui.set_dirty(panel, dirty);
             if is_formula && let Some(formula_doc) = document.formula.as_mut() {
                 crate::formula_doc::refresh_formula_doc(ui, formula_doc, &open.project);
             }
@@ -2994,7 +2994,7 @@ impl App {
         if let Some(form) = self.lock_repair_prompt.take() {
             ui.close(form);
         }
-        let form = ui.message_box(
+        let form = ui.message_dialog(
             self.form,
             "The ID lock file had merge conflicts and was repaired automatically.\n\nReview the merged IDs, then save the project to keep them.",
             "ID Lock Repaired",
@@ -3434,7 +3434,7 @@ impl App {
                 let row = self
                     .start_page
                     .as_ref()
-                    .and_then(|page| ui[page.build_list].selection())
+                    .and_then(|page| ui[page.build_list].selected())
                     .unwrap_or(0);
                 if let Some(target) = self.start_state.model.build_targets.get(row).cloned() {
                     self.start_build_target(ui, &target.name);
@@ -4385,7 +4385,7 @@ impl App {
             }
             let panel = document.panel;
             let dirty = document.dirty;
-            ui.set_panel_dirty(panel, dirty);
+            ui.set_dirty(panel, dirty);
         }
         for key in paint_marks {
             if let Some(document) = self.documents.iter().find(|document| document.key == key)
@@ -4439,7 +4439,7 @@ impl App {
                         "Could not save the previous project {}: {name} ({path}): {message}\n\nThat project's changes were not saved completely. Open {} again and try saving once its folder is writable and has free disk space.",
                         active.project_name, active.project_name
                     );
-                    ui.message_box(
+                    ui.message_dialog(
                         self.form,
                         &text,
                         "Save Project",
@@ -4493,7 +4493,7 @@ impl App {
                 let text = format!(
                     "{detail}\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again."
                 );
-                ui.message_box(
+                ui.message_dialog(
                     self.form,
                     &text,
                     "Save Project",
@@ -4909,7 +4909,7 @@ impl App {
                 self.dock,
                 DockPanel::new(title.as_str())
                     .id(id)
-                    .hint(format!("schema/{table}.toml"))
+                    .with_hint(format!("schema/{table}.toml"))
                     .preview(preview),
                 root,
             );
@@ -4978,7 +4978,7 @@ impl App {
                 self.dock,
                 DockPanel::new(title.as_str())
                     .id(id)
-                    .hint("gfx/client_tables.toml")
+                    .with_hint("gfx/client_tables.toml")
                     .preview(preview),
                 root,
             );
@@ -5187,7 +5187,7 @@ impl App {
             let body = Memo::new(text)
                 .read_only(true)
                 .word_wrap(false)
-                .scroll_bars(ScrollBars::Both);
+                .with_scroll_bars(ScrollBars::Both);
             let (panel, _memo) = ui.dock_document(
                 self.dock,
                 DockPanel::new(title.as_str()).id(id).preview(preview),
@@ -5736,7 +5736,7 @@ impl App {
                             document.dirty = !document.undo.is_clean_at(document.save_point);
                             let panel = document.panel;
                             let dirty = document.dirty;
-                            ui.set_panel_dirty(panel, dirty);
+                            ui.set_dirty(panel, dirty);
                         }
                         if let Command::SetGfxFrame {
                             file,
@@ -5774,7 +5774,7 @@ impl App {
                         document.dirty = !document.undo.is_clean_at(document.save_point);
                         let panel = document.panel;
                         let dirty = document.dirty;
-                        ui.set_panel_dirty(panel, dirty);
+                        ui.set_dirty(panel, dirty);
                         if let Some(editor) = document.editor.as_mut() {
                             record_editor::sync_nested_selection(ui, editor);
                             record_editor::refresh_record_editor(
@@ -5834,7 +5834,7 @@ impl App {
                         document.dirty = !document.undo.is_clean_at(document.save_point);
                         let panel = document.panel;
                         let dirty = document.dirty;
-                        ui.set_panel_dirty(panel, dirty);
+                        ui.set_dirty(panel, dirty);
                     }
                     self.refresh_commands(ui);
                     self.sync_caption(ui);
@@ -5926,7 +5926,7 @@ impl App {
             let document = &mut self.documents[doc_index];
             document.dirty = !document.undo.is_clean_at(document.save_point);
             let (panel, dirty) = (document.panel, document.dirty);
-            ui.set_panel_dirty(panel, dirty);
+            ui.set_dirty(panel, dirty);
         }
         dropped
     }
@@ -6058,7 +6058,7 @@ impl App {
                 force_palette,
             );
             let title = map_layer_title(schema, &state.edit.active_layer);
-            ui.set_panel_title(palette.panel, title);
+            ui.set_panel_caption(palette.panel, title);
         }
     }
 
@@ -6611,7 +6611,7 @@ impl App {
             )
             .map(|(schema, state)| map_layer_title(schema, &state.edit.active_layer));
         if let (Some(title), Some(palette)) = (layer_title, self.palette_dock.as_ref()) {
-            ui.set_panel_title(palette.panel, title);
+            ui.set_panel_caption(palette.panel, title);
         }
         let mut revealed = false;
         for (panel, id) in [
@@ -6722,7 +6722,7 @@ impl App {
                     switched,
                 );
                 let title = map_layer_title(schema, &state.edit.active_layer);
-                ui.set_panel_title(palette.panel, title);
+                ui.set_panel_caption(palette.panel, title);
             }
             if let Some(dock) = entity_list_dock.as_mut() {
                 let switched = dock.map_key != map_key;
@@ -7039,7 +7039,7 @@ impl App {
             document.dirty = !document.undo.is_clean_at(document.save_point);
             let panel = document.panel;
             let dirty = document.dirty;
-            ui.set_panel_dirty(panel, dirty);
+            ui.set_dirty(panel, dirty);
         }
         if let Some(effects) = gfx_effects {
             self.apply_gfx_effects(ui, &effects);
@@ -7105,7 +7105,7 @@ impl App {
         {
             let title = document_title(Some(&project), doc_key);
             let panel = self.documents[index].panel;
-            ui.set_panel_title(panel, title);
+            ui.set_panel_caption(panel, title);
         }
         self.refresh_window_menu(ui);
     }
@@ -8150,9 +8150,9 @@ impl App {
             return;
         }
         if let Some(ctx) = self.focused_record_grid(ui) {
-            ui[ctx.grid].select(None);
+            ui[ctx.grid].set_selected(None);
         } else if let Some(ctx) = self.focused_strings_grid(ui) {
-            ui[ctx.grid].select(None);
+            ui[ctx.grid].set_selected(None);
         } else if let Some(doc @ DocKey::GfxPaint { .. }) = self.active_document_key(ui) {
             self.handle_paint_message(
                 ui,
@@ -8268,7 +8268,7 @@ impl App {
             let old_scrolls: Vec<(String, Point)> = old_editor
                 .tab_layouts
                 .iter()
-                .map(|tab| (tab.base_caption.clone(), ui[tab.scroll].position()))
+                .map(|tab| (tab.base_caption.clone(), ui[tab.scroll].scroll_position()))
                 .collect();
             let old_memory: Vec<(String, record_editor::FocusMemory)> = old_editor
                 .tab_layouts
@@ -8337,7 +8337,7 @@ impl App {
                     .iter()
                     .find(|tab| &tab.base_caption == caption)
                 {
-                    ui[tab.scroll].scroll_to(*position);
+                    ui[tab.scroll].set_scroll_position(*position);
                 }
             }
             self.documents[index].editor = Some(editor);
@@ -8465,7 +8465,7 @@ impl App {
                 document.dirty = dirty;
                 document.preview = preview;
                 document.pinned = pinned;
-                ui.set_panel_dirty(panel, document.dirty);
+                ui.set_dirty(panel, document.dirty);
                 ui.set_panel_preview(panel, document.preview);
                 ui.set_panel_tab_pinned(panel, document.pinned);
                 document
@@ -8786,7 +8786,7 @@ impl App {
                         if dropped > 0 {
                             total += dropped;
                             document.dirty = !document.undo.is_clean_at(document.save_point);
-                            ui.set_panel_dirty(document.panel, document.dirty);
+                            ui.set_dirty(document.panel, document.dirty);
                         }
                     }
                     if total > 0 {
@@ -8856,7 +8856,7 @@ impl App {
                         if dropped > 0 {
                             total += dropped;
                             document.dirty = !document.undo.is_clean_at(document.save_point);
-                            ui.set_panel_dirty(document.panel, document.dirty);
+                            ui.set_dirty(document.panel, document.dirty);
                         }
                     }
                     if total > 0 {
@@ -9004,7 +9004,7 @@ impl App {
                         if dropped > 0 {
                             dropped_total += dropped;
                             document.dirty = !document.undo.is_clean_at(document.save_point);
-                            ui.set_panel_dirty(document.panel, document.dirty);
+                            ui.set_dirty(document.panel, document.dirty);
                         }
                     }
                     if dropped_total > 0 {
@@ -9126,7 +9126,7 @@ impl App {
                 .collect();
             for (panel, key) in panels {
                 let title = document_title(Some(&open.project), &key);
-                ui.set_panel_title(panel, title);
+                ui.set_panel_caption(panel, title);
             }
         }
         let focused_document_panel = active_key.as_ref().and_then(|key| {
@@ -9462,7 +9462,7 @@ impl App {
                     status::set_message(ui, app.status, status_message);
                     app.refresh_grid_for_doc(ui, &doc, &path);
                     if ui.has_focus(grid_handle) {
-                        ui[grid_handle].select(Some((row, col)));
+                        ui[grid_handle].set_selected(Some((row, col)));
                         ui.focus(grid_handle);
                     }
                 };
@@ -11513,11 +11513,7 @@ impl App {
                     return None;
                 }
                 let size = dock.size.as_ref()?;
-                Some((
-                    ui[size.width].get_value(),
-                    ui[size.height].get_value(),
-                    dock.anchor,
-                ))
+                Some((ui[size.width].value(), ui[size.height].value(), dock.anchor))
             })
         else {
             return;
@@ -11924,7 +11920,7 @@ impl App {
             let widths: Vec<i32> = ui[list]
                 .columns()
                 .iter()
-                .map(|column| column.get_width())
+                .map(|column| column.width())
                 .collect();
             if widths.is_empty() || columns.get(panel) == Some(&widths) {
                 continue;
@@ -12549,7 +12545,7 @@ impl App {
                 .iter()
                 .find(|document| document.open && &document.key == key)
             {
-                ui.set_panel_title(document.panel, title.clone());
+                ui.set_panel_caption(document.panel, title.clone());
             }
         }
         menus::update_window_menu(ui, self.form, &documents);

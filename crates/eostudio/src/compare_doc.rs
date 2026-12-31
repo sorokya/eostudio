@@ -1045,7 +1045,7 @@ impl CompareDoc {
     }
 
     pub fn selected_row(&self, ui: &Ui<Msg>) -> Option<&CompareRow> {
-        let row = ui[self.list].selection()?;
+        let row = ui[self.list].selected()?;
         let index = *self.visible.get(row)?;
         self.rows.get(index)
     }
@@ -1118,7 +1118,7 @@ impl CompareDoc {
                     .position(|&index| &self.rows[index].id == id)
             })
             .or_else(|| (!self.visible.is_empty()).then_some(0));
-        ui[self.list].select(selected_row);
+        ui[self.list].set_selected(selected_row);
         if let Some(row) = selected_row {
             self.selected_id = self
                 .visible
@@ -1153,7 +1153,7 @@ impl CompareDoc {
     }
 
     fn refresh_controls(&self, ui: &mut Ui<Msg>) {
-        let selected = ui[self.list].selection();
+        let selected = ui[self.list].selected();
         let row = selected
             .and_then(|index| self.visible.get(index))
             .and_then(|&index| self.rows.get(index));
@@ -1265,7 +1265,7 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
         toolbar,
         CheckBox::new("Only &differences")
             .checked(true)
-            .hint("Hide rows whose values match")
+            .with_hint("Hide rows whose values match")
             .bounds(8, 5, 138, 18)
             .on_change(|checked| Msg::Compare(CompareMsg::OnlyDifferences(checked))),
     );
@@ -1279,8 +1279,8 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
         toolbar,
         Button::new("Copy Right")
             .enabled(false)
-            .hint("Copy the selected value from left to right")
-            .accessible_name("Copy selected value from left to right")
+            .with_hint("Copy the selected value from left to right")
+            .with_accessible_name("Copy selected value from left to right")
             .bounds(288, 5, 86, 22)
             .on_click(Msg::Compare(CompareMsg::Copy {
                 from: CompareSide::Left,
@@ -1291,8 +1291,8 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
         toolbar,
         Button::new("Copy Left")
             .enabled(false)
-            .hint("Copy the selected value from right to left")
-            .accessible_name("Copy selected value from right to left")
+            .with_hint("Copy the selected value from right to left")
+            .with_accessible_name("Copy selected value from right to left")
             .bounds(378, 5, 86, 22)
             .on_click(Msg::Compare(CompareMsg::Copy {
                 from: CompareSide::Right,
@@ -1303,8 +1303,8 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
         toolbar,
         Button::new("Copy Group Right")
             .enabled(false)
-            .hint("Copy the selected row's whole group left to right")
-            .accessible_name("Copy the selected group from left to right")
+            .with_hint("Copy the selected row's whole group left to right")
+            .with_accessible_name("Copy the selected group from left to right")
             .bounds(468, 5, 112, 22)
             .on_click(Msg::Compare(CompareMsg::Copy {
                 from: CompareSide::Left,
@@ -1315,8 +1315,8 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
         toolbar,
         Button::new("Copy Group Left")
             .enabled(false)
-            .hint("Copy the selected row's whole group right to left")
-            .accessible_name("Copy the selected group from right to left")
+            .with_hint("Copy the selected row's whole group right to left")
+            .with_accessible_name("Copy the selected group from right to left")
             .bounds(586, 5, 112, 22)
             .on_click(Msg::Compare(CompareMsg::Copy {
                 from: CompareSide::Right,
@@ -1332,18 +1332,18 @@ pub(crate) fn open_compare_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKe
     let list = ui.add(
         root,
         ListView::new()
-            .accessible_name("Compared fields")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Compared fields")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
             .align(Align::Client)
             .small_images(bevel::ImageList::new(1, 1))
-            .column(Column::new("Difference").width(72))
-            .column(Column::new("Field").width(170))
-            .column(Column::new(data.left_name.as_str()).width(220))
-            .column(Column::new(data.right_name.as_str()).width(220))
+            .column(Column::new("Difference").with_width(72))
+            .column(Column::new("Field").with_width(170))
+            .column(Column::new(data.left_name.as_str()).with_width(220))
+            .column(Column::new(data.right_name.as_str()).with_width(220))
             .on_change(|row| Msg::Compare(CompareMsg::Select(row)))
             .on_context_menu(|row, point| Msg::Compare(CompareMsg::ContextMenu { row, point })),
     );
@@ -2116,7 +2116,7 @@ impl App {
             return;
         };
         if row < compare.visible.len() {
-            ui[compare.list].select(Some(row));
+            ui[compare.list].set_selected(Some(row));
             compare.selected_id = compare.row_id_for_display(row);
             compare.refresh_controls(ui);
         }
@@ -2155,7 +2155,7 @@ impl App {
                     && candidate.differs
                     && candidate.right_value.is_some()
             });
-        ui[list].select(Some(row));
+        ui[list].set_selected(Some(row));
         if let Some(compare) = self
             .documents
             .iter_mut()

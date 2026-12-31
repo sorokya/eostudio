@@ -49,19 +49,19 @@ fn fields_columns(project: &Project, schema: Option<&Schema>) -> Vec<GridColumn>
         .map(|(_, label)| label)
         .collect();
     vec![
-        GridColumn::new("Name").width(96),
-        GridColumn::new("Type").width(96).combo(type_labels),
-        GridColumn::new("Min/Max").width(68),
-        GridColumn::new("Default").width(52),
-        GridColumn::new("Label").width(92),
-        GridColumn::new("Group").width(80).combo(group_labels),
-        GridColumn::new("Roles").width(90),
-        GridColumn::new("Ref").width(80).combo(ref_labels),
-        GridColumn::new("Tooltip").width(42).check(),
-        GridColumn::new("Widget").width(56),
-        GridColumn::new("Reserved").width(56).check(),
+        GridColumn::new("Name").with_width(96),
+        GridColumn::new("Type").with_width(96).combo(type_labels),
+        GridColumn::new("Min/Max").with_width(68),
+        GridColumn::new("Default").with_width(52),
+        GridColumn::new("Label").with_width(92),
+        GridColumn::new("Group").with_width(80).combo(group_labels),
+        GridColumn::new("Roles").with_width(90),
+        GridColumn::new("Ref").with_width(80).combo(ref_labels),
+        GridColumn::new("Tooltip").with_width(42).check(),
+        GridColumn::new("Widget").with_width(56),
+        GridColumn::new("Reserved").with_width(56).check(),
         GridColumn::new("Store in File")
-            .width(96)
+            .with_width(96)
             .combo(store_labels),
     ]
 }
@@ -90,7 +90,7 @@ pub(super) fn build(
         root,
         PageControl::new()
             .ctrl_tab_pages(false)
-            .accessible_name("Schema tabs")
+            .with_accessible_name("Schema tabs")
             .align(bevel::Align::Client)
             .on_change({
                 let doc = doc_key.clone();
@@ -192,8 +192,8 @@ pub(super) fn build(
     let description_edit = ui.add(
         tab_scroll(TAB_FIELDS),
         Edit::new("")
-            .accessible_name("Description")
-            .hint("Schema description (shown in empty record editors)")
+            .with_accessible_name("Description")
+            .with_hint("Schema description (shown in empty record editors)")
             .bounds(0, 0, 200, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -212,8 +212,8 @@ pub(super) fn build(
     let label_edit = ui.add(
         tab_scroll(TAB_FIELDS),
         Edit::new("")
-            .accessible_name("Record type name")
-            .hint("Name shown in the project tree, for example Pets")
+            .with_accessible_name("Record type name")
+            .with_hint("Name shown in the project tree, for example Pets")
             .bounds(0, 0, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -232,8 +232,8 @@ pub(super) fn build(
     let singular_edit = ui.add(
         tab_scroll(TAB_FIELDS),
         Edit::new("")
-            .accessible_name("One of them")
-            .hint("Name of one record, for example Pet")
+            .with_accessible_name("One of them")
+            .with_hint("Name of one record, for example Pet")
             .bounds(0, 0, 120, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -257,9 +257,9 @@ pub(super) fn build(
     let icon_combo = ui.add(
         tab_scroll(TAB_FIELDS),
         ComboBox::new()
-            .accessible_name("Table icon")
+            .with_accessible_name("Table icon")
             .style(ComboStyle::DropDownList)
-            .hint("Picture shown in the project tree")
+            .with_hint("Picture shown in the project tree")
             .items(
                 std::iter::once("(App default)".to_owned()).chain(
                     icon_names
@@ -284,10 +284,10 @@ pub(super) fn build(
     let fields_grid = ui.add(
         tab_scroll(TAB_FIELDS),
         Grid::new()
-            .accessible_name("Fields")
+            .with_accessible_name("Fields")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 600, 300)
             .on_select({
                 let doc = doc_key.clone();
@@ -326,10 +326,10 @@ pub(super) fn build(
     let detail_help = ui.add(
         detail_scroll,
         Memo::new("")
-            .accessible_name("Field help")
+            .with_accessible_name("Field help")
             .word_wrap(true)
-            .scroll_bars(ScrollBars::Vertical)
-            .hint("Help text shown in the editor help strip for this field")
+            .with_scroll_bars(ScrollBars::Vertical)
+            .with_hint("Help text shown in the editor help strip for this field")
             .bounds(0, 0, 180, 46)
             .on_change({
                 let doc = doc_key.clone();
@@ -355,7 +355,7 @@ pub(super) fn build(
             ui.add(
                 detail_scroll,
                 Edit::new("")
-                    .accessible_name(name)
+                    .with_accessible_name(name)
                     .bounds(0, 0, 180, 21)
                     .on_change(move |text| {
                         Msg::Schema(SchemaMsg::FieldDetail {
@@ -389,21 +389,21 @@ pub(super) fn build(
     let cases_grid = ui.add(
         detail_scroll,
         Grid::new()
-            .accessible_name("Cases")
+            .with_accessible_name("Cases")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 400, 160)
-            .column(GridColumn::new("When").width(125))
-            .column(GridColumn::new("Label").width(90))
-            .column(GridColumn::new("Help").width(130))
-            .column(GridColumn::new("Unit").width(55))
-            .column(GridColumn::new("Ref").width(72))
-            .column(GridColumn::new("Widget").width(62))
-            .column(GridColumn::new("Labels").width(110))
-            .column(GridColumn::new("Roles").width(110))
-            .column(GridColumn::new("Min").width(48))
-            .column(GridColumn::new("Max").width(48))
+            .column(GridColumn::new("When").with_width(125))
+            .column(GridColumn::new("Label").with_width(90))
+            .column(GridColumn::new("Help").with_width(130))
+            .column(GridColumn::new("Unit").with_width(55))
+            .column(GridColumn::new("Ref").with_width(72))
+            .column(GridColumn::new("Widget").with_width(62))
+            .column(GridColumn::new("Labels").with_width(110))
+            .column(GridColumn::new("Roles").with_width(110))
+            .column(GridColumn::new("Min").with_width(48))
+            .column(GridColumn::new("Max").with_width(48))
             .on_select({
                 let doc = doc_key.clone();
                 move |row, _col| {
@@ -430,8 +430,8 @@ pub(super) fn build(
     let new_group_edit = ui.add(
         tab_scroll(TAB_GROUPS),
         Edit::new("")
-            .accessible_name("New group")
-            .hint("New group name")
+            .with_accessible_name("New group")
+            .with_hint("New group name")
             .bounds(0, 0, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -462,16 +462,16 @@ pub(super) fn build(
     let groups_grid = ui.add(
         tab_scroll(TAB_GROUPS),
         Grid::new()
-            .accessible_name("Groups")
+            .with_accessible_name("Groups")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 500, 300)
-            .column(GridColumn::new("Name").width(130))
-            .column(GridColumn::new("Help").width(190))
-            .column(GridColumn::new("Applies").width(140))
-            .column(GridColumn::new("Detail label").width(130))
-            .column(GridColumn::new("Detail help").width(180))
+            .column(GridColumn::new("Name").with_width(130))
+            .column(GridColumn::new("Help").with_width(190))
+            .column(GridColumn::new("Applies").with_width(140))
+            .column(GridColumn::new("Detail label").with_width(130))
+            .column(GridColumn::new("Detail help").with_width(180))
             .on_edit({
                 let doc = doc_key.clone();
                 move |row, col, text| {
@@ -493,9 +493,9 @@ pub(super) fn build(
     let enum_combo = ui.add(
         tab_scroll(TAB_ENUMS),
         ComboBox::new()
-            .accessible_name("Choice list")
+            .with_accessible_name("Choice list")
             .style(ComboStyle::DropDownList)
-            .hint("Choice list to edit")
+            .with_hint("Choice list to edit")
             .bounds(0, 0, 180, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -510,7 +510,7 @@ pub(super) fn build(
     let enum_layers_link = ui.add(
         tab_scroll(TAB_ENUMS),
         LinkLabel::new("Tile types are easier to edit on the Layers page")
-            .hint("Open the Layers page to edit tile types")
+            .with_hint("Open the Layers page to edit tile types")
             .bounds(0, 0, 360, 16)
             .on_click(Msg::Schema(SchemaMsg::OpenLayers {
                 doc: doc_key.clone(),
@@ -523,8 +523,8 @@ pub(super) fn build(
     let enum_name_edit = ui.add(
         tab_scroll(TAB_ENUMS),
         Edit::new("")
-            .accessible_name("Choice list name")
-            .hint("Name used by schema fields")
+            .with_accessible_name("Choice list name")
+            .with_hint("Name used by schema fields")
             .bounds(0, 0, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -571,8 +571,8 @@ pub(super) fn build(
     let new_value_label_edit = ui.add(
         tab_scroll(TAB_ENUMS),
         Edit::new("")
-            .accessible_name("New value name")
-            .hint("New value name")
+            .with_accessible_name("New value name")
+            .with_hint("New value name")
             .bounds(0, 0, 120, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -591,8 +591,8 @@ pub(super) fn build(
     let new_value_id_edit = ui.add(
         tab_scroll(TAB_ENUMS),
         Edit::new("")
-            .accessible_name("New value number")
-            .hint("Stored number")
+            .with_accessible_name("New value number")
+            .with_hint("Stored number")
             .bounds(0, 0, 60, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -623,10 +623,10 @@ pub(super) fn build(
     let values_grid = ui.add(
         tab_scroll(TAB_ENUMS),
         Grid::new()
-            .accessible_name("Choice values")
+            .with_accessible_name("Choice values")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 500, 180)
             .on_select({
                 let doc = doc_key.clone();
@@ -656,7 +656,7 @@ pub(super) fn build(
     let flags_list = ui.add(
         tab_scroll(TAB_ENUMS),
         ListBox::new()
-            .accessible_name("Flags")
+            .with_accessible_name("Flags")
             .bounds(0, 0, 200, 48)
             .on_change({
                 let doc = doc_key.clone();
@@ -675,9 +675,9 @@ pub(super) fn build(
     let flag_edit = ui.add(
         tab_scroll(TAB_ENUMS),
         Edit::new("")
-            .accessible_name("New flag")
-            .placeholder("New flag")
-            .hint("New flag name")
+            .with_accessible_name("New flag")
+            .with_placeholder("New flag")
+            .with_hint("New flag name")
             .bounds(0, 0, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -712,13 +712,13 @@ pub(super) fn build(
     let attrs_grid = ui.add(
         tab_scroll(TAB_ENUMS),
         Grid::new()
-            .accessible_name("Attributes")
+            .with_accessible_name("Attributes")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 400, 120)
-            .column(GridColumn::new("Attribute").width(150).read_only())
-            .column(GridColumn::new("Value").width(250))
+            .column(GridColumn::new("Attribute").with_width(150).read_only())
+            .column(GridColumn::new("Value").with_width(250))
             .on_edit({
                 let doc = doc_key.clone();
                 move |row, col, text| {
@@ -738,8 +738,8 @@ pub(super) fn build(
     let attr_edit = ui.add(
         tab_scroll(TAB_ENUMS),
         Edit::new("")
-            .accessible_name("Attribute name")
-            .hint("Attribute name")
+            .with_accessible_name("Attribute name")
+            .with_hint("Attribute name")
             .bounds(0, 0, 90, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -758,8 +758,8 @@ pub(super) fn build(
     let attr_value_edit = ui.add(
         tab_scroll(TAB_ENUMS),
         Edit::new("")
-            .accessible_name("Attribute value")
-            .hint("Attribute value")
+            .with_accessible_name("Attribute value")
+            .with_hint("Attribute value")
             .bounds(0, 0, 70, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -792,9 +792,9 @@ pub(super) fn build(
     let layout_combo = ui.add(
         tab_scroll(TAB_LAYOUTS),
         ComboBox::new()
-            .accessible_name("Layout")
+            .with_accessible_name("Layout")
             .style(ComboStyle::DropDownList)
-            .hint("Binary layout to inspect")
+            .with_hint("Binary layout to inspect")
             .bounds(0, 0, 220, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -858,16 +858,20 @@ pub(super) fn build(
     let layout_grid = ui.add(
         tab_scroll(TAB_LAYOUTS),
         Grid::new()
-            .accessible_name("Layout items")
+            .with_accessible_name("Layout items")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 500, 320)
-            .column(GridColumn::new("Item").width(130).read_only())
-            .column(GridColumn::new("Field").width(110))
-            .column(GridColumn::new("Encoding").width(160))
-            .column(GridColumn::new("Length / Count").width(120).read_only())
-            .column(GridColumn::new("Reserved").width(70).check())
+            .column(GridColumn::new("Item").with_width(130).read_only())
+            .column(GridColumn::new("Field").with_width(110))
+            .column(GridColumn::new("Encoding").with_width(160))
+            .column(
+                GridColumn::new("Length / Count")
+                    .with_width(120)
+                    .read_only(),
+            )
+            .column(GridColumn::new("Reserved").with_width(70).check())
             .on_select({
                 let doc = doc_key.clone();
                 move |row, _col| {
@@ -897,8 +901,8 @@ pub(super) fn build(
     let layout_file_edit = ui.add(
         tab_scroll(TAB_LAYOUTS),
         Edit::new("")
-            .accessible_name("File name")
-            .hint("Project-relative data file path, for example pub/pets001.epf")
+            .with_accessible_name("File name")
+            .with_hint("Project-relative data file path, for example pub/pets001.epf")
             .bounds(0, 0, 200, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -917,8 +921,8 @@ pub(super) fn build(
     let layout_split_edit = ui.add(
         tab_scroll(TAB_LAYOUTS),
         Edit::new("")
-            .accessible_name("Split after records")
-            .hint("Start a new numbered file after this many records; empty for one file")
+            .with_accessible_name("Split after records")
+            .with_hint("Start a new numbered file after this many records; empty for one file")
             .bounds(0, 0, 56, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -945,8 +949,8 @@ pub(super) fn build(
         let check = ui.add(
             tab_scroll(TAB_LAYOUTS),
             CheckBox::new(title)
-                .accessible_name(title)
-                .hint("Include this file in the build")
+                .with_accessible_name(title)
+                .with_hint("Include this file in the build")
                 .checked(true)
                 .bounds(0, 0, 50, 17)
                 .on_change({
@@ -976,8 +980,8 @@ pub(super) fn build(
     let layout_header_magic_edit = ui.add(
         tab_scroll(TAB_LAYOUTS),
         Edit::new("")
-            .accessible_name("Header magic")
-            .hint("Three-letter file signature, e.g. EIF")
+            .with_accessible_name("Header magic")
+            .with_hint("Three-letter file signature, e.g. EIF")
             .bounds(0, 0, 110, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -1008,14 +1012,14 @@ pub(super) fn build(
     let layout_header_grid = ui.add(
         tab_scroll(TAB_LAYOUTS),
         Grid::new()
-            .accessible_name("File header")
+            .with_accessible_name("File header")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 400, 90)
-            .column(GridColumn::new("Role").width(120))
-            .column(GridColumn::new("Encoding").width(130))
-            .column(GridColumn::new("Name").width(180))
+            .column(GridColumn::new("Role").with_width(120))
+            .column(GridColumn::new("Encoding").with_width(130))
+            .column(GridColumn::new("Name").with_width(180))
             .on_edit({
                 let doc = doc_key.clone();
                 move |row, col, text| {
@@ -1035,13 +1039,13 @@ pub(super) fn build(
     let sample_records = ui.add(
         tab_scroll(TAB_SAMPLE),
         ListView::new()
-            .accessible_name("Sample records")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Sample records")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .show_header(true)
-            .images(sample_images.clone())
-            .column(Column::new("Record").width(180))
+            .with_images(sample_images.clone())
+            .column(Column::new("Record").with_width(180))
             .bounds(0, 0, 210, 300)
             .on_change({
                 let doc = doc_key.clone();
@@ -1060,9 +1064,9 @@ pub(super) fn build(
     let sample_layout_combo = ui.add(
         tab_scroll(TAB_SAMPLE),
         ComboBox::new()
-            .accessible_name("Sample layout")
+            .with_accessible_name("Sample layout")
             .style(ComboStyle::DropDownList)
-            .hint("Layout used to encode the sample record")
+            .with_hint("Layout used to encode the sample record")
             .bounds(0, 0, 160, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -1096,14 +1100,14 @@ pub(super) fn build(
     let sample_fields_grid = ui.add(
         tab_scroll(TAB_SAMPLE),
         Grid::new()
-            .accessible_name("Sample fields")
+            .with_accessible_name("Sample fields")
             .row_select(true)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(0, 0, 220, 200)
-            .column(GridColumn::new("Field").width(130).read_only())
-            .column(GridColumn::new("Range").width(64).read_only())
-            .column(GridColumn::new("Bytes").width(110).read_only())
+            .column(GridColumn::new("Field").with_width(130).read_only())
+            .column(GridColumn::new("Range").with_width(64).read_only())
+            .column(GridColumn::new("Bytes").with_width(110).read_only())
             .on_select({
                 let doc = doc_key.clone();
                 move |row, _col| {
@@ -1352,7 +1356,7 @@ fn rebuild_sample_list(ui: &mut Ui<Msg>, state: &mut SchemaDoc) {
                 .position(|row| &row.key == key)
         })
         .or_else(|| (!state.sample_record_rows.is_empty()).then_some(0));
-    ui[state.sample_records].select(selected);
+    ui[state.sample_records].set_selected(selected);
     if state.sample_record.is_none() {
         state.sample_record =
             selected.and_then(|row| state.sample_record_rows.get(row).map(|row| row.key.clone()));
@@ -1681,7 +1685,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
             .iter()
             .position(|meta| &meta.path == selected)
     });
-    ui[state.fields_grid].select(selected_row.map(|row| (row, 0)));
+    ui[state.fields_grid].set_selected(selected_row.map(|row| (row, 0)));
     for row in 0..state.field_rows.len() {
         let meta = state.field_rows[row].clone();
         let first = meta
@@ -1752,7 +1756,7 @@ fn refresh_selected_field_detail(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema
             let edit = state.detail_edits[index];
             if ui[edit].text() != value && !ui.has_focus(edit) {
                 ui[edit].set_text(value.clone());
-                ui[edit].select(0, 0);
+                ui[edit].set_selection(0, 0);
             }
             ui[edit].set_hint(value);
             ui[edit].set_enabled(true);
@@ -1815,10 +1819,10 @@ fn refresh_cases(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         .collect();
     ui[state.cases_grid].set_cells(case_cells);
     if let Some(row) = state.selected_case.filter(|row| *row < cases.len()) {
-        ui[state.cases_grid].select(Some((row, 0)));
+        ui[state.cases_grid].set_selected(Some((row, 0)));
     } else {
         state.selected_case = None;
-        ui[state.cases_grid].select(None);
+        ui[state.cases_grid].set_selected(None);
     }
     ui[state.cases_label].set_caption(format!(
         "Cases of {} ({})",
@@ -1833,13 +1837,13 @@ fn refresh_metadata(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     let label_text = schema.label.clone().unwrap_or_default();
     if ui[state.label_edit].text() != label_text && !ui.has_focus(state.label_edit) {
         ui[state.label_edit].set_text(label_text);
-        ui[state.label_edit].select(0, 0);
+        ui[state.label_edit].set_selection(0, 0);
     }
     ui[state.label_edit].set_enabled(true);
     let singular_text = schema.singular.clone().unwrap_or_default();
     if ui[state.singular_edit].text() != singular_text && !ui.has_focus(state.singular_edit) {
         ui[state.singular_edit].set_text(singular_text);
-        ui[state.singular_edit].select(0, 0);
+        ui[state.singular_edit].set_selection(0, 0);
     }
     ui[state.singular_edit].set_enabled(true);
     if let Some(icon) = schema.icon.as_deref()
@@ -1879,7 +1883,7 @@ fn refresh_description_edit(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Sc
     let description = schema.description.clone().unwrap_or_default();
     if ui[state.description_edit].text() != description && !ui.has_focus(state.description_edit) {
         ui[state.description_edit].set_text(description);
-        ui[state.description_edit].select(0, 0);
+        ui[state.description_edit].set_selection(0, 0);
     }
     ui[state.description_edit].set_enabled(true);
 }
@@ -1929,9 +1933,9 @@ fn count_phrase(count: usize, singular: &str, plural: &str) -> String {
 fn set_combo(ui: &mut Ui<Msg>, combo: Handle<ComboBox<Msg>>, items: &[String], selected: usize) {
     ui[combo].set_items(items.iter().cloned());
     if items.is_empty() {
-        ui[combo].select(None);
+        ui[combo].set_selected(None);
     } else {
-        ui[combo].select(Some(selected.min(items.len() - 1)));
+        ui[combo].set_selected(Some(selected.min(items.len() - 1)));
     }
 }
 
@@ -2008,7 +2012,7 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         .selected_flag
         .as_ref()
         .and_then(|selected| state.flag_names.iter().position(|flag| flag == selected));
-    ui[state.flags_list].select(flag_row);
+    ui[state.flags_list].set_selected(flag_row);
     ui[state.flags_label].set_caption(format!("Flags ({})", state.flag_names.len()));
     if let Some(selected) = &state.selected_enum_value
         && !state.enum_values.iter().any(|(label, _)| label == selected)
@@ -2019,13 +2023,13 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         state.selected_enum_value = state.enum_values.first().map(|(label, _)| label.clone());
     }
     let mut columns = vec![
-        GridColumn::new("Value").width(130),
-        GridColumn::new("Number").width(70),
+        GridColumn::new("Value").with_width(130),
+        GridColumn::new("Number").with_width(70),
     ];
     for flag in &state.flag_names {
-        columns.push(GridColumn::new(flag.clone()).width(78).check());
+        columns.push(GridColumn::new(flag.clone()).with_width(78).check());
     }
-    columns.push(GridColumn::new("Attributes").width(190).read_only());
+    columns.push(GridColumn::new("Attributes").with_width(190).read_only());
     ui[state.values_grid].set_columns(columns);
     let cells: Vec<Vec<String>> = state
         .enum_values
@@ -2058,7 +2062,7 @@ fn refresh_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .iter()
             .position(|(label, _)| label == selected)
     });
-    ui[state.values_grid].select(selected_row.map(|row| (row, 0)));
+    ui[state.values_grid].set_selected(selected_row.map(|row| (row, 0)));
     if let Some(row) = selected_row {
         ui[state.values_grid].ensure_visible((row, 0));
     }
@@ -2172,7 +2176,7 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         && !ui.has_focus(state.layout_header_magic_edit)
     {
         ui[state.layout_header_magic_edit].set_text(magic);
-        ui[state.layout_header_magic_edit].select(0, 0);
+        ui[state.layout_header_magic_edit].set_selection(0, 0);
     }
     let document_fields = schema.document_fields();
     let bound_fields: &[Field] = if layout.kind == eostudio_core::schema::LayoutKind::Single {
@@ -2206,7 +2210,7 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         .unwrap_or_default();
     if ui[state.layout_file_edit].text() != file_text && !ui.has_focus(state.layout_file_edit) {
         ui[state.layout_file_edit].set_text(file_text);
-        ui[state.layout_file_edit].select(0, 0);
+        ui[state.layout_file_edit].set_selection(0, 0);
     }
     let split_text = layout
         .split
@@ -2215,7 +2219,7 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         .unwrap_or_default();
     if ui[state.layout_split_edit].text() != split_text && !ui.has_focus(state.layout_split_edit) {
         ui[state.layout_split_edit].set_text(split_text);
-        ui[state.layout_split_edit].select(0, 0);
+        ui[state.layout_split_edit].set_selection(0, 0);
     }
     let builds = if let Some(format) = format.as_deref() {
         eostudio_core::schema::resolved_builds(schema, format, layout)
@@ -2316,7 +2320,7 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .iter()
             .position(|meta| &meta.path == selected)
     });
-    ui[state.layout_grid].select(selected_row.map(|row| (row, 0)));
+    ui[state.layout_grid].set_selected(selected_row.map(|row| (row, 0)));
     if let Some(row) = selected_row {
         ui[state.layout_grid].ensure_visible((row, 0));
     }
@@ -2407,7 +2411,7 @@ fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
                 .iter()
                 .position(|row| &row.key == key)
         }) {
-            ui[state.sample_records].select(Some(row));
+            ui[state.sample_records].set_selected(Some(row));
         }
     }
     let layout = state.sample_layout_name().map(str::to_owned);
@@ -2503,7 +2507,7 @@ fn refresh_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema, proj
             let selected_row = selected_field
                 .as_ref()
                 .and_then(|path| sample.fields.iter().position(|range| &range.path == path));
-            ui[state.sample_fields_grid].select(selected_row.map(|row| (row, 0)));
+            ui[state.sample_fields_grid].set_selected(selected_row.map(|row| (row, 0)));
         }
         Err(error) => {
             state.sample_encoding = None;
@@ -2762,7 +2766,7 @@ pub(super) fn fit_schema_grid_columns(
         return;
     }
     let rows = ui[grid].rows();
-    let row_height = ui[grid].get_row_height(0).max(1);
+    let row_height = ui[grid].row_height(0).max(1);
     let mut natural = vec![0i32; count];
     let mut minimum = vec![0i32; count];
     for (col, natural_width) in natural.iter_mut().enumerate() {
@@ -2832,7 +2836,7 @@ pub(super) fn fit_schema_grid_columns(
         widths = shrink_columns(&minimum, usable);
     }
     for (col, width) in widths.into_iter().enumerate() {
-        if ui[grid].columns()[col].get_width() != width {
+        if ui[grid].columns()[col].width() != width {
             ui[grid].set_column_width(col, width);
         }
     }
@@ -2872,7 +2876,7 @@ fn layout_detail(ui: &mut Ui<Msg>, state: &SchemaDoc, x: i32, y: i32, w: i32) {
     set_bounds!(ui, state.cases_grid, x + margin, cy, inner_w, cases_h);
     fit_schema_grid_columns(ui, state.cases_grid, inner_w, cases_h, 2);
     if let Some(row) = state.selected_case.filter(|row| *row < state.cases.len()) {
-        ui[state.cases_grid].select(Some((row, 0)));
+        ui[state.cases_grid].set_selected(Some((row, 0)));
         ui[state.cases_grid].ensure_visible((row, 0));
     }
 }
@@ -3444,7 +3448,7 @@ fn reveal_sample_field(ui: &mut Ui<Msg>, state: &SchemaDoc) {
             .iter()
             .position(|range| range.path == path)
     }) {
-        ui[state.sample_fields_grid].select(Some((row, 0)));
+        ui[state.sample_fields_grid].set_selected(Some((row, 0)));
         ui[state.sample_fields_grid].ensure_visible((row, 0));
     }
 }

@@ -80,14 +80,14 @@ pub fn show_schema_update_dialog(
     form.add(Label::new("&Preset:").bounds(14, 50, 60, 14));
     let preset_combo = form.add(
         ComboBox::new()
-            .accessible_name("Preset")
+            .with_accessible_name("Preset")
             .style(ComboStyle::DropDownList)
             .items(
                 presets_list
                     .iter()
                     .map(|preset| display::game_version_label(preset)),
             )
-            .selected(preset_index)
+            .with_selected(preset_index)
             .bounds(78, 46, 180, 21)
             .on_change(|row| Msg::Work(WorkMsg::SchemaUpdatePreset(row.unwrap_or(0)))),
     );
@@ -105,7 +105,7 @@ pub fn show_schema_update_dialog(
     );
     let apply_all = form.add(
         Button::new("Apply &All")
-            .hint("Apply every pending change in one undoable step.")
+            .with_hint("Apply every pending change in one undoable step.")
             .enabled(false)
             .bounds(width - 14 - 78 - 8 - 90, height - 35, 90, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM)
@@ -128,7 +128,7 @@ pub fn show_schema_update_dialog(
     );
     let check_all = form.add(
         Button::new("&Check All")
-            .hint("Check every pending change.")
+            .with_hint("Check every pending change.")
             .enabled(false)
             .bounds(14, height - 35, 86, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM)
@@ -136,7 +136,7 @@ pub fn show_schema_update_dialog(
     );
     let uncheck_all = form.add(
         Button::new("&Uncheck All")
-            .hint("Uncheck every pending change.")
+            .with_hint("Uncheck every pending change.")
             .enabled(false)
             .bounds(14 + 86 + 8, height - 35, 98, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM)
@@ -247,7 +247,7 @@ fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog, project: &Project
                 let check = ui.add(
                     dialog.scroll,
                     CheckBox::new(caption)
-                        .hint(detail)
+                        .with_hint(detail)
                         .checked(checked)
                         .bounds(32, y, 786, 17)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
@@ -363,7 +363,7 @@ fn apply_selected(app: &mut App, ui: &mut Ui<Msg>, all: bool) {
             let message = format!("Schema update failed: {error}");
             app.log_output(ui, message.clone());
             status::set_message(ui, app.status, "Schema update failed");
-            ui.message_box(
+            ui.message_dialog(
                 app.form,
                 "Could not update the schemas.\n\nNo changes were made. See Output for details.",
                 "Update Schemas",
@@ -419,7 +419,7 @@ fn apply_selected(app: &mut App, ui: &mut Ui<Msg>, all: bool) {
             let message = format!("Schema update failed: {error}");
             app.log_output(ui, message.clone());
             status::set_message(ui, app.status, "Schema update failed");
-            ui.message_box(
+            ui.message_dialog(
                 app.form,
                 "Could not update the schemas.\n\nNo changes were made. See Output for details.",
                 "Update Schemas",
@@ -455,7 +455,7 @@ impl App {
                 let Some(mut dialog) = self.schema_update_dialog.take() else {
                     return;
                 };
-                ui[dialog.preset_combo].select(Some(dialog.preset_index));
+                ui[dialog.preset_combo].set_selected(Some(dialog.preset_index));
                 rebuild_for_preset(self, ui, &mut dialog);
                 self.schema_update_dialog = Some(dialog);
             }

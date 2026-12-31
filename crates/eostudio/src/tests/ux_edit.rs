@@ -169,7 +169,7 @@ fn r2_edit_ctrl_s_commits_grid_cell_text() {
     };
     let new_number = if old == 2 { 3 } else { 2 };
     select_doc_tab(&mut h, &doc, "Drops");
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text(&new_number.to_string());
@@ -418,7 +418,7 @@ fn r2_edit_invalid_spin_and_grid_block_save() {
         .grid;
     let old_min = value(&h, &target, "drops[0].drops[0].min_amount");
     select_doc_tab(&mut h, &doc, "Drops");
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("abc");
@@ -452,7 +452,7 @@ fn r2_edit_delete_in_grid_cell_edits_text_not_rows() {
     select_doc_tab(&mut h, &doc, "Drops");
     let rows_before = h.ui()[grid].rows();
     assert!(rows_before >= 1);
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("12");

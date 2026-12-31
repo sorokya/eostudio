@@ -47,11 +47,11 @@ pub struct QuestPickSession {
 /// The PickList widget owned by the main form for quest reference picking.
 pub fn picker_widget() -> PickList<Msg> {
     PickList::new()
-        .accessible_name("Choose a record")
-        .placeholder("Filter\u{2026}")
+        .with_accessible_name("Choose a record")
+        .with_placeholder("Filter\u{2026}")
         .visible_rows(10)
         .width(380)
-        .empty_text("No matching records")
+        .with_empty_text("No matching records")
         .on_pick(|index| Msg::Quest(QuestMsg::Picked(index)))
         .on_cancel(Msg::Quest(QuestMsg::PickCancelled))
 }
@@ -113,7 +113,7 @@ fn open_rows(
                 .is_some_and(|choice| choice.key.as_str() == current)
         });
         if selected.is_some() {
-            ui[pick].select(selected);
+            ui[pick].set_selected(selected);
         }
     }
     app.quest_pick_session = Some(QuestPickSession { doc, target, rows });

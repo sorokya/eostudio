@@ -509,7 +509,7 @@ fn ensure_current_visible(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
     };
     let visible_w = (view.width - 24).max(40);
     let visible_h = (view.height - 24).max(40);
-    let pos = ui[doc.scroll].position();
+    let pos = ui[doc.scroll].scroll_position();
     let mut nx = pos.x;
     let mut ny = pos.y;
     if x < pos.x {
@@ -523,7 +523,7 @@ fn ensure_current_visible(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
         ny = (y + h - visible_h).max(0);
     }
     if nx != pos.x || ny != pos.y {
-        ui[doc.scroll].scroll_to(Point::new(nx.max(0), ny.max(0)));
+        ui[doc.scroll].set_scroll_position(Point::new(nx.max(0), ny.max(0)));
     }
 }
 
@@ -767,7 +767,7 @@ pub fn build_gfx_sheet_document(
         dock,
         DockPanel::new(title.as_str())
             .id(doc_key.panel_id())
-            .hint(format!("File {file} \u{00b7} graphic {entry_id}")),
+            .with_hint(format!("File {file} \u{00b7} graphic {entry_id}")),
         content,
     );
     let toolbar = ui.add(
@@ -885,7 +885,7 @@ pub fn build_gfx_sheet_document(
     ];
     for (caption, hint, x, y, w, action) in button_specs {
         let mut button = Button::new(caption)
-            .hint(hint)
+            .with_hint(hint)
             .bounds(x, y, w, 22)
             .on_click(Msg::Gfx(GfxMsg::SheetAction {
                 doc: doc_key.clone(),
@@ -952,8 +952,8 @@ pub fn build_gfx_sheet_document(
                 Some(bevel::Tooltip::new(text.clone()))
             })
             .focusable(true)
-            .accessible_name("Frame grid")
-            .accessible_description(format!(
+            .with_accessible_name("Frame grid")
+            .with_accessible_description(format!(
                 "Arrow keys move the selection; {click} selects several frames; {wheel} zooms; drop a PNG on a frame to replace it.",
                 click = crate::shortcuts::command_plus("click"),
                 wheel = crate::shortcuts::command_plus("wheel"),
@@ -1154,7 +1154,7 @@ fn zoom_step_at(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, delta: i32, pointe
     if delta == 0 {
         return;
     }
-    let scroll_pos = ui[doc.scroll].position();
+    let scroll_pos = ui[doc.scroll].scroll_position();
     let viewport_point = Point::new(pointer.x - scroll_pos.x, pointer.y - scroll_pos.y);
     let hit = hit_frame(doc, pointer).and_then(|index| {
         let rect = doc.cell_rects.get(index).copied()?;
@@ -1191,7 +1191,7 @@ fn zoom_step_at(ui: &mut Ui<Msg>, doc: &mut GfxSheetDocument, delta: i32, pointe
             (cx.round() as i32 - viewport_point.x).max(0),
             (cy.round() as i32 - viewport_point.y).max(0),
         );
-        ui[doc.scroll].scroll_to(next);
+        ui[doc.scroll].set_scroll_position(next);
     }
 }
 
@@ -1728,15 +1728,17 @@ impl App {
                             let delta = if lines > 0 { 1 } else { -1 };
                             zoom_step_at(ui, sheet_doc, delta, event.position);
                         } else {
-                            let pos = ui[sheet_doc.scroll].position();
-                            ui[sheet_doc.scroll]
-                                .scroll_to(Point::new(pos.x, (pos.y - lines * 24).max(0)));
+                            let pos = ui[sheet_doc.scroll].scroll_position();
+                            ui[sheet_doc.scroll].set_scroll_position(Point::new(
+                                pos.x,
+                                (pos.y - lines * 24).max(0),
+                            ));
                         }
                     }
                     MouseKind::HorizontalWheel(lines) if lines != 0 => {
-                        let pos = ui[sheet_doc.scroll].position();
+                        let pos = ui[sheet_doc.scroll].scroll_position();
                         ui[sheet_doc.scroll]
-                            .scroll_to(Point::new((pos.x + lines * 24).max(0), pos.y));
+                            .set_scroll_position(Point::new((pos.x + lines * 24).max(0), pos.y));
                     }
                     MouseKind::WheelPixels { .. } | MouseKind::Zoom { .. } => {
                         let action = sheet_doc.gesture.handle(event.kind, event.modifiers);
@@ -1748,13 +1750,14 @@ impl App {
                                 }
                             }
                             ScrollZoomAction::Pan { x, y } => {
-                                let pos = ui[sheet_doc.scroll].position();
-                                ui[sheet_doc.scroll].scroll_to(Point::new(
+                                let pos = ui[sheet_doc.scroll].scroll_position();
+                                ui[sheet_doc.scroll].set_scroll_position(Point::new(
                                     (pos.x + x.round() as i32).max(0),
                                     (pos.y - y.round() as i32).max(0),
                                 ));
                             }
                             ScrollZoomAction::None => {}
+                            _ => {}
                         }
                     }
                     _ => {}

@@ -1574,7 +1574,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
                 return;
             };
             state.active_tab = index.min(state.tab_captions.len().saturating_sub(1));
-            ui[state.pages].set_active_page(state.active_tab);
+            ui[state.pages].set_selected_index(state.active_tab);
             if state.tab_captions.get(state.active_tab) == Some(&"Layers")
                 && let Some(list) = state.layers.as_ref().map(|layers| layers.list)
             {
@@ -1592,7 +1592,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
                 .unwrap_or(1)
                 .min(state.tab_captions.len().saturating_sub(1));
             state.active_tab = tab;
-            ui[state.pages].set_active_page(tab);
+            ui[state.pages].set_selected_index(tab);
             if let Some(layers) = state.layers.as_mut()
                 && let Some(row) = layers
                     .rows
@@ -3358,35 +3358,35 @@ fn refresh_add_field_dialog(ui: &mut Ui<Msg>, dialog: &AddFieldDialog, schema: &
         .iter()
         .position(|(value, _)| value == &dialog.type_value)
     {
-        ui[dialog.type_combo].select(Some(index));
+        ui[dialog.type_combo].set_selected(Some(index));
     }
     if let Some(index) = dialog
         .parent_options
         .iter()
         .position(|(value, _)| value == &dialog.parent_value)
     {
-        ui[dialog.parent_combo].select(Some(index));
+        ui[dialog.parent_combo].set_selected(Some(index));
     }
     if let Some(index) = dialog
         .ref_options
         .iter()
         .position(|(value, _)| value == &dialog.ref_value)
     {
-        ui[dialog.ref_combo].select(Some(index));
+        ui[dialog.ref_combo].set_selected(Some(index));
     }
     if let Some(index) = dialog
         .group_options
         .iter()
         .position(|(value, _)| value == &dialog.group_value)
     {
-        ui[dialog.group_combo].select(Some(index));
+        ui[dialog.group_combo].set_selected(Some(index));
     }
     if let Some(index) = dialog
         .store_options
         .iter()
         .position(|(value, _)| value == &dialog.store_value)
     {
-        ui[dialog.store_combo].select(Some(index));
+        ui[dialog.store_combo].set_selected(Some(index));
     }
     if ui[dialog.store_warning].caption() != STORE_WARNING {
         ui[dialog.store_warning].set_caption(STORE_WARNING);
@@ -3479,8 +3479,8 @@ fn open_add_field_dialog_for(
     );
     let label_edit = form.add(
         Edit::new("")
-            .accessible_name("Label")
-            .hint("Label shown in the record editor")
+            .with_accessible_name("Label")
+            .with_hint("Label shown in the record editor")
             .bounds(124, 12, width - 138, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -3500,8 +3500,8 @@ fn open_add_field_dialog_for(
     );
     let name_edit = form.add(
         Edit::new("new_field")
-            .accessible_name("Name")
-            .hint("Field name used in schema files")
+            .with_accessible_name("Name")
+            .with_hint("Field name used in schema files")
             .bounds(124, 46, width - 138, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -3534,10 +3534,10 @@ fn open_add_field_dialog_for(
         let doc = doc_key.clone();
         form.add(
             ComboBox::new()
-                .accessible_name(caption.trim_end_matches(':'))
+                .with_accessible_name(caption.trim_end_matches(':'))
                 .style(ComboStyle::DropDownList)
                 .items(labels)
-                .selected(selected_index)
+                .with_selected(selected_index)
                 .bounds(124, y - 4, width - 138, 21)
                 .on_change(move |row| {
                     Msg::Schema(SchemaMsg::AddFieldOption {
@@ -5916,7 +5916,7 @@ fn show_info_dialog(
                 scroll,
                 LinkLabel::new(link.caption.clone())
                     .image(image)
-                    .hint(link.caption.clone())
+                    .with_hint(link.caption.clone())
                     .enabled(link.table.is_some())
                     .bounds(4, 4 + row as i32 * 24, width - 44, 18)
                     .on_click(Msg::Schema(SchemaMsg::DialogLink {

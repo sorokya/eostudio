@@ -88,10 +88,10 @@ pub fn show_settings_dialog(
         appearance_group,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Theme")
-            .hint("Window and control style")
+            .with_accessible_name("Theme")
+            .with_hint("Window and control style")
             .items(theme_names)
-            .selected(theme_index)
+            .with_selected(theme_index)
             .bounds(86, 24, 186, 21)
             .on_change(|row| Msg::Work(WorkMsg::SettingsTheme(row.unwrap_or(0)))),
     );
@@ -109,10 +109,10 @@ pub fn show_settings_dialog(
         appearance_group,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Color Scheme")
-            .hint("Colors for the selected theme")
+            .with_accessible_name("Color Scheme")
+            .with_hint("Colors for the selected theme")
             .items(schemes.clone())
-            .selected(scheme_index)
+            .with_selected(scheme_index)
             .bounds(392, 24, 212, 21)
             .on_change(|row| Msg::Work(WorkMsg::SettingsScheme(row))),
     );
@@ -122,8 +122,8 @@ pub fn show_settings_dialog(
     let projects_edit = form.add_to(
         folders,
         Edit::new(settings.default_projects_folder.clone())
-            .accessible_name("Projects folder")
-            .hint("Leave blank to use the current folder")
+            .with_accessible_name("Projects folder")
+            .with_hint("Leave blank to use the current folder")
             .bounds(98, 24, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsProjectsFolder(text))),
     );
@@ -139,8 +139,8 @@ pub fn show_settings_dialog(
     let import_edit = form.add_to(
         folders,
         Edit::new(settings.default_import_folder.clone())
-            .accessible_name("Import folder")
-            .hint("Leave blank to use the open project folder (or its parent)")
+            .with_accessible_name("Import folder")
+            .with_hint("Leave blank to use the open project folder (or its parent)")
             .bounds(98, 58, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsImportFolder(text))),
     );
@@ -156,8 +156,8 @@ pub fn show_settings_dialog(
     let export_edit = form.add_to(
         folders,
         Edit::new(settings.default_export_folder.clone())
-            .accessible_name("Export folder")
-            .hint("Leave blank to use build inside the project folder")
+            .with_accessible_name("Export folder")
+            .with_hint("Leave blank to use build inside the project folder")
             .bounds(98, 92, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsExportFolder(text))),
     );
@@ -201,10 +201,10 @@ pub fn show_settings_dialog(
         recent_group,
         ListView::new()
             .row_height(list_row)
-            .accessible_name("Recent Projects")
+            .with_accessible_name("Recent Projects")
             .row_select(true)
             .show_header(false)
-            .column(Column::new("Project").width(recent_column.max(120)))
+            .column(Column::new("Project").with_width(recent_column.max(120)))
             .items(recent_items(&settings.recent_projects))
             .bounds(12, 24, recent_list_width, 62),
     );
@@ -227,7 +227,7 @@ pub fn show_settings_dialog(
         startup_group,
         CheckBox::new("Reopen last project on start")
             .checked(settings.reopen_last_project)
-            .hint("Open the most recent project when EO Studio starts")
+            .with_hint("Open the most recent project when EO Studio starts")
             .bounds(12, 22, 300, 18)
             .on_change(|on| Msg::Work(WorkMsg::SettingsReopenLastProject(on))),
     );
@@ -242,7 +242,7 @@ pub fn show_settings_dialog(
         startup_group,
         CheckBox::new("Show Start page when a project opens")
             .checked(settings.show_start_page_on_open)
-            .hint("Open the Start page when a project opens with no documents")
+            .with_hint("Open the Start page when a project opens with no documents")
             .bounds(12, 58, 360, 18)
             .on_change(|on| Msg::Work(WorkMsg::SettingsShowStartPage(on))),
     );
@@ -281,9 +281,9 @@ pub fn show_settings_dialog(
             .modal_result(bevel::ModalResult::Cancel)
             .bounds(width - 12 - 78, height - 35, 78, 23),
     );
-    form.ui()[projects_edit].select(0, 0);
-    form.ui()[import_edit].select(0, 0);
-    form.ui()[export_edit].select(0, 0);
+    form.ui()[projects_edit].set_selection(0, 0);
+    form.ui()[import_edit].set_selection(0, 0);
+    form.ui()[export_edit].set_selection(0, 0);
     form.ui().focus(projects_edit);
     SettingsDialog {
         form: form.id(),
@@ -344,9 +344,9 @@ impl App {
                         .iter()
                         .position(|name| *name == applied.scheme)
                         .unwrap_or(0);
-                    ui[dialog.theme_combo].select(Some(dialog.theme_index));
+                    ui[dialog.theme_combo].set_selected(Some(dialog.theme_index));
                     ui[dialog.scheme_combo].set_items(dialog.schemes.clone());
-                    ui[dialog.scheme_combo].select(Some(dialog.scheme_index));
+                    ui[dialog.scheme_combo].set_selected(Some(dialog.scheme_index));
                 }
             }
             WorkMsg::SettingsScheme(index) => {
@@ -364,7 +364,7 @@ impl App {
                 if let Some(actual) = appearance::select_scheme(ui, &name) {
                     if let Some(dialog) = self.settings_dialog.as_mut() {
                         dialog.scheme_index = index;
-                        ui[dialog.scheme_combo].select(Some(index));
+                        ui[dialog.scheme_combo].set_selected(Some(index));
                     }
                     self.appearance.scheme = actual;
                     self.refresh_after_appearance(ui);

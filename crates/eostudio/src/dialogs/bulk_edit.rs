@@ -311,8 +311,8 @@ pub(crate) fn show_bulk_edit_dialog(
     let filter = form.add_to(
         left_group,
         Edit::new(initial_filter)
-            .accessible_name("Filter records")
-            .placeholder("Filter records\u{2026}")
+            .with_accessible_name("Filter records")
+            .with_placeholder("Filter records\u{2026}")
             .max_length(252)
             .bounds(12, 46, 268, 21)
             .on_change(|text| Msg::Bulk(BulkMsg::Filter(text))),
@@ -330,10 +330,10 @@ pub(crate) fn show_bulk_edit_dialog(
     let type_filter = form.add_to(
         left_group,
         ComboBox::new()
-            .accessible_name("Filter by type")
+            .with_accessible_name("Filter by type")
             .style(ComboStyle::DropDownList)
             .items(type_items)
-            .hint("Show only records of this type.")
+            .with_hint("Show only records of this type.")
             .bounds(48, 72, 232, 21)
             .on_change(|row| {
                 Msg::Bulk(BulkMsg::TypeFilter(match row {
@@ -351,20 +351,20 @@ pub(crate) fn show_bulk_edit_dialog(
     let level_filter = form.add_to(
         left_group,
         Edit::new("")
-            .accessible_name("Filter by level")
-            .placeholder("Any")
+            .with_accessible_name("Filter by level")
+            .with_placeholder("Any")
             .max_length(16)
-            .hint("Show records at a level, for example 10 or 5-15.")
+            .with_hint("Show records at a level, for example 10 or 5-15.")
             .bounds(48, 98, 120, 21)
             .on_change(|text| Msg::Bulk(BulkMsg::LevelFilter(text))),
     );
     let list = form.add_to(
         left_group,
         ListView::new()
-            .accessible_name("Records to edit")
+            .with_accessible_name("Records to edit")
             .row_select(true)
             .show_header(false)
-            .column(Column::new("Record").width(LIST_COLUMN_WIDTH))
+            .column(Column::new("Record").with_width(LIST_COLUMN_WIDTH))
             .multi_select(false)
             .bounds(12, 126, 268, 282)
             .on_toggle(|row, checked| Msg::Bulk(BulkMsg::ToggleRow { row, checked }))
@@ -379,7 +379,7 @@ pub(crate) fn show_bulk_edit_dialog(
     let select_all = form.add_to(
         left_group,
         Button::new("Select &All")
-            .hint("Check every record shown by the filter.")
+            .with_hint("Check every record shown by the filter.")
             .bounds(12, 414, 88, 23)
             .on_click(Msg::Bulk(BulkMsg::SelectAll)),
     );
@@ -387,7 +387,7 @@ pub(crate) fn show_bulk_edit_dialog(
     form.add_to(
         left_group,
         Button::new("&Clear")
-            .hint("Uncheck every record.")
+            .with_hint("Uncheck every record.")
             .bounds(106, 414, 68, 23)
             .on_click(Msg::Bulk(BulkMsg::ClearSelection)),
     );
@@ -403,16 +403,16 @@ pub(crate) fn show_bulk_edit_dialog(
     let preview = form.add_to(
         right_group,
         ListView::new()
-            .accessible_name("Before and after values")
+            .with_accessible_name("Before and after values")
             .row_select(true)
             .multi_select(false)
             .hide_selection(false)
             .show_header(true)
             .row_height(18)
-            .column(Column::new("Record").width(160))
-            .column(Column::new("Field").width(120))
-            .column(Column::new("Before").width(120))
-            .column(Column::new("After").width(144))
+            .column(Column::new("Record").with_width(160))
+            .column(Column::new("Field").with_width(120))
+            .column(Column::new("Before").with_width(120))
+            .column(Column::new("After").with_width(144))
             .bounds(12, 262, 568, 178),
     );
 
@@ -424,7 +424,7 @@ pub(crate) fn show_bulk_edit_dialog(
     );
     let clear_button = form.add(
         Button::new("&Reset Fields")
-            .hint("Discard every pending field change.")
+            .with_hint("Discard every pending field change.")
             .enabled(false)
             .bounds(14, 550, 112, 23)
             .on_click(Msg::Bulk(BulkMsg::ClearEdits)),
@@ -444,14 +444,14 @@ pub(crate) fn show_bulk_edit_dialog(
     );
     let ref_pick = form.add(
         PickList::new()
-            .accessible_name("Choose a reference")
-            .placeholder("Filter\u{2026}")
+            .with_accessible_name("Choose a reference")
+            .with_placeholder("Filter\u{2026}")
             .visible_rows(9)
             .width(380)
             .on_pick(|index| Msg::Bulk(BulkMsg::RefPicked(index)))
             .on_cancel(Msg::Bulk(BulkMsg::RefCancelled)),
     );
-    form.ui()[type_filter].select(Some(0));
+    form.ui()[type_filter].set_selected(Some(0));
     if type_field.is_none() {
         form.ui()[type_filter].set_enabled(false);
     }
@@ -500,7 +500,7 @@ pub(crate) fn show_bulk_edit_dialog(
         let label = ui.add(
             scroll,
             Label::new(caption)
-                .hint(help.clone())
+                .with_hint(help.clone())
                 .bounds(6, y + 3, 130, 14),
         );
         let widget = match kind {
@@ -508,8 +508,8 @@ pub(crate) fn show_bulk_edit_dialog(
                 let edit = ui.add(
                     scroll,
                     Edit::new("")
-                        .accessible_name(full_label.clone())
-                        .hint(help.clone())
+                        .with_accessible_name(full_label.clone())
+                        .with_hint(help.clone())
                         .bounds(142, y, 150, 21)
                         .on_change({
                             let path = path.clone();
@@ -533,10 +533,10 @@ pub(crate) fn show_bulk_edit_dialog(
                 let op = ui.add(
                     scroll,
                     ComboBox::new()
-                        .accessible_name(format!("{full_label} operation"))
+                        .with_accessible_name(format!("{full_label} operation"))
                         .style(ComboStyle::DropDownList)
                         .items(op_labels)
-                        .hint("Set a value, or add, subtract or change by a percent within the field's limits.")
+                        .with_hint("Set a value, or add, subtract or change by a percent within the field's limits.")
                         .bounds(298, y, 86, 21)
                         .on_change({
                             let path = path.clone();
@@ -548,7 +548,7 @@ pub(crate) fn show_bulk_edit_dialog(
                             }
                         }),
                 );
-                ui[op].select(Some(0));
+                ui[op].set_selected(Some(0));
                 dialog.number_ops.insert(path.clone(), op);
                 BulkWidget::Int { edit }
             }
@@ -560,8 +560,8 @@ pub(crate) fn show_bulk_edit_dialog(
                 let edit = ui.add(
                     scroll,
                     Edit::new("")
-                        .accessible_name(full_label.clone())
-                        .hint(help.clone())
+                        .with_accessible_name(full_label.clone())
+                        .with_hint(help.clone())
                         .max_length(max_length)
                         .bounds(142, y, 240, 21)
                         .on_change({
@@ -580,8 +580,8 @@ pub(crate) fn show_bulk_edit_dialog(
                 let check = ui.add(
                     scroll,
                     CheckBox::new("")
-                        .accessible_name(full_label.clone())
-                        .hint(help.clone())
+                        .with_accessible_name(full_label.clone())
+                        .with_hint(help.clone())
                         .bounds(142, y + 2, 240, 17)
                         .on_change({
                             let path = path.clone();
@@ -599,8 +599,8 @@ pub(crate) fn show_bulk_edit_dialog(
                 let check = ui.add(
                     scroll,
                     CheckBox::new("")
-                        .accessible_name(full_label.clone())
-                        .hint(help.clone())
+                        .with_accessible_name(full_label.clone())
+                        .with_hint(help.clone())
                         .bounds(142, y + 2, 240, 17)
                         .on_state({
                             let path = path.clone();
@@ -618,10 +618,10 @@ pub(crate) fn show_bulk_edit_dialog(
                 let combo = ui.add(
                     scroll,
                     ComboBox::new()
-                        .accessible_name(full_label.clone())
+                        .with_accessible_name(full_label.clone())
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
-                        .hint(help.clone())
+                        .with_hint(help.clone())
                         .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
@@ -643,10 +643,10 @@ pub(crate) fn show_bulk_edit_dialog(
                 let combo = ui.add(
                     scroll,
                     ComboBox::new()
-                        .accessible_name(full_label.clone())
+                        .with_accessible_name(full_label.clone())
                         .style(ComboStyle::DropDownList)
                         .items(labels.clone())
-                        .hint(help.clone())
+                        .with_hint(help.clone())
                         .bounds(142, y, 240, 21)
                         .on_change({
                             let path = path.clone();
@@ -670,14 +670,14 @@ pub(crate) fn show_bulk_edit_dialog(
                     scroll,
                     Label::new("(none)")
                         .show_accel_char(false)
-                        .hint(help.clone())
+                        .with_hint(help.clone())
                         .bounds(142, y + 3, 160, 14),
                 );
                 let button = ui.add(
                     scroll,
                     Button::new("Choose\u{2026}")
-                        .accessible_name(format!("Choose {full_label}"))
-                        .hint(format!("Choose the {full_label} for all chosen records"))
+                        .with_accessible_name(format!("Choose {full_label}"))
+                        .with_hint(format!("Choose the {full_label} for all chosen records"))
                         .bounds(310, y, 78, 21)
                         .on_click(Msg::Bulk(BulkMsg::OpenRef { path: path.clone() })),
                 );
@@ -875,7 +875,7 @@ fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, project: &Project
     let list = dialog.list;
     ui[list].set_items(items);
     if !dialog.shown.is_empty() {
-        ui[list].select(Some(0));
+        ui[list].set_selected(Some(0));
     }
     refresh_count(ui, dialog);
 }
@@ -1172,7 +1172,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                 path.clone(),
                 *combo,
                 ui[*combo]
-                    .selection()
+                    .selected()
                     .map(BulkNumberOp::from_index)
                     .unwrap_or_default(),
             )
@@ -1196,9 +1196,9 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                     ui[*edit].set_text(text.clone());
                 }
                 if let Some(combo) = dialog.number_ops.get(&row.path).copied()
-                    && ui[combo].selection() != Some(op.index())
+                    && ui[combo].selected() != Some(op.index())
                 {
-                    ui[combo].select(Some(op.index()));
+                    ui[combo].set_selected(Some(op.index()));
                 }
             }
             if !active && !keys.is_empty() {
@@ -1224,7 +1224,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                 } => {
                     offset.set(0);
                     ui[*combo].set_items(labels.clone());
-                    ui[*combo].select(None);
+                    ui[*combo].set_selected(None);
                 }
                 BulkWidget::Enum {
                     combo,
@@ -1234,7 +1234,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                 } => {
                     offset.set(0);
                     ui[*combo].set_items(labels.clone());
-                    ui[*combo].select(None);
+                    ui[*combo].set_selected(None);
                 }
                 BulkWidget::Ref { value, .. } => {
                     ui[*value].set_caption("(none)".to_owned());
@@ -1349,7 +1349,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                 {
                     offset.set(0);
                     ui[*combo].set_items(labels.clone());
-                    ui[*combo].select(Some(number as usize));
+                    ui[*combo].set_selected(Some(number as usize));
                     set_state(ui, row, "");
                 }
                 Some(CommonValue::Uniform(Value::Int(number))) => {
@@ -1357,7 +1357,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                     let mut items = labels.clone();
                     items.push(format!("Stored value {number}"));
                     ui[*combo].set_items(items);
-                    ui[*combo].select(Some(labels.len()));
+                    ui[*combo].set_selected(Some(labels.len()));
                     set_state(ui, row, "");
                 }
                 _ => {
@@ -1365,7 +1365,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                     let mut items = vec![MIXED_TEXT.to_owned()];
                     items.extend(labels.iter().cloned());
                     ui[*combo].set_items(items);
-                    ui[*combo].select(Some(0));
+                    ui[*combo].set_selected(Some(0));
                     set_state(ui, row, MIXED_TEXT);
                 }
             },
@@ -1379,13 +1379,13 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                     if let Some(index) = variants.iter().position(|v| v == &variant) {
                         offset.set(0);
                         ui[*combo].set_items(labels.clone());
-                        ui[*combo].select(Some(index));
+                        ui[*combo].set_selected(Some(index));
                     } else {
                         offset.set(0);
                         let mut items = labels.clone();
                         items.push(format!("Unknown ({})", display::humanize_slug(&variant)));
                         ui[*combo].set_items(items);
-                        ui[*combo].select(Some(labels.len()));
+                        ui[*combo].set_selected(Some(labels.len()));
                     }
                     set_state(ui, row, "");
                 }
@@ -1394,7 +1394,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                     let mut items = labels.clone();
                     items.push(format!("Unknown ({number})"));
                     ui[*combo].set_items(items);
-                    ui[*combo].select(Some(labels.len()));
+                    ui[*combo].set_selected(Some(labels.len()));
                     set_state(ui, row, "");
                 }
                 _ => {
@@ -1402,7 +1402,7 @@ fn refresh_untouched_fields(ui: &mut Ui<Msg>, dialog: &mut BulkEditDialog, proje
                     let mut items = vec![MIXED_TEXT.to_owned()];
                     items.extend(labels.iter().cloned());
                     ui[*combo].set_items(items);
-                    ui[*combo].select(Some(0));
+                    ui[*combo].set_selected(Some(0));
                     set_state(ui, row, MIXED_TEXT);
                 }
             },
@@ -1828,7 +1828,7 @@ impl App {
             BulkMsg::IntOp { path, op } => {
                 if let Some(index) = find_field_index(&dialog, &path) {
                     if let Some(combo) = dialog.number_ops.get(&path).copied() {
-                        ui[combo].select(Some(op.index()));
+                        ui[combo].set_selected(Some(op.index()));
                     }
                     // Choosing an arithmetic operation starts a fresh amount:
                     // clear any typed text so the field, preview and applied
@@ -1846,7 +1846,7 @@ impl App {
                     let op = dialog
                         .number_ops
                         .get(&path)
-                        .and_then(|combo| ui[*combo].selection())
+                        .and_then(|combo| ui[*combo].selected())
                         .map(BulkNumberOp::from_index)
                         .unwrap_or(BulkNumberOp::Set);
                     let row = &mut dialog.fields[index];
@@ -1910,7 +1910,7 @@ impl App {
                         if label_index < count {
                             dialog.fields[index].draft = Some(BulkDraft::Choice(label_index));
                             if let BulkWidget::Choice { combo, .. } = &dialog.fields[index].widget {
-                                ui[*combo].select(Some(selected_row));
+                                ui[*combo].set_selected(Some(selected_row));
                             }
                             refresh_untouched_fields(ui, &mut dialog, project);
                             refresh_message(ui, &mut dialog, project);
@@ -1940,7 +1940,7 @@ impl App {
                         if variant_index < count {
                             dialog.fields[index].draft = Some(BulkDraft::Enum(variant_index));
                             if let BulkWidget::Enum { combo, .. } = &dialog.fields[index].widget {
-                                ui[*combo].select(Some(selected_row));
+                                ui[*combo].set_selected(Some(selected_row));
                             }
                             refresh_untouched_fields(ui, &mut dialog, project);
                             refresh_message(ui, &mut dialog, project);
@@ -1977,7 +1977,7 @@ impl App {
                                 .position(|candidate| candidate.as_ref() == Some(&key))
                         })
                         .unwrap_or(0);
-                    ui[dialog.ref_pick].select(Some(selected));
+                    ui[dialog.ref_pick].set_selected(Some(selected));
                     let button = match &dialog.fields[index].widget {
                         BulkWidget::Ref { button, .. } => *button,
                         _ => unreachable!(),
@@ -2019,7 +2019,7 @@ impl App {
                     set_row_error(ui, row, None);
                 }
                 for combo in dialog.number_ops.values().copied() {
-                    ui[combo].select(Some(0));
+                    ui[combo].set_selected(Some(0));
                 }
                 refresh_untouched_fields(ui, &mut dialog, project);
                 refresh_message(ui, &mut dialog, project);

@@ -730,9 +730,9 @@ pub(super) fn scroll_field_into_view(
         };
         (scroll_rect, target_rect)
     };
-    let current = h.ui()[scroll].position().y;
+    let current = h.ui()[scroll].scroll_position().y;
     let new_y = current + (target_rect.y - scroll_rect.y) - 8;
-    h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
+    h.ui()[scroll].set_scroll_position(Point::new(0, new_y.max(0)));
     h.paint();
 }
 
@@ -2280,10 +2280,10 @@ pub(super) fn u1_assert_skill_master_layout(
         editor.tab_captions()
     );
     let scroll = editor.scroll;
-    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 1000));
     h.paint();
     assert_eq!(
-        h.ui()[scroll].position().y,
+        h.ui()[scroll].scroll_position().y,
         0,
         "{label}: skill master does not need vertical scrolling"
     );
@@ -2648,7 +2648,7 @@ pub(super) fn w2_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
         .and_then(|document| document.editor.as_ref())
         .map(|editor| editor.scroll)
     {
-        h.ui()[scroll].scroll_to(Point::new(0, 0));
+        h.ui()[scroll].set_scroll_position(Point::new(0, 0));
         h.paint();
     }
 }
@@ -2744,7 +2744,10 @@ pub(super) fn open_review_project(
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     maximize_main_form(&mut h);
     h.paint();
     h.paint();

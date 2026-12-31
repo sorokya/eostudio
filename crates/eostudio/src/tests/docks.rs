@@ -114,7 +114,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     };
     assert_eq!(group_of(palette_id), group_of(entity_id));
     assert_eq!(group_of(entity_id), group_of(properties_id));
-    assert_eq!(h.ui()[host].panel_title(palette_id), Some("Ground"));
+    assert_eq!(h.ui()[host].panel_caption(palette_id), Some("Ground"));
     assert_eq!(h.ui()[host].is_panel_active(palette_id), Some(true));
     save_app_screenshot(&mut h, "fb2-docks-right-tabs.png");
 
@@ -153,7 +153,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         "selecting a layer activates the layer palette/properties tab"
     );
     assert_eq!(
-        h.ui()[host].panel_title(palette_id),
+        h.ui()[host].panel_caption(palette_id),
         Some(entity_label.as_str()),
         "the tab title follows the selected layer"
     );
@@ -176,7 +176,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     }));
     h.paint();
     assert_eq!(h.ui()[host].is_panel_active(palette_id), Some(true));
-    assert_eq!(h.ui()[host].panel_title(palette_id), Some("Ground"));
+    assert_eq!(h.ui()[host].panel_caption(palette_id), Some("Ground"));
 
     // Eye Dropper activates the layer tab too.
     h.send(Msg::Map(MapMsg::Edit {
@@ -281,7 +281,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
     );
     let git_list = h.app().git.widgets.list;
     assert_eq!(
-        h.ui()[git_list].columns()[0].get_width(),
+        h.ui()[git_list].columns()[0].width(),
         333,
         "Git column widths restored per project"
     );
@@ -303,7 +303,7 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         );
     }
     assert_eq!(
-        h.ui()[host].panel_title(palette_id),
+        h.ui()[host].panel_caption(palette_id),
         Some("Ground"),
         "layer tab title is restored dynamically"
     );
@@ -506,12 +506,12 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     let problems_list = h.app().problems_list;
     let find_list = h.app().find.widgets.list;
     assert_eq!(
-        h.ui()[problems_list].columns()[3].get_width(),
+        h.ui()[problems_list].columns()[3].width(),
         411,
         "Problems column widths restored"
     );
     assert_eq!(
-        h.ui()[find_list].columns()[0].get_width(),
+        h.ui()[find_list].columns()[0].width(),
         255,
         "Find column widths restored"
     );
@@ -658,8 +658,11 @@ fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         wait_project(&mut h, &project_dir);
         let form = h.app().form;
-        h.ui()
-            .set_form_size(form, width as i32 - 4, height as i32 - 4);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32 - 4, height as i32 - 4)
+        };
         h.paint();
         let project_panel = h.app().project_panel;
         let git_panel = h.app().git_panel;
@@ -807,7 +810,7 @@ fn expanded_item_keys(h: &mut Harness<App>, count: usize) -> Vec<Key> {
     h.send(Msg::Tree(TreeMsg::Expand(root)));
     h.paint();
     let tree = h.app().project_tree;
-    h.ui()[tree].select(Some(root));
+    h.ui()[tree].set_selected(Some(root));
     h.paint();
     let tree = h.app().project_tree;
     let children = h.ui()[tree]
@@ -1205,8 +1208,11 @@ fn w3_docs_split_pinned_screenshots_and_layout_at_1024_and_1920() {
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         wait_project(&mut h, &project_dir);
         let form = h.app().form;
-        h.ui()
-            .set_form_size(form, width as i32 - 4, height as i32 - 4);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32 - 4, height as i32 - 4)
+        };
         h.paint();
         let doc1 = m47_v1_open_record(&mut h, "items", &keys[0]);
         let doc2 = m47_v1_open_record(&mut h, "items", &keys[1]);
@@ -1723,7 +1729,12 @@ fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
     let hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
     let mut large = Harness::<App>::new(1600, 900).expect("a GPU adapter");
     let large_form = large.app().form;
-    large.ui().set_form_size(large_form, 1600, 900);
+    {
+        let __r = large.ui().form_rect(large_form).unwrap_or_default();
+        large
+            .ui()
+            .set_form_bounds(large_form, __r.x, __r.y, 1600, 900)
+    };
     wait_project(&mut large, &project_dir);
     let host = large.app().dock;
     let mut layout = large.ui()[host].layout();
@@ -1739,7 +1750,12 @@ fn saved_layout_sizes_are_limited_when_opening_in_a_smaller_window() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
     let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
     let small_form = small.app().form;
-    small.ui().set_form_size(small_form, 900, 700);
+    {
+        let __r = small.ui().form_rect(small_form).unwrap_or_default();
+        small
+            .ui()
+            .set_form_bounds(small_form, __r.x, __r.y, 900, 700)
+    };
     wait_project(&mut small, &project_dir);
     small.paint();
     small.paint();
@@ -1952,7 +1968,7 @@ fn r7_tab_menu_pins_unpins_clicked_tab_and_remembers_it() {
         .find(&format!("record:items:{}", keys[0].as_str()))
         .expect("clicked document tree node");
     assert!(
-        h.ui()[tree].selected_nodes().contains(&node),
+        h.ui()[tree].selected_rows().contains(&node),
         "Show in Project Tree selects the clicked tab's record"
     );
 
@@ -2036,7 +2052,10 @@ fn r7_tab_menu_with_pinned_tab_screenshot_at_1024() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     wait_project(&mut h, &project_dir);
     let form = h.app().form;
-    h.ui().set_form_size(form, 1020, 764);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1020, 764)
+    };
     h.paint();
     let keys = m47_v1_sorted_keys(&project, "items");
     assert!(keys.len() >= 3, "three items for tabs");
@@ -2129,9 +2148,9 @@ fn r12_schema_rebuild_keeps_tabs_order_active_pin_and_scroll_with_real_clicks() 
     select_doc_tab(&mut h, &d1, "Stats");
     h.paint();
     let scroll = w2_editor(&h, &d1).scroll;
-    h.ui()[scroll].scroll_to(Point::new(0, 40));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 40));
     h.paint();
-    let before_scroll = h.ui()[scroll].position();
+    let before_scroll = h.ui()[scroll].scroll_position();
     assert!(
         before_scroll.y > 0,
         "item Stats form is scrollable: {before_scroll:?}"
@@ -2197,7 +2216,7 @@ fn r12_schema_rebuild_keeps_tabs_order_active_pin_and_scroll_with_real_clicks() 
         "rebuilt form has the new schema field"
     );
     assert_eq!(
-        h.ui()[editor.scroll].position(),
+        h.ui()[editor.scroll].scroll_position(),
         before_scroll,
         "scroll position survives the schema rebuild"
     );
@@ -2220,7 +2239,7 @@ fn r12_schema_rebuild_keeps_tabs_order_active_pin_and_scroll_with_real_clicks() 
     );
     let editor = w2_editor(&h, &d1);
     assert_eq!(
-        h.ui()[editor.scroll].position(),
+        h.ui()[editor.scroll].scroll_position(),
         before_scroll,
         "scroll position returns with the tab"
     );

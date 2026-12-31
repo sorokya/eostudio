@@ -96,27 +96,27 @@ fn show_dialog(
     form.add(Label::new("&Format:").bounds(14, 50, 104, 14));
     let format_combo = form.add(
         ComboBox::new()
-            .accessible_name("Format")
+            .with_accessible_name("Format")
             .style(ComboStyle::DropDownList)
             .items(GuiExportFormat::ALL.iter().map(|format| format.label()))
-            .selected(format_index)
+            .with_selected(format_index)
             .bounds(126, 46, 300, 21)
             .on_change(|row| Msg::GuiExport(GuiExportMsg::Format(row.unwrap_or(0)))),
     );
     form.add(Label::new("&Pictures:").bounds(14, 80, 104, 14));
     let pictures_combo = form.add(
         ComboBox::new()
-            .accessible_name("Pictures")
+            .with_accessible_name("Pictures")
             .style(ComboStyle::DropDownList)
             .items(GuiPictures::ALL.iter().map(|pictures| pictures.label()))
-            .selected(pictures_index)
+            .with_selected(pictures_index)
             .bounds(126, 76, 300, 21)
             .on_change(|row| Msg::GuiExport(GuiExportMsg::Pictures(row.unwrap_or(0)))),
     );
     form.add(Label::new("&Output Folder:").bounds(14, 110, 104, 14));
     let output_edit = form.add(
         Edit::new(output)
-            .accessible_name("Output folder")
+            .with_accessible_name("Output folder")
             .bounds(126, 106, width - 126 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::GuiExport(GuiExportMsg::Output(text))),
     );
@@ -130,7 +130,7 @@ fn show_dialog(
         group,
         CheckBox::new("Include example page and guide")
             .checked(include_example)
-            .hint("Write GUIDE.md and the example viewer page")
+            .with_hint("Write GUIDE.md and the example viewer page")
             .bounds(14, 20, width - 60, 17)
             .on_change(|checked| Msg::GuiExport(GuiExportMsg::Example(checked))),
     );
@@ -138,7 +138,7 @@ fn show_dialog(
         group,
         CheckBox::new("Include previews")
             .checked(include_previews)
-            .hint("Write the screen previews used for design and comparison")
+            .with_hint("Write the screen previews used for design and comparison")
             .bounds(14, 39, width - 60, 17)
             .on_change(|checked| Msg::GuiExport(GuiExportMsg::Previews(checked))),
     );
@@ -150,7 +150,7 @@ fn show_dialog(
             format!("Include item, spell and NPC pictures ({picture_summary})")
         })
         .checked(include_pictures)
-        .hint("Write the sample item, spell, NPC and other picture_kind pictures used by the example data")
+        .with_hint("Write the sample item, spell, NPC and other picture_kind pictures used by the example data")
         .bounds(14, 58, width - 60, 17)
         .on_change(|checked| Msg::GuiExport(GuiExportMsg::IncludePictures(checked))),
     );
@@ -174,7 +174,7 @@ fn show_dialog(
     );
     form.ui().focus(output_edit);
     let output_end = form.ui()[output_edit].text().chars().count();
-    form.ui()[output_edit].select(output_end, output_end);
+    form.ui()[output_edit].set_selection(output_end, output_end);
     let dialog = GuiExportDialog {
         form: form.id(),
         format_combo,
@@ -209,13 +209,13 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &GuiExportDialog) {
     });
     if !ui.has_focus(dialog.output_edit) {
         let end = ui[dialog.output_edit].text().chars().count();
-        ui[dialog.output_edit].select(end, end);
+        ui[dialog.output_edit].set_selection(end, end);
     }
-    if ui[dialog.format_combo].selection() != Some(dialog.format_index) {
-        ui[dialog.format_combo].select(Some(dialog.format_index));
+    if ui[dialog.format_combo].selected() != Some(dialog.format_index) {
+        ui[dialog.format_combo].set_selected(Some(dialog.format_index));
     }
-    if ui[dialog.pictures_combo].selection() != Some(dialog.pictures_index) {
-        ui[dialog.pictures_combo].select(Some(dialog.pictures_index));
+    if ui[dialog.pictures_combo].selected() != Some(dialog.pictures_index) {
+        ui[dialog.pictures_combo].set_selected(Some(dialog.pictures_index));
     }
     if ui[dialog.example_check].is_checked() != dialog.include_example {
         ui[dialog.example_check].set_checked(dialog.include_example);

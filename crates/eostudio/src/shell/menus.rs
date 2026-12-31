@@ -198,7 +198,7 @@ fn format_item(caption: &str, action: crate::msg::GuiToolAction) -> MenuItem<Msg
     let mut item =
         MenuItem::new(caption).on_click(Msg::Gui(crate::msg::GuiMsg::ToolActive(action)));
     if let Some(shortcut) = crate::shortcuts::gui_tool_shortcut(action) {
-        item = item.shortcut(shortcut);
+        item = item.with_shortcut(shortcut);
     }
     item
 }

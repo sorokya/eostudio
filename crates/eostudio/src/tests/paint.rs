@@ -186,12 +186,12 @@ fn check_no_help_tooltip(h: &mut Harness<App>, key: &DocKey) {
                 .collect::<Vec<_>>(),
         )
     };
-    assert!(h.ui()[canvas].hint_text().is_empty());
-    assert!(h.ui()[layers].hint_text().is_empty());
-    assert!(h.ui()[palette].hint_text().is_empty());
-    assert!(h.ui()[frames].hint_text().is_empty());
+    assert!(h.ui()[canvas].hint().is_empty());
+    assert!(h.ui()[layers].hint().is_empty());
+    assert!(h.ui()[palette].hint().is_empty());
+    assert!(h.ui()[frames].hint().is_empty());
     for handle in tools {
-        let hint = h.ui()[handle].hint_text();
+        let hint = h.ui()[handle].hint();
         assert!(!hint.is_empty(), "tool buttons have a short tooltip");
         assert!(!hint.contains('\n'), "tool tooltips are one line: {hint:?}");
     }
@@ -1781,7 +1781,11 @@ fn r3_paint_layout_fits_1024_and_1920_and_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
 
         // Goat, with a stroke and the frame strip visible.
@@ -3207,7 +3211,10 @@ fn r3_paint_frame_strip_height_follows_rows_and_keeps_user_splitter() {
     );
     // A window resize also keeps the user's splitter height.
     let form = h.app().form;
-    h.ui().set_form_size(form, 1100, 680);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1100, 680)
+    };
     h.paint();
     assert_eq!(
         h.widget_rect(paint_doc(&h, &goat).frame_strip)
@@ -3227,7 +3234,10 @@ fn r3_paint_frame_strip_default_height_is_capped_at_one_third_of_editor() {
         return;
     };
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 430);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 430)
+    };
     h.paint();
     let key = open_paint(&mut h, "gfx021", 7);
     h.paint();
@@ -3555,7 +3565,10 @@ fn r3_paint_with_tree_250_and_closed_problems_gives_room_to_the_canvas() {
         return;
     };
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     let dock = h.app().dock;
     let mut layout = h.ui()[dock].layout();
     layout.sizes.left = 250;
@@ -4955,7 +4968,10 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
         return;
     };
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     h.paint();
     let entry = gfx_lib::group_entries("gfx021", &project.gfx_ids("gfx021"))
         .into_iter()
@@ -5013,7 +5029,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
             "{name} fits window: {rect:?}"
         );
         ys.insert(rect.y);
-        let hint = h.ui()[*handle].hint_text();
+        let hint = h.ui()[*handle].hint();
         assert!(!hint.is_empty(), "{name} has a short tooltip");
         assert!(
             !hint.contains('\n') && hint.chars().count() <= 80,
@@ -5027,7 +5043,7 @@ fn r7_paint_client_view_toolbar_is_one_row_and_drives_view_settings() {
     );
     let view = paint_doc(&h, &key).client_view;
     assert!(
-        h.ui()[view].hint_text().is_empty(),
+        h.ui()[view].hint().is_empty(),
         "no help tooltip over the Client View"
     );
     let project_key =
@@ -5146,9 +5162,9 @@ fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
         .expect("shared library has a layer chooser");
     assert!(h.widget_rect(layer_button).is_some());
     assert!(
-        h.ui()[layer_button].hint_text().contains("Down Wall"),
+        h.ui()[layer_button].hint().contains("Down Wall"),
         "tooltip names the current layer: {}",
-        h.ui()[layer_button].hint_text()
+        h.ui()[layer_button].hint()
     );
     let view = paint_doc(&h, &key).client_view;
     let before = h.ui()[view].renderer().scene().clone();
@@ -5159,7 +5175,7 @@ fn r7_paint_client_view_shared_library_has_a_layer_chooser() {
         Some("right_wall")
     );
     assert!(
-        h.ui()[layer_button].hint_text().contains("Right Wall"),
+        h.ui()[layer_button].hint().contains("Right Wall"),
         "tooltip follows the chosen layer"
     );
     // A heavy map build may finish on a background task; wait for the new scene.
@@ -5575,15 +5591,11 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         .find::<bevel::ComboBox<Msg>>("Body Gender")
         .expect("Body Gender combo");
     assert!(h.ui()[show].is_checked(), "Show Body is on by default");
-    assert_eq!(h.ui()[strength].get_range(), (10, 100));
-    assert_eq!(
-        h.ui()[strength].get_position(),
-        40,
-        "strength defaults to 40%"
-    );
+    assert_eq!(h.ui()[strength].range(), (10, 100));
+    assert_eq!(h.ui()[strength].position(), 40, "strength defaults to 40%");
     assert_eq!(h.ui()[percent_label].caption(), "40%");
     assert_eq!(
-        h.ui()[gender].selection(),
+        h.ui()[gender].selected(),
         Some(1),
         "male armor defaults to male body"
     );
@@ -5649,7 +5661,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
     }));
     h.paint();
     assert_eq!(h.app().settings.paint_body_strength, 100);
-    assert_eq!(h.ui()[strength].get_position(), 100);
+    assert_eq!(h.ui()[strength].position(), 100);
     assert_eq!(h.ui()[percent_label].caption(), "100%");
     let full_strength = canvas_snapshot(&mut h);
     assert_ne!(
@@ -5679,7 +5691,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
     }));
     h.paint();
     assert_eq!(h.app().settings.paint_body_male, Some(false));
-    assert_eq!(h.ui()[gender].selection(), Some(0));
+    assert_eq!(h.ui()[gender].selected(), Some(0));
     let female_body = canvas_snapshot(&mut h);
     assert_ne!(female_body, with_body, "gender changes the body reference");
     let body_rows = crate::gfx_preview::body_skins(h.app().bitmaps.as_ref().unwrap());
@@ -5690,7 +5702,7 @@ fn r7_paint_body_reference_controls_and_canvas_only() {
         }));
         h.paint();
         assert_eq!(h.app().settings.paint_body_skin, 1);
-        assert_eq!(h.ui()[skin].selection(), Some(1));
+        assert_eq!(h.ui()[skin].selected(), Some(1));
         assert_ne!(
             canvas_snapshot(&mut h),
             female_body,
@@ -6628,7 +6640,10 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
         .next()
         .expect("an NPC entry");
     let form = h.app().form;
-    h.ui().set_form_size(form, 1920, 1080);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
+    };
     let key = open_paint(&mut h, "gfx021", entry.id);
     h.paint();
     h.paint();
@@ -6657,7 +6672,10 @@ fn r7_paint_client_toolbar_shows_place_text_and_starts_left() {
         "the Client View toolbar starts at the left, above the picture: {rect:?} in {panel:?}"
     );
     // In a narrow view only the icon remains.
-    h.ui().set_form_size(form, 760, 600);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 760, 600)
+    };
     h.paint();
     h.paint();
     let button = h
@@ -6977,9 +6995,9 @@ fn r7_drag3_point4_paint_edit_offsets_is_an_icon_and_toolbar_fits_at_1024() {
         "the icon replaces the long caption"
     );
     assert!(
-        h.ui()[edit].hint_text().contains("Edit Offsets"),
+        h.ui()[edit].hint().contains("Edit Offsets"),
         "the caption is in the tooltip: {:?}",
-        h.ui()[edit].hint_text()
+        h.ui()[edit].hint()
     );
 
     let panel_rect = h.widget_rect(panel).expect("Paint Client View panel");

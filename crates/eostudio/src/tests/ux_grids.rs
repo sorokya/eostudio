@@ -97,7 +97,11 @@ fn open_drops_grid_at(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width as i32, height as i32);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+    };
     maximize_main_form(&mut h);
     let project = h.app().open.as_ref().unwrap().project.clone();
     let key = npc_with_drops(&project).expect("npc with drops");
@@ -457,7 +461,7 @@ fn ux_grids_entry_mode_tabs_adds_and_opens_the_picker() {
     };
     let grid = npc.grid;
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.paint();
     h.press_key(InputKey::Tab, Modifiers::NONE);
     settle(&mut h);
@@ -469,7 +473,7 @@ fn ux_grids_entry_mode_tabs_adds_and_opens_the_picker() {
     let before_rows = h.ui()[grid].rows();
     let last_row = before_rows.saturating_sub(1);
     let last_col = h.ui()[grid].cols().saturating_sub(1);
-    h.ui()[grid].select(Some((last_row, last_col)));
+    h.ui()[grid].set_selected(Some((last_row, last_col)));
     h.press_key(InputKey::Tab, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(
@@ -516,7 +520,7 @@ fn ux_grids_entry_mode_tabs_adds_and_opens_the_picker() {
 
     // Down on the last row adds a row too; the Add button focuses and opens too.
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((last_row, 0)));
+    h.ui()[grid].set_selected(Some((last_row, 0)));
     h.press_key(InputKey::Down, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(
@@ -672,12 +676,12 @@ fn ux_grids_copy_single_cell_and_paste_spreadsheet_text() {
     let chance_col = chance_index(&npc.columns);
     ensure_rows(&mut h, &npc, 2);
     // Select a single cell and paste into another cell.
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.send(Msg::Menu(MenuMsg::Copy));
     settle(&mut h);
     let copied = h.clipboard().to_owned();
-    h.ui()[grid].select(Some((0, max_col)));
+    h.ui()[grid].set_selected(Some((0, max_col)));
     h.send(Msg::Menu(MenuMsg::Paste));
     settle(&mut h);
     assert_eq!(
@@ -690,7 +694,7 @@ fn ux_grids_copy_single_cell_and_paste_spreadsheet_text() {
 
     // Paste a tab-separated block starting at min_amount: numbers and rate.
     h.set_clipboard("2\t3\t1600\t");
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     let cursor = undo_cursor(&h, &npc.doc);
     h.send(Msg::Menu(MenuMsg::Paste));
@@ -718,7 +722,7 @@ fn ux_grids_copy_single_cell_and_paste_spreadsheet_text() {
 
     // Empty grid paste adds rows.
     h.set_clipboard("2\t3\t1600");
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.send(Msg::Menu(MenuMsg::Paste));
     settle(&mut h);
@@ -748,7 +752,7 @@ fn ux_grids_paste_reference_names_matches_and_unknown_dialog() {
     let target = unique_item_picker_target(&npc.project, &current_key);
     // Paste display name uppercase plus a min value; matching ignores case.
     h.set_clipboard(&format!("{}\t2", target.name.to_uppercase()));
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.send(Msg::Menu(MenuMsg::Paste));
     settle(&mut h);
@@ -768,7 +772,7 @@ fn ux_grids_paste_reference_names_matches_and_unknown_dialog() {
     // name empty writes (none), and the bad number is left unchanged.
     let old_min = value(&h, &npc.target, "drops[0].drops[0].min_amount");
     h.set_clipboard("No Such Item At All\tnot a number");
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.send(Msg::Menu(MenuMsg::Paste));
     settle(&mut h);
@@ -826,7 +830,7 @@ fn ux_grids_paste_reference_names_matches_and_unknown_dialog() {
     let before = value(&h, &npc.target, "drops[0].drops[0].min_amount");
     let huge = (0..1005).map(|_| "1\t2\t3").collect::<Vec<_>>().join("\n");
     h.set_clipboard(&huge);
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.send(Msg::Menu(MenuMsg::Paste));
     settle(&mut h);
@@ -926,11 +930,11 @@ fn ux_grids_column_widths_stay_and_are_saved_per_table_and_column() {
     };
     let grid = npc.grid;
     let col = column_index(&npc.columns, "min_amount");
-    let old_width = h.ui()[grid].columns()[col].get_width();
+    let old_width = h.ui()[grid].columns()[col].width();
     let rect = h.widget_rect(grid).expect("grid rect");
     let left: i32 = h.ui()[grid].columns()[..col]
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .sum();
     let edge_x = rect.x + 2 + left + old_width;
     let header_y = rect.y + 2 + 10;
@@ -939,7 +943,7 @@ fn ux_grids_column_widths_stay_and_are_saved_per_table_and_column() {
         Point::new(edge_x + 60, header_y),
     );
     settle(&mut h);
-    let new_width = h.ui()[grid].columns()[col].get_width();
+    let new_width = h.ui()[grid].columns()[col].width();
     assert!(
         (new_width - (old_width + 60)).abs() <= 3,
         "dragging the divider widened {old_width} -> {new_width}"
@@ -947,14 +951,14 @@ fn ux_grids_column_widths_stay_and_are_saved_per_table_and_column() {
     let width_after_drag = new_width;
 
     // Editing another cell must not autosize the user-set column.
-    h.ui()[grid].select(Some((0, col)));
+    h.ui()[grid].set_selected(Some((0, col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("123456789");
     h.press_key(InputKey::Enter, Modifiers::NONE);
     settle(&mut h);
     assert_eq!(
-        h.ui()[grid].columns()[col].get_width(),
+        h.ui()[grid].columns()[col].width(),
         width_after_drag,
         "the user-set width stays after an edit"
     );
@@ -973,7 +977,7 @@ fn ux_grids_column_widths_stay_and_are_saved_per_table_and_column() {
             .expect("grid")
     };
     assert_eq!(
-        h.ui()[reopened].columns()[col].get_width(),
+        h.ui()[reopened].columns()[col].width(),
         width_after_drag,
         "saved column width is restored on reopen"
     );
@@ -1014,7 +1018,7 @@ fn ux_grids_escape_restores_invalid_cell_and_drop_percent_marks_cut_rows() {
     );
 
     // Typing a percentage into Chance stores the converted rate.
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("2.5%");
@@ -1030,7 +1034,7 @@ fn ux_grids_escape_restores_invalid_cell_and_drop_percent_marks_cut_rows() {
     settle(&mut h);
 
     // Typing without a percent sign works too.
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("2.5");
@@ -1045,7 +1049,7 @@ fn ux_grids_escape_restores_invalid_cell_and_drop_percent_marks_cut_rows() {
 
     // An invalid number in a cell is kept red; Esc restores the stored value.
     let old_min = value(&h, &npc.target, "drops[0].drops[0].min_amount");
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("abc");
@@ -1071,7 +1075,7 @@ fn ux_grids_escape_restores_invalid_cell_and_drop_percent_marks_cut_rows() {
 
     // An invalid percentage also clears on Esc.
     let old_rate = value(&h, &npc.target, "drops[0].drops[0].rate");
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("nope");
@@ -1137,8 +1141,8 @@ fn ux_grids_escape_restores_invalid_cell_and_drop_percent_marks_cut_rows() {
         text: "0".to_owned(),
     }));
     settle(&mut h);
-    h.ui()[grid].select(Some((0, rate_col)));
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, rate_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.paint();
     let zero_hint = h.ui()[grid].cell_hint(0, rate_col).unwrap_or("").to_owned();
     assert!(
@@ -1233,7 +1237,7 @@ fn ux_grids_paste_into_empty_grid_resolves_ambiguous_names_in_one_dialog() {
     assert_eq!(h.ui()[grid].rows(), 0);
     assert_eq!(columns.len(), 4);
     h.set_clipboard("Twin\t10\t5\t50\nTwin\t20\t6\t60\nPair\t30\t7\t70\nPair\t40\t8\t80");
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &doc, "trades", 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1320,7 +1324,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
 
     // Cut with one cell selected takes the whole row, deletes it in one undo
     // step, and pasting back restores nested ingredients too.
-    h.ui()[grid].select(Some((craft_index, 0)));
+    h.ui()[grid].set_selected(Some((craft_index, 0)));
     h.focus_widget(grid);
     let cursor = undo_cursor(&h, &fx.source_doc);
     h.press_key(InputKey::Char('x'), command_modifiers());
@@ -1397,7 +1401,7 @@ fn ux_grids_cut_and_full_width_copy_keep_stored_rows_including_ingredients() {
     settle(&mut h);
     let (dest_grid, _) = grid_for(&h, &fx.dest_doc, "crafts").expect("dest crafts grid");
     let dest_cursor = undo_cursor(&h, &fx.dest_doc);
-    h.ui()[dest_grid].select(Some((0, 0)));
+    h.ui()[dest_grid].set_selected(Some((0, 0)));
     h.focus_widget(dest_grid);
     h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
@@ -1482,7 +1486,7 @@ fn ux_grids_copy_paste_keeps_stored_drop_rates_and_ignores_chance_with_rate() {
         set_rate(&mut h, row, "100");
     }
     assert_eq!(rates(&h), vec![100, 100, 100]);
-    h.ui()[grid].select(Some((0, rate_col)));
+    h.ui()[grid].set_selected(Some((0, rate_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
@@ -1511,7 +1515,7 @@ fn ux_grids_copy_paste_keeps_stored_drop_rates_and_ignores_chance_with_rate() {
     for row in 0..3 {
         set_rate(&mut h, row, "100");
     }
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
@@ -1536,7 +1540,7 @@ fn ux_grids_percent_text_accepts_comma_and_refuses_out_of_range() {
     let chance_col = chance_index(&npc.columns);
     let rate = |h: &Harness<App>| value(h, &npc.target, "drops[0].drops[0].rate");
 
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("2,5%");
@@ -1575,7 +1579,7 @@ fn ux_grids_percent_text_accepts_comma_and_refuses_out_of_range() {
     // Pasting an out-of-range percentage lists it in the review dialog and
     // leaves the stored rate unchanged.
     h.set_clipboard("150%");
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &npc.doc, npc.path.as_str(), 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1600,7 +1604,7 @@ fn ux_grids_percent_text_accepts_comma_and_refuses_out_of_range() {
 
     // A pasted decimal comma works without a dialog.
     h.set_clipboard("2,5%");
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &npc.doc, npc.path.as_str(), 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1611,7 +1615,7 @@ fn ux_grids_percent_text_accepts_comma_and_refuses_out_of_range() {
     // An empty pasted cell leaves non-text cells alone.
     let old_min = value(&h, &npc.target, "drops[0].drops[0].min_amount");
     h.set_clipboard("\"\"");
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &npc.doc, npc.path.as_str(), 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1633,7 +1637,7 @@ fn ux_grids_unknown_name_is_not_auto_assigned_to_the_only_record() {
     };
     let grid = shop.grid;
     h.set_clipboard("Wrong Name\t10\t5\t50");
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &shop.doc, "trades", 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1754,7 +1758,10 @@ fn ux_grids_paste_dialog_fits_screen_buttons_and_long_issue_list() {
         return;
     };
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     settle(&mut h);
     let grid = shop.grid;
     let clipboard = (0..300)
@@ -1762,7 +1769,7 @@ fn ux_grids_paste_dialog_fits_screen_buttons_and_long_issue_list() {
         .collect::<Vec<_>>()
         .join("\n");
     h.set_clipboard(&clipboard);
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &shop.doc, "trades", 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1881,7 +1888,7 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
     };
     let grid = talk.grid;
     h.set_clipboard("\"Line one\nLine two\"\n\"Tab\there\"\n\"Say \"\"hi\"\"\"\n\"Hello\" he said");
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1917,7 +1924,7 @@ fn ux_grids_paste_quoted_cells_and_clear_text_cells() {
 
     // An empty pasted TSV cell clears a text cell.
     h.set_clipboard("First\n\nThird");
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
     h.press_key(InputKey::Char('v'), command_modifiers());
@@ -1957,7 +1964,7 @@ fn ux_grids_paste_into_slot_cells_sets_amount_and_one_undo() {
     // slot 1 amount only when the slot becomes empty; a new item in a filled
     // slot keeps its amount.
     h.set_clipboard(&item_name);
-    h.ui()[grid].select(Some((row, 0)));
+    h.ui()[grid].set_selected(Some((row, 0)));
     h.focus_widget(grid);
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: fx.source_doc.clone(),
@@ -1995,7 +2002,7 @@ fn ux_grids_tab_skips_read_only_simulated_and_empty_grid_tab_leaves() {
     let grid = npc.grid;
     ensure_rows(&mut h, &npc, 2);
     let chance_col = chance_index(&npc.columns);
-    h.ui()[grid].select(Some((0, chance_col)));
+    h.ui()[grid].set_selected(Some((0, chance_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::Tab, Modifiers::NONE);
     settle(&mut h);
@@ -2011,7 +2018,7 @@ fn ux_grids_tab_skips_read_only_simulated_and_empty_grid_tab_leaves() {
         Some((0, chance_col)),
         "Shift+Tab skips Simulated backwards"
     );
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Tab, Modifiers::SHIFT);
     settle(&mut h);
@@ -2077,7 +2084,7 @@ fn ux_grids_invalid_cell_keeps_clicked_focus_and_escape_clears_only_that_cell() 
 
     // Clicking another control commits the open cell but the invalid error
     // must not pull focus back to the grid.
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("abc");
@@ -2100,7 +2107,7 @@ fn ux_grids_invalid_cell_keeps_clicked_focus_and_escape_clears_only_that_cell() 
 
     // Clear that error, then make two cells invalid: Esc on the second clears
     // only the second cell.
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
@@ -2109,7 +2116,7 @@ fn ux_grids_invalid_cell_keeps_clicked_focus_and_escape_clears_only_that_cell() 
         Some(TextColor::Role(ColorRole::ErrorText))
     );
     for (col, text) in [(min_col, "abc"), (max_col, "xyz")] {
-        h.ui()[grid].select(Some((0, col)));
+        h.ui()[grid].set_selected(Some((0, col)));
         h.focus_widget(grid);
         h.press_key(InputKey::F(2), Modifiers::NONE);
         h.type_text(text);
@@ -2122,7 +2129,7 @@ fn ux_grids_invalid_cell_keeps_clicked_focus_and_escape_clears_only_that_cell() 
         h.ui()[grid].cell_color(0, max_col),
         Some(TextColor::Role(ColorRole::ErrorText))
     );
-    h.ui()[grid].select(Some((0, max_col)));
+    h.ui()[grid].set_selected(Some((0, max_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
@@ -2137,7 +2144,7 @@ fn ux_grids_invalid_cell_keeps_clicked_focus_and_escape_clears_only_that_cell() 
         "Esc does not clear another invalid cell in the grid"
     );
     assert_eq!(h.ui()[grid].cell(0, min_col), "abc");
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::Escape, Modifiers::NONE);
     settle(&mut h);
@@ -2251,7 +2258,7 @@ fn ux_grids_global_shortcuts_work_with_focus_in_the_grid() {
     ensure_rows(&mut h, &npc, 1);
     let min_col = column_index(&npc.columns, "min_amount");
     let old_min = value(&h, &npc.target, "drops[0].drops[0].min_amount");
-    h.ui()[grid].select(Some((0, min_col)));
+    h.ui()[grid].set_selected(Some((0, min_col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text("2");
@@ -2292,7 +2299,7 @@ fn ux_grids_global_shortcuts_work_with_focus_in_the_grid() {
     let dock = h.app().dock;
     h.send(Msg::Document(DocumentMsg::Activate(npc.doc.clone())));
     settle(&mut h);
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Tab, Modifiers::CTRL);
     settle(&mut h);
@@ -2304,7 +2311,7 @@ fn ux_grids_global_shortcuts_work_with_focus_in_the_grid() {
 
     h.send(Msg::Document(DocumentMsg::Activate(npc.doc.clone())));
     settle(&mut h);
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(12), Modifiers::NONE);
     settle(&mut h);
@@ -2446,9 +2453,9 @@ fn ux_grids_widths_use_list_path_apply_other_tabs_and_double_click_autosizes() {
     let (grid_a, cols_a) = grid_for(&h, &doc_a, "trades").expect("trades A");
     let (grid_b, _) = grid_for(&h, &doc_b, "trades").expect("trades B");
     let (crafts_grid, crafts_cols) = grid_for(&h, &doc_a, "crafts").expect("crafts A");
-    let old_a = h.ui()[grid_a].columns()[0].get_width();
-    let old_b = h.ui()[grid_b].columns()[0].get_width();
-    let old_craft = h.ui()[crafts_grid].columns()[0].get_width();
+    let old_a = h.ui()[grid_a].columns()[0].width();
+    let old_b = h.ui()[grid_b].columns()[0].width();
+    let old_craft = h.ui()[crafts_grid].columns()[0].width();
     let rect = h.widget_rect(grid_a).expect("trades A rect");
     let edge = Point::new(rect.x + 2 + old_a, rect.y + 2 + 10);
     h.pointer_move(edge);
@@ -2465,21 +2472,21 @@ fn ux_grids_widths_use_list_path_apply_other_tabs_and_double_click_autosizes() {
         "settings are saved when the drag ends, not while moving"
     );
     assert_eq!(
-        h.ui()[grid_b].columns()[0].get_width(),
+        h.ui()[grid_b].columns()[0].width(),
         old_b,
         "other open tabs wait for the drag to end"
     );
     h.pointer_up();
     settle(&mut h);
-    let new_a = h.ui()[grid_a].columns()[0].get_width();
+    let new_a = h.ui()[grid_a].columns()[0].width();
     assert_eq!(new_a, old_a + 80);
     assert_eq!(
-        h.ui()[grid_b].columns()[0].get_width(),
+        h.ui()[grid_b].columns()[0].width(),
         new_a,
         "the finished width applies to another open tab of the same table"
     );
     assert_eq!(
-        h.ui()[crafts_grid].columns()[0].get_width(),
+        h.ui()[crafts_grid].columns()[0].width(),
         old_craft,
         "crafts item_id keeps its own width instead of sharing trades item_id"
     );
@@ -2501,12 +2508,12 @@ fn ux_grids_widths_use_list_path_apply_other_tabs_and_double_click_autosizes() {
     h.double_click(Point::new(rect.x + 2 + new_a, rect.y + 2 + 10));
     settle(&mut h);
     assert_eq!(
-        h.ui()[grid_a].columns()[0].get_width(),
+        h.ui()[grid_a].columns()[0].width(),
         old_a,
         "double-clicking the divider returns the column to autosize"
     );
     assert_eq!(
-        h.ui()[grid_b].columns()[0].get_width(),
+        h.ui()[grid_b].columns()[0].width(),
         old_b,
         "other open tabs also return to their own autosize"
     );
@@ -2638,7 +2645,7 @@ fn type_in_grid_cell(
     col: usize,
     text: &str,
 ) {
-    h.ui()[grid].select(Some((row, col)));
+    h.ui()[grid].set_selected(Some((row, col)));
     h.focus_widget(grid);
     h.press_key(InputKey::F(2), Modifiers::NONE);
     h.type_text(text);
@@ -2969,13 +2976,13 @@ fn ux_grids_copy_paste_keeps_our_quoted_talk_line() {
     }));
     settle(&mut h);
     assert_eq!(h.ui()[grid].cell(0, 0), "\"Stay away!\"");
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     refresh_grid_commands(&mut h, &talk.doc, "talk[0].messages", 0);
     h.press_key(InputKey::Char('c'), command_modifiers());
     settle(&mut h);
     assert_eq!(h.clipboard(), "\"Stay away!\"");
-    h.ui()[grid].select(Some((1, 0)));
+    h.ui()[grid].set_selected(Some((1, 0)));
     h.focus_widget(grid);
     h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
@@ -3028,7 +3035,7 @@ fn ux_grids_copy_paste_ambiguous_reference_uses_the_copied_reference() {
     let doc_a = m47_v1_open_record(&mut h, "shops", &shop_a);
     settle(&mut h);
     let (grid_a, _) = grid_for(&h, &doc_a, "trades").expect("grid a");
-    h.ui()[grid_a].select(Some((0, 0)));
+    h.ui()[grid_a].set_selected(Some((0, 0)));
     h.focus_widget(grid_a);
     h.press_key(InputKey::Char('c'), command_modifiers());
     settle(&mut h);
@@ -3040,7 +3047,7 @@ fn ux_grids_copy_paste_ambiguous_reference_uses_the_copied_reference() {
     let doc_b = m47_v1_open_record(&mut h, "shops", &shop_b);
     settle(&mut h);
     let (grid_b, _) = grid_for(&h, &doc_b, "trades").expect("grid b");
-    h.ui()[grid_b].select(Some((0, 0)));
+    h.ui()[grid_b].set_selected(Some((0, 0)));
     h.focus_widget(grid_b);
     h.press_key(InputKey::Char('v'), command_modifiers());
     settle(&mut h);
@@ -3094,7 +3101,7 @@ fn ux_grids_review_screenshots() {
 
         // The paste review dialog listing an unknown reference and bad number.
         h.set_clipboard("No Such Item At All\tnot a number");
-        h.ui()[grid].select(Some((0, 0)));
+        h.ui()[grid].set_selected(Some((0, 0)));
         h.focus_widget(grid);
         h.send(Msg::Menu(MenuMsg::Paste));
         settle(&mut h);
@@ -3116,7 +3123,7 @@ fn ux_grids_review_screenshots() {
                 .collect::<Vec<_>>()
                 .join("\n"),
         );
-        h.ui()[grid].select(Some((0, 0)));
+        h.ui()[grid].set_selected(Some((0, 0)));
         h.focus_widget(grid);
         h.send(Msg::Menu(MenuMsg::Paste));
         settle(&mut h);
@@ -3150,7 +3157,7 @@ fn perf_paste_1000_rows_4_columns_into_drops_grid() {
         .collect::<Vec<_>>()
         .join("\n");
     h.set_clipboard(&clipboard);
-    h.ui()[grid].select(Some((0, 0)));
+    h.ui()[grid].set_selected(Some((0, 0)));
     h.focus_widget(grid);
     // Fill the grid once without timing, so the measured paste overwrites
     // 1,000 existing rows (including the per-cell update lookup).

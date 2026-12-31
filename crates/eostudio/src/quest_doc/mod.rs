@@ -894,10 +894,10 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let menu_issues = issue_meta.clone();
     let menu_analysis = analysis_meta.clone();
     let mut body = Memo::new(text.clone())
-        .accessible_name("Quest source")
+        .with_accessible_name("Quest source")
         .word_wrap(false)
         .line_numbers(true)
-        .scroll_bars(ScrollBars::Both)
+        .with_scroll_bars(ScrollBars::Both)
         .want_tab(true)
         .auto_indent(true)
         .auto_close_braces(true)
@@ -1003,7 +1003,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         app.dock,
         DockPanel::new(title.as_str())
             .id(id)
-            .hint(format!("Key: {}", quest_key.as_str())),
+            .with_hint(format!("Key: {}", quest_key.as_str())),
         content,
     );
 
@@ -1025,9 +1025,9 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let title_edit = ui.add(
         header_panel,
         Edit::new(meta.title)
-            .placeholder("Custom title")
-            .accessible_name("Title")
-            .hint("Display title; defaults to the questname in the source")
+            .with_placeholder("Custom title")
+            .with_accessible_name("Title")
+            .with_hint("Display title; defaults to the questname in the source")
             .max_length(120)
             .bounds(52, 4, 240, 21)
             .on_change({
@@ -1057,8 +1057,8 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         Button::new("Used in This Quest")
             .toggle(true)
             .checked(prefs.visible.unwrap_or(false))
-            .accessible_name("Show or hide the Used in This Quest panel")
-            .hint("Show or hide the states and Used in This Quest panel")
+            .with_accessible_name("Show or hide the Used in This Quest panel")
+            .with_hint("Show or hide the states and Used in This Quest panel")
             .bounds(494, 4, 126, 22)
             .on_click(Msg::Quest(QuestMsg::ToggleSide {
                 doc: doc_key.clone(),
@@ -1077,7 +1077,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         root,
         PageControl::new()
             .ctrl_tab_pages(false)
-            .accessible_name("Quest tabs")
+            .with_accessible_name("Quest tabs")
             .align(Align::Client)
             .on_change({
                 let doc = doc_key.clone();
@@ -1126,8 +1126,8 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
-            .accessible_name("Zoom out")
-            .hint("Zoom out")
+            .with_accessible_name("Zoom out")
+            .with_hint("Zoom out")
             .bounds(6, 3, 24, 22)
             .on_click(Msg::Quest(QuestMsg::GraphZoom {
                 doc: doc_key.clone(),
@@ -1138,8 +1138,8 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
-            .accessible_name("Zoom in")
-            .hint("Zoom in")
+            .with_accessible_name("Zoom in")
+            .with_hint("Zoom in")
             .bounds(34, 3, 24, 22)
             .on_click(Msg::Quest(QuestMsg::GraphZoom {
                 doc: doc_key.clone(),
@@ -1150,8 +1150,8 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_toolbar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomActual))
-            .accessible_name("Fit to Window")
-            .hint("Fit the state graph to the window (F)")
+            .with_accessible_name("Fit to Window")
+            .with_hint("Fit the state graph to the window (F)")
             .bounds(62, 3, 24, 22)
             .on_click(Msg::Quest(QuestMsg::GraphFit {
                 doc: doc_key.clone(),
@@ -1181,7 +1181,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let graph_canvas = ui.add(
         graph_host,
         Canvas::new()
-            .accessible_name("Quest state graph")
+            .with_accessible_name("Quest state graph")
             .focusable(true)
             .align(Align::Client)
             .color(AppColors::from_scheme(ui.scheme()).graph_background)
@@ -1267,7 +1267,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let graph_hbar = ui.add(
         graph_host,
         ScrollBar::horizontal()
-            .accessible_name("Scroll graph horizontally")
+            .with_accessible_name("Scroll graph horizontally")
             .align(Align::Bottom)
             .small_change(24)
             .bounds(0, 0, 400, 16)
@@ -1285,7 +1285,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let graph_vbar = ui.add(
         graph_host,
         ScrollBar::vertical()
-            .accessible_name("Scroll graph vertically")
+            .with_accessible_name("Scroll graph vertically")
             .align(Align::Right)
             .small_change(24)
             .bounds(0, 0, 16, 300)
@@ -1497,7 +1497,7 @@ fn context_menu_items_for(
         let name = chip.display.clone();
         items.push(
             MenuItem::new(unique_access_caption(&format!("Open '{name}'"), &mut used))
-                .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
+                .with_shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
                 .on_click(Msg::Quest(QuestMsg::OpenReference {
                     doc: doc.clone(),
                     kind: chip.kind,
@@ -1506,7 +1506,7 @@ fn context_menu_items_for(
         );
         items.push(
             MenuItem::new(unique_access_caption("Change\u{2026}", &mut used))
-                .shortcut(crate::shortcuts::command_key(bevel::Key::Enter))
+                .with_shortcut(crate::shortcuts::command_key(bevel::Key::Enter))
                 .on_click(Msg::Quest(QuestMsg::ChangeReference {
                     doc: doc.clone(),
                     span_start: chip.span.start,
@@ -1550,7 +1550,7 @@ fn context_menu_items_for(
                 &format!("Go to State '{name}'"),
                 &mut used,
             ))
-            .shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
+            .with_shortcut(bevel::Shortcut::key(bevel::Key::F(12)))
             .on_click(Msg::Quest(QuestMsg::GotoState {
                 doc: doc.clone(),
                 offset: Some(byte),
@@ -1558,7 +1558,7 @@ fn context_menu_items_for(
         );
         items.push(
             MenuItem::new(unique_access_caption("Find References", &mut used))
-                .shortcut(bevel::Shortcut::new(
+                .with_shortcut(bevel::Shortcut::new(
                     bevel::Key::F(12),
                     bevel::Modifiers::SHIFT,
                 ))
@@ -1569,7 +1569,7 @@ fn context_menu_items_for(
         );
         items.push(
             MenuItem::new(unique_access_caption("Rename State\u{2026}", &mut used))
-                .shortcut(bevel::Shortcut::key(bevel::Key::F(2)))
+                .with_shortcut(bevel::Shortcut::key(bevel::Key::F(2)))
                 .on_click(Msg::Quest(QuestMsg::RenameState {
                     doc: doc.clone(),
                     offset: Some(byte),
@@ -1616,7 +1616,7 @@ fn context_menu_items_for(
         .enabled(!info.read_only)
         .on_click(Msg::Quest(QuestMsg::InsertReference { doc: doc.clone() }));
     if let Some(shortcut) = crate::shell::commands::spec_for(CommandId::InsertReference).shortcut {
-        insert_reference = insert_reference.shortcut(shortcut);
+        insert_reference = insert_reference.with_shortcut(shortcut);
     }
     items.push(insert_reference);
     items.push(MenuItem::separator());
@@ -1724,10 +1724,10 @@ fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
         document.dirty = is_dirty(quest);
         let panel = document.panel;
         let dirty = document.dirty;
-        ui.set_panel_dirty(panel, dirty);
+        ui.set_dirty(panel, dirty);
         if let Some(project) = project.as_deref() {
             let title = crate::tooltips::quest_display_name(project, &quest.key);
-            ui.set_panel_title(panel, title);
+            ui.set_panel_caption(panel, title);
         }
     }
     app.schedule_validation(
@@ -2076,7 +2076,7 @@ pub(crate) fn reset_all_to_project(app: &mut App, ui: &mut Ui<Msg>) {
         app.documents[index].save_cursor = 0;
         app.documents[index].dirty = false;
         let panel = app.documents[index].panel;
-        ui.set_panel_dirty(panel, false);
+        ui.set_dirty(panel, false);
     }
     for index in remove.into_iter().rev() {
         let document = app.documents.remove(index);
@@ -2180,7 +2180,7 @@ pub fn refresh_project_data(app: &mut App, ui: &mut Ui<Msg>) {
         document.dirty = is_dirty(quest);
         let panel = document.panel;
         let dirty = document.dirty;
-        ui.set_panel_dirty(panel, dirty);
+        ui.set_dirty(panel, dirty);
     }
 }
 
@@ -2228,7 +2228,7 @@ pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, ready: &eostudio::thum
 fn jump_to_span(ui: &mut Ui<Msg>, doc: &QuestDoc, start: usize, end: usize) {
     let start_char = char_index_for_byte(&doc.current, start);
     let end_char = char_index_for_byte(&doc.current, end);
-    ui[doc.memo].select(start_char, end_char.max(start_char));
+    ui[doc.memo].set_selection(start_char, end_char.max(start_char));
     ui[doc.memo].reveal_index(start_char, 3);
     ui.focus(doc.memo);
 }
@@ -2434,14 +2434,14 @@ fn open_reference_list_at(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, offset:
         .collect();
     let list = form.add(
         ListView::new()
-            .style(ListViewStyle::Report)
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
             .bounds(12, 34, width - 24, height - 84)
-            .column(Column::new("Occurrence").width(300))
-            .column(Column::new("Where").width(150))
+            .column(Column::new("Occurrence").with_width(300))
+            .column(Column::new("Where").with_width(150))
             .virtual_rows(rows.len(), {
                 let rows = rows.clone();
                 move |row| {
@@ -3003,7 +3003,7 @@ fn update_quest_meta_field(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, title:
                 let title = crate::tooltips::quest_display_name(&project, &quest_key);
                 if let Some(index) = doc_index(app, key) {
                     let panel = app.documents[index].panel;
-                    ui.set_panel_title(panel, title);
+                    ui.set_panel_caption(panel, title);
                     let revision = project.revision();
                     if let Some(quest) = app.documents[index].quest.as_mut() {
                         sync_header(ui, quest, &project);
@@ -3185,7 +3185,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                         } else {
                             crate::quest_doc::one_line_hint(&hint)
                         };
-                        if ui[canvas].accessible_description_text() != Some(line.as_str()) {
+                        if ui[canvas].accessible_description() != Some(line.as_str()) {
                             ui[canvas].set_accessible_description(line.clone());
                         }
                         status_hint = Some(line);
@@ -3238,7 +3238,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                         let node = quest.graph.nodes.get(node_index).cloned()?;
                         quest.active_tab = 0;
                         let pages = quest.pages;
-                        ui[pages].set_active_page(0);
+                        ui[pages].set_selected_index(0);
                         quest.selected_state = Some(node_index);
                         Some(node)
                     }),
@@ -3466,7 +3466,7 @@ fn find_uses(
         ui[tree].expand(parent);
     }
     ui[tree].expand(node);
-    ui[tree].select(Some(node));
+    ui[tree].set_selected(Some(node));
     ui.focus(tree);
     status::set_message(
         ui,
@@ -4014,7 +4014,7 @@ impl App {
         if line.is_some() || state.is_some_and(|state| !state.is_empty()) {
             quest.active_tab = 0;
             let pages = quest.pages;
-            ui[pages].set_active_page(0);
+            ui[pages].set_selected_index(0);
         }
         let memo = quest.memo;
         let target = if let Some(line) = line {
@@ -4132,7 +4132,7 @@ impl App {
                 {
                     quest.active_tab = index.min(1);
                     let pages = quest.pages;
-                    ui[pages].set_active_page(quest.active_tab);
+                    ui[pages].set_selected_index(quest.active_tab);
                     if quest.active_tab == 1 {
                         let canvas = quest.graph_canvas;
                         ui.focus(canvas);

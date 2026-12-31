@@ -174,26 +174,26 @@ pub(crate) fn open(
     form.add(Label::new("&Search:").bounds(12, 42, 52, 14));
     let search = form.add(
         Edit::new("")
-            .placeholder(if is_value {
+            .with_placeholder(if is_value {
                 "Search values\u{2026}"
             } else {
                 "Search actions\u{2026}"
             })
-            .accessible_name("Search")
+            .with_accessible_name("Search")
             .bounds(66, 38, width - 78, 21)
             .on_change(|text| Msg::Gui(GuiMsg::Chooser(ChooserMsg::Filter(text)))),
     );
     let list = form.add(
         ListView::new()
-            .accessible_name(if is_value { "Values" } else { "Actions" })
-            .style(ListViewStyle::Report)
+            .with_accessible_name(if is_value { "Values" } else { "Actions" })
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(bevel::Column::new("Name").width(220))
-            .column(bevel::Column::new("Type").width(100))
-            .column(bevel::Column::new("Description").width(width - 24 - 17 - 320 - 6))
+            .column(bevel::Column::new("Name").with_width(220))
+            .column(bevel::Column::new("Type").with_width(100))
+            .column(bevel::Column::new("Description").with_width(width - 24 - 17 - 320 - 6))
             .bounds(12, 66, width - 24, 190)
             .on_change(|row| Msg::Gui(GuiMsg::Chooser(ChooserMsg::Select(row))))
             .on_activate(|_| Msg::Gui(GuiMsg::Chooser(ChooserMsg::Use))),
@@ -218,7 +218,7 @@ pub(crate) fn open(
     let new_name_edit = form.add_to(
         own_group,
         Edit::new("")
-            .accessible_name("Own name")
+            .with_accessible_name("Own name")
             .max_length(64)
             .bounds(64, 18, 264, 21)
             .on_change(|text| Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewName(text)))),
@@ -232,7 +232,7 @@ pub(crate) fn open(
     let type_combo = form.add_to(
         own_group,
         ComboBox::new()
-            .accessible_name("Own value type")
+            .with_accessible_name("Own value type")
             .visible(is_value)
             .items(VALUE_TYPES.to_vec())
             .bounds(64, 46, 140, 21)
@@ -247,7 +247,7 @@ pub(crate) fn open(
     let sample_edit = form.add_to(
         own_group,
         Edit::new("")
-            .accessible_name("Own sample")
+            .with_accessible_name("Own sample")
             .visible(is_value)
             .bounds(286, 46, width - 320, 21)
             .on_change(|text| Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewSample(text)))),
@@ -259,7 +259,7 @@ pub(crate) fn open(
     let new_description_edit = form.add_to(
         own_group,
         Edit::new("")
-            .accessible_name("Own description")
+            .with_accessible_name("Own description")
             .bounds(102, 74, width - 24 - 12 - 88 - 12 - 102 - 8, 21)
             .on_change(|text| Msg::Gui(GuiMsg::Chooser(ChooserMsg::NewDescription(text)))),
     );
@@ -270,7 +270,7 @@ pub(crate) fn open(
         } else {
             "Create Action"
         })
-        .accessible_name(if is_value {
+        .with_accessible_name(if is_value {
             "Create the new value"
         } else {
             "Create the new action"
@@ -287,14 +287,14 @@ pub(crate) fn open(
     );
     let delete_button = form.add(
         Button::new("Delete")
-            .accessible_name("Delete the selected item")
+            .with_accessible_name("Delete the selected item")
             .bounds(12, height - 35, 78, 23)
             .on_click(Msg::Gui(GuiMsg::Chooser(ChooserMsg::Delete))),
     );
     let use_button = form.add(
         Button::new(if is_value { "Use Value" } else { "Use Action" })
             .default(true)
-            .accessible_name(if is_value {
+            .with_accessible_name(if is_value {
                 "Use the selected value"
             } else {
                 "Use the selected action"
@@ -376,7 +376,7 @@ fn refresh(chooser: &mut GuiChooser, ui: &mut Ui<Msg>) {
     {
         chooser.selected = (!chooser.visible.is_empty()).then_some(0);
     }
-    ui[chooser.list].select(chooser.selected);
+    ui[chooser.list].set_selected(chooser.selected);
     let description = chooser
         .selected
         .and_then(|row| chooser.visible.get(row))
@@ -396,7 +396,7 @@ fn refresh(chooser: &mut GuiChooser, ui: &mut Ui<Msg>) {
     let is_value = chooser.kind == ChooserKind::Value;
     ui[chooser.type_label].set_visible(is_value);
     ui[chooser.type_combo].set_visible(is_value);
-    ui[chooser.type_combo].select(Some(chooser.new_kind.min(VALUE_TYPES.len() - 1)));
+    ui[chooser.type_combo].set_selected(Some(chooser.new_kind.min(VALUE_TYPES.len() - 1)));
     ui[chooser.sample_label].set_visible(is_value);
     ui[chooser.sample_edit].set_visible(is_value);
     ui[chooser.use_button].set_enabled(chooser.selected.is_some());

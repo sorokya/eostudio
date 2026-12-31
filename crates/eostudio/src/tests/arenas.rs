@@ -124,7 +124,10 @@ fn open_arena_fixture(label: &str, width: i32, height: i32) -> Option<ArenaFixtu
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     h.paint();
     h.paint();
     let doc = m47_v1_open_record(&mut h, "arenas", &arena_key);
@@ -185,19 +188,19 @@ fn arena_page_shows_original_arenas_and_edits_places() {
         "original 60 ticks is 93.75 seconds"
     );
     assert!(f.h.ui()[enabled_check].is_checked());
-    assert_eq!(f.h.ui()[fighters_spin].get_value(), 4);
+    assert_eq!(f.h.ui()[fighters_spin].value(), 4);
     let overlay = f.h.widget_rect(overlay_handle).expect("overlay");
     assert!(
         overlay.width >= 240 && overlay.height >= 120,
         "map area fits: {overlay:?}"
     );
     assert_eq!(
-        f.h.ui()[list].selection(),
+        f.h.ui()[list].selected(),
         Some(0),
         "the first place is selected when the page opens"
     );
     assert!(f.h.ui()[from_x_spin].is_enabled());
-    assert_eq!(f.h.ui()[from_x_spin].get_value(), 11);
+    assert_eq!(f.h.ui()[from_x_spin].value(), 11);
     assert_eq!(f.h.ui()[list].item(0).text(0), "1");
     assert_eq!(f.h.ui()[list].item(0).text(1), "11, 44");
     assert_eq!(f.h.ui()[list].item(0).text(2), "12, 24");
@@ -205,7 +208,7 @@ fn arena_page_shows_original_arenas_and_edits_places() {
     let widths: Vec<i32> = f.h.ui()[list]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .collect();
     assert!(
         widths.iter().sum::<i32>() <= list_rect.width - 4,
@@ -281,7 +284,7 @@ fn arena_page_shows_original_arenas_and_edits_places() {
     // Select the first place with the list and edit its tiles with the spins.
     f.h.click(Point::new(list_rect.x + 20, list_rect.y + 25));
     f.h.paint();
-    assert_eq!(f.h.ui()[list].selection(), Some(0));
+    assert_eq!(f.h.ui()[list].selected(), Some(0));
     f.h.ui()[from_x_spin].set_value(12);
     f.h.send(Msg::Arena(ArenaMsg::SetPlaceCoord {
         doc: f.doc.clone(),
@@ -652,7 +655,7 @@ fn arena_map_overlay_and_context_menu() {
         "From X is empty with no places"
     );
     assert_eq!(f.h.ui()[to_y].text(), "", "To Y is empty with no places");
-    assert_eq!(f.h.ui()[list].selection(), None);
+    assert_eq!(f.h.ui()[list].selected(), None);
     assert_eq!(f.h.ui()[list].len(), 0);
 }
 
@@ -671,7 +674,10 @@ fn choose_menu_item(h: &mut Harness<App>, needle: &str) {
 
 fn capture_arena_page(f: &mut ArenaFixture, key: &Key, width: i32, height: i32, name: &str) {
     let form = f.h.app().form;
-    f.h.ui().set_form_size(form, width, height);
+    {
+        let __r = f.h.ui().form_rect(form).unwrap_or_default();
+        f.h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     let doc = DocKey::Record {
         table: "arenas".to_owned(),
         key: key.clone(),
@@ -742,7 +748,10 @@ fn set_scheme(f: &mut ArenaFixture, dark: bool) {
 
 fn capture_map_overlay(f: &mut ArenaFixture, width: i32, height: i32, name: &str) {
     let form = f.h.app().form;
-    f.h.ui().set_form_size(form, width, height);
+    {
+        let __r = f.h.ui().form_rect(form).unwrap_or_default();
+        f.h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     let map_doc = DocKey::Map(f.map_key.clone());
     f.h.send(Msg::Document(DocumentMsg::Open(map_doc.clone())));
     f.h.paint();

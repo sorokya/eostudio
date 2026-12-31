@@ -270,7 +270,10 @@ fn m5_d_reference_groups_and_links() {
         "project load did not deliver a message"
     );
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, 1600, 900);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
+    };
     h.paint();
     h.paint();
 
@@ -565,7 +568,10 @@ fn m5_d_class_curve_values_and_recompute() {
         "project load did not deliver a message"
     );
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, 1600, 900);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
+    };
     h.paint();
     h.paint();
     let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
@@ -911,7 +917,10 @@ fn m5_d_class_curve_900_screenshot() {
         );
     }
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, 900, 700);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 900, 700)
+    };
     h.paint();
     h.paint();
     let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
@@ -1030,7 +1039,10 @@ fn m5_f_references_refresh_after_edit_in_another_document() {
     let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
     assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, 1600, 900);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
+    };
     h.paint();
     h.paint();
 
@@ -1253,10 +1265,10 @@ fn reference_row_rects(h: &mut Harness<App>, doc: &DocKey) -> ReferenceListLayou
                 && *x + *w <= scroll_rect.right()
         })
         .count();
-    h.ui()[scroll].scroll_to(Point::new(0, 10_000));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 10_000));
     h.paint();
-    let max_scroll = h.ui()[scroll].position().y;
-    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    let max_scroll = h.ui()[scroll].scroll_position().y;
+    h.ui()[scroll].set_scroll_position(Point::new(0, 0));
     h.paint();
     ReferenceListLayout {
         rows,
@@ -1299,7 +1311,10 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
     let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
     assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, 1600, 900);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1600, 900)
+    };
     h.paint();
     h.paint();
 

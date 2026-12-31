@@ -57,17 +57,17 @@ pub fn show_export_dialog(
     form.add(Label::new("&Format:").bounds(14, 54, 104, 14));
     let format_combo = form.add(
         ComboBox::new()
-            .accessible_name("Format")
+            .with_accessible_name("Format")
             .style(ComboStyle::DropDownList)
             .items(ExportFormat::ALL.iter().map(|f| f.label()))
-            .selected(format_index)
+            .with_selected(format_index)
             .bounds(126, 50, 280, 21)
             .on_change(|row| Msg::Work(WorkMsg::ExportFormat(row.unwrap_or(0)))),
     );
     form.add(Label::new("&Output Folder:").bounds(14, 86, 104, 14));
     let output_edit = form.add(
         Edit::new(initial_output)
-            .accessible_name("Output folder")
+            .with_accessible_name("Output folder")
             .bounds(126, 82, width - 126 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::Work(WorkMsg::ExportOutput(text))),
     );
@@ -79,13 +79,13 @@ pub fn show_export_dialog(
     form.add(Label::new("File &IDs:").bounds(14, 118, 104, 14));
     let id_policy_combo = form.add(
         ComboBox::new()
-            .accessible_name("File IDs")
+            .with_accessible_name("File IDs")
             .style(ComboStyle::DropDownList)
             .items([
                 "Keep existing IDs (stable)",
                 "Renumber in key order (compact)",
             ])
-            .selected(0)
+            .with_selected(0)
             .bounds(126, 114, 320, 21)
             .on_change(|row| Msg::Work(WorkMsg::ExportIdPolicy(row.unwrap_or(0)))),
     );
@@ -94,12 +94,12 @@ pub fn show_export_dialog(
             .show_accel_char(false)
             .bounds(14, 150, 104, 14),
     );
-    let progress = form.add(ProgressBar::horizontal().range(0, 100).position(0).bounds(
-        126,
-        148,
-        width - 140,
-        16,
-    ));
+    let progress = form.add(
+        ProgressBar::horizontal()
+            .with_range(0, 100)
+            .with_position(0)
+            .bounds(126, 148, width - 140, 16),
+    );
     let status_label = form.add(
         Label::new("")
             .show_accel_char(false)
@@ -118,7 +118,7 @@ pub fn show_export_dialog(
             .modal_result(bevel::ModalResult::Cancel)
             .bounds(width - 14 - 78, height - 35, 78, 23),
     );
-    form.ui()[output_edit].select(0, 0);
+    form.ui()[output_edit].set_selection(0, 0);
     form.ui().focus(output_edit);
     let dialog = ExportDialog {
         form: form.id(),
@@ -149,7 +149,7 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ExportDialog) {
         output_text
     });
     if !ui.has_focus(dialog.output_edit) {
-        ui[dialog.output_edit].select(0, 0);
+        ui[dialog.output_edit].set_selection(0, 0);
     }
     ui[dialog.ok].set_enabled(has_output && !dialog.running);
     // Cancel stays available while a job runs so it can really cancel it.

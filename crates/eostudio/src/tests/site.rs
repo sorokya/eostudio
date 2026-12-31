@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::gui_doc::try_it::TryItMsg;
-use bevel::testing::Image as FrameImage;
+use bevel::testing::Screenshot as FrameImage;
 use bevel::{ComboBox, Cursor, FormId, Rect};
 use eostudio_core::project::Project;
 use eostudio_render::{Camera, Clock};
@@ -782,7 +782,7 @@ impl Director {
             name: name.to_owned(),
         };
         director.h.set_elapsed(Duration::ZERO);
-        director.h.fire_due_timers();
+        director.h.run_due_timers();
         director
     }
 
@@ -840,7 +840,7 @@ impl Director {
         self.time += Duration::from_nanos(FRAME_NANOS);
         self.h.set_elapsed(self.time);
         while self.h.wait_for_message(Duration::ZERO) {}
-        self.h.fire_due_timers();
+        self.h.run_due_timers();
         before(self);
         self.emit();
     }
@@ -959,7 +959,7 @@ impl Director {
             loop {
                 self.time += Duration::from_nanos(FRAME_NANOS);
                 self.h.set_elapsed(self.time);
-                self.h.fire_due_timers();
+                self.h.run_due_timers();
                 if self.time >= target {
                     match ch {
                         '\n' => self.h.press_key(InputKey::Enter, Modifiers::NONE),
@@ -1430,7 +1430,11 @@ fn open_demo_prepared(
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width as i32, height as i32);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+    };
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
     h.paint();
@@ -1935,7 +1939,7 @@ fn warm_warp_picture(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
     for _ in 0..30 {
         time += Duration::from_millis(40);
         h.set_elapsed(time);
-        h.fire_due_timers();
+        h.run_due_timers();
         h.paint();
         while h.wait_for_message(Duration::from_millis(10)) {}
         if map_doc(h, doc).warp_picture_image_ready() {
@@ -1951,12 +1955,12 @@ fn warm_warp_picture(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
         while h.wait_for_message(Duration::from_millis(20)) {}
         time += Duration::from_millis(40);
         h.set_elapsed(time);
-        h.fire_due_timers();
+        h.run_due_timers();
         h.paint();
     }
     h.pointer_leave();
     h.set_elapsed(Duration::ZERO);
-    h.fire_due_timers();
+    h.run_due_timers();
 }
 
 fn capture_map_warps(out: &Path) {
@@ -2506,7 +2510,7 @@ fn capture_arena_move(out: &Path) {
     {
         let list = arena_doc_state(&h, &doc).list;
         assert_eq!(
-            h.ui()[list].selection(),
+            h.ui()[list].selected(),
             Some(0),
             "the first place starts selected"
         );
@@ -2523,7 +2527,7 @@ fn capture_arena_move(out: &Path) {
     {
         let list = arena_doc_state(&d.h, &doc).list;
         assert_eq!(
-            d.h.ui()[list].selection(),
+            d.h.ui()[list].selected(),
             Some(row),
             "clicking the list selects its place"
         );
@@ -2918,7 +2922,10 @@ fn capture_git_map_diff(out: &Path) {
     h.use_virtual_clock();
     wait_app_project(&mut h, &repo);
     let form = h.app().form;
-    h.ui().set_form_size(form, 1280, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1280, 768)
+    };
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
     wait_git_ready(&mut h);
@@ -3494,7 +3501,10 @@ fn capture_gui_try(out: &Path) {
     h.use_virtual_clock();
     wait_app_project(&mut h, &project_dir);
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     maximize_main_form(&mut h);
     dismiss_link_prompt(&mut h);
     h.paint();

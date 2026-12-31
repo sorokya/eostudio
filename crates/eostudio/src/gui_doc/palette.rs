@@ -721,7 +721,7 @@ pub(crate) fn refresh_palette(
                 .position(|item| item.key == key && item.group == palette.group)
         })
         .or_else(|| palette.visible.first().copied());
-    ui[palette.group_combo].select(Some(palette.group));
+    ui[palette.group_combo].set_selected(Some(palette.group));
     redraw_palette(ui, doc);
 }
 
@@ -990,7 +990,7 @@ fn arm_selected(doc: &mut super::GuiScreenDoc, ui: &mut Ui<Msg>) {
     let Some(item) = doc.palette.current_item().cloned() else {
         return;
     };
-    ui[doc.surface].set_creation_size(item.width.max(1), item.height.max(1));
+    ui[doc.surface].set_creation_bounds(item.width.max(1), item.height.max(1));
     ui[doc.surface].set_creating(true);
 }
 
@@ -1073,7 +1073,7 @@ fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: bevel::Mou
             redraw_palette(ui, document);
             let rect = Rect::new(0, 0, item.width.max(1), item.height.max(1));
             ui[document.surface].set_creating(true);
-            ui[document.surface].set_creation_size(rect.width, rect.height);
+            ui[document.surface].set_creation_bounds(rect.width, rect.height);
             status::set_message(
                 ui,
                 status_bar,
@@ -1122,7 +1122,7 @@ fn handle_key(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: bevel::KeyEv
         bevel::Key::Enter | bevel::Key::Space => {
             document.palette.selected = document.palette.visible.get(current_pos).copied();
             if let Some(item) = document.palette.current_item().cloned() {
-                ui[document.surface].set_creation_size(item.width.max(1), item.height.max(1));
+                ui[document.surface].set_creation_bounds(item.width.max(1), item.height.max(1));
                 ui[document.surface].set_creating(true);
                 status::set_message(
                     ui,

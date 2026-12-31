@@ -114,7 +114,7 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         let expected_name = document_title(Some(&project), &doc);
         assert_eq!(item.text(0), expected_name);
         assert_eq!(item.text(1), "Item");
-        assert!(h.ui()[list].image_list().is_some());
+        assert!(h.ui()[list].images().is_some());
         assert_eq!(
             h.ui()[list].len(),
             1,
@@ -141,7 +141,7 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         let base_icons = eostudio::icons::image_list().len();
         assert!(
             h.ui()[list]
-                .image_list()
+                .images()
                 .map(|images| images.len())
                 .unwrap_or(0)
                 > base_icons,
@@ -264,7 +264,7 @@ fn start_page_dashboard_actions_recent_documents_problems_git_quick_create() {
         .find(|row| h.ui()[list].item(*row).text(1) == "Item")
         .expect("opened item is recent");
     h.focus_widget(list);
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     settle(&mut h);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     settle(&mut h);
@@ -1422,7 +1422,10 @@ fn welcome_page_1920_is_centered_top_aligned_and_content_sized() {
     let _hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(1920, 1080).expect("GPU adapter");
     let form = h.app().form;
-    h.ui().set_form_size(form, 1920, 1080);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
+    };
     settle(&mut h);
     let layout = h.app().welcome_layout.clone().expect("welcome layout");
     let start = h.widget_rect(layout.panel_start).expect("start panel");
@@ -1626,7 +1629,11 @@ fn r5_start_pictures() {
                     let _ = h.wait_for_message(Duration::from_millis(50));
                 }
                 let form = h.app().form;
-                h.ui().set_form_size(form, width as i32, height as i32);
+                {
+                    let __r = h.ui().form_rect(form).unwrap_or_default();
+                    h.ui()
+                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+                };
                 settle(&mut h);
                 h.send(Msg::Start(StartMsg::Tick));
                 settle(&mut h);
@@ -1649,7 +1656,11 @@ fn r5_start_pictures() {
                 }
                 wait_open(&mut h);
                 let form = h.app().form;
-                h.ui().set_form_size(form, width as i32, height as i32);
+                {
+                    let __r = h.ui().form_rect(form).unwrap_or_default();
+                    h.ui()
+                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+                };
                 settle(&mut h);
                 save_app_screenshot(&mut h, &format!("r5-start-empty-{size}{font_suffix}.png"));
             }
@@ -1664,7 +1675,11 @@ fn r5_start_pictures() {
                     h.ui().set_font(large_font());
                 }
                 let form = h.app().form;
-                h.ui().set_form_size(form, width as i32, height as i32);
+                {
+                    let __r = h.ui().form_rect(form).unwrap_or_default();
+                    h.ui()
+                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+                };
                 settle(&mut h);
                 save_app_screenshot(
                     &mut h,
@@ -1702,7 +1717,11 @@ fn r5_start_pictures() {
                     h.ui().set_font(large_font());
                 }
                 let form = h.app().form;
-                h.ui().set_form_size(form, width as i32, height as i32);
+                {
+                    let __r = h.ui().form_rect(form).unwrap_or_default();
+                    h.ui()
+                        .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+                };
                 settle(&mut h);
                 save_app_screenshot(
                     &mut h,

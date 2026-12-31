@@ -339,7 +339,7 @@ pub(crate) fn build_coord_controls(
     let pick = ui.add(
         group,
         Button::new("Pick on Map\u{2026}")
-            .hint("Choose the map, X and Y on the map")
+            .with_hint("Choose the map, X and Y on the map")
             .bounds(0, 0, COORD_BUTTON_WIDTH, 21)
             .visible(active)
             .on_click(Msg::Editor(EditorMsg::PickOnMap {
@@ -824,7 +824,7 @@ fn open_purpose(
         top,
         LinkLabel::new(map_name)
             .image(table_icon("maps"))
-            .hint("Choose a map")
+            .with_hint("Choose a map")
             .bounds(51, 7, 320, 18)
             .on_click(Msg::CoordPicker(CoordPickerMsg::OpenMapList)),
     );
@@ -833,7 +833,7 @@ fn open_purpose(
         Button::new("")
             .frameless(true)
             .image(crate::art::drop_arrow())
-            .hint("Choose a map")
+            .with_hint("Choose a map")
             .bounds(374, 6, 22, 21)
             .on_click(Msg::CoordPicker(CoordPickerMsg::OpenMapList)),
     );
@@ -855,7 +855,7 @@ fn open_purpose(
         let this_radio = form.add_to(
             top,
             RadioButton::new("This &warp")
-                .accessible_name("This warp")
+                .with_accessible_name("This warp")
                 .bounds(68, 33, 100, 17)
                 .on_select(Msg::CoordPicker(CoordPickerMsg::WarpScope {
                     scope: WarpDestinationScope::ThisWarp,
@@ -864,7 +864,7 @@ fn open_purpose(
         let all_radio = form.add_to(
             top,
             RadioButton::new(format!("&All {warp_group_count} warps of this doorway"))
-                .accessible_name(format!("All {warp_group_count} warps of this doorway"))
+                .with_accessible_name(format!("All {warp_group_count} warps of this doorway"))
                 .checked(true)
                 .bounds(176, 33, 240, 17)
                 .on_select(Msg::CoordPicker(CoordPickerMsg::WarpScope {
@@ -903,7 +903,7 @@ fn open_purpose(
     );
     let map_list = form.add(
         PickList::new()
-            .placeholder("Filter\u{2026}")
+            .with_placeholder("Filter\u{2026}")
             .visible_rows(10)
             .width(320)
             .on_pick(|index| Msg::CoordPicker(CoordPickerMsg::MapPicked(index)))
@@ -926,7 +926,7 @@ fn open_purpose(
         .iter()
         .position(|entry| entry.key.as_ref() == Some(&map_key))
     {
-        ui[map_list].select(Some(row));
+        ui[map_list].set_selected(Some(row));
     }
     ui.focus(map_view.viewport);
     Some(CoordPicker {
@@ -958,7 +958,7 @@ pub(crate) fn open_map_list(ui: &mut Ui<Msg>, picker: &CoordPicker) {
         .iter()
         .position(|entry| entry.key.as_ref() == Some(&picker.map_key))
     {
-        ui[pick].select(Some(row));
+        ui[pick].set_selected(Some(row));
     }
     ui.open_pick_list_below(pick, drop);
 }

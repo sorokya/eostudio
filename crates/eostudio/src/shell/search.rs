@@ -220,9 +220,9 @@ impl SearchState {
 /// Builds the one `PickList` controller added to the main form.
 pub fn build_pick_list() -> PickList<Msg> {
     PickList::new()
-        .accessible_name("Search")
-        .placeholder("Search the project")
-        .empty_text("No matches")
+        .with_accessible_name("Search")
+        .with_placeholder("Search the project")
+        .with_empty_text("No matches")
         .width(PICK_WIDTH)
         .visible_rows(PICK_ROWS)
         .image_size(16)

@@ -25,8 +25,11 @@ fn start_app(label: &str, width: u32, height: u32) -> (Harness<App>, TempDir, Te
     let hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let form = h.app().form;
-    h.ui()
-        .set_form_size(form, width as i32 - 16, height as i32 - 16);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(form, __r.x, __r.y, width as i32 - 16, height as i32 - 16)
+    };
     settle(&mut h);
     (h, temp, hooks)
 }

@@ -188,9 +188,9 @@ pub fn build_formula_document(
     let list = ui.add(
         list_group,
         ListBox::new()
-            .accessible_name("Formulas")
+            .with_accessible_name("Formulas")
             .items(captions)
-            .selected(selected)
+            .with_selected(selected)
             .bounds(6, GROUP_INSET, LIST_W - 12, 360)
             .on_change({
                 let doc = doc.clone();
@@ -212,9 +212,9 @@ pub fn build_formula_document(
     let expression_edit = ui.add(
         formula_group,
         Memo::new("")
-            .accessible_name("Expression")
+            .with_accessible_name("Expression")
             .word_wrap(true)
-            .scroll_bars(ScrollBars::Vertical)
+            .with_scroll_bars(ScrollBars::Vertical)
             .completion_style(CompletionStyle::IntelliSense)
             .completion_source(completion_source())
             .auto_completion(true)
@@ -263,12 +263,12 @@ pub fn build_formula_document(
     let variables_grid = ui.add(
         sample_group,
         Grid::new()
-            .accessible_name("Sample values")
-            .column(GridColumn::new("Variable").width(100).read_only())
-            .column(GridColumn::new("Value").width(110))
+            .with_accessible_name("Sample values")
+            .column(GridColumn::new("Variable").with_width(100).read_only())
+            .column(GridColumn::new("Value").with_width(110))
             .row_select(false)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .bounds(8, GROUP_INSET, 204, 330)
             .on_edit({
                 let doc = doc.clone();
@@ -308,13 +308,13 @@ pub fn build_formula_document(
     let catalog_list = ui.add(
         catalog_group,
         ListView::new()
-            .accessible_name("Variables and Functions")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Variables and Functions")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .show_header(true)
-            .hint("Click a name to insert it at the caret")
-            .column(Column::new("Name").width(110))
+            .with_hint("Click a name to insert it at the caret")
+            .column(Column::new("Name").with_width(110))
             .column(Column::new("Meaning"))
             .items(initial_catalog)
             .bounds(8, GROUP_INSET, 264, 134)
@@ -353,14 +353,14 @@ pub fn build_formula_document(
     let levels_grid = ui.add(
         levels_group,
         Grid::new()
-            .accessible_name("Results by level")
+            .with_accessible_name("Results by level")
             .row_select(false)
             .indicator(false)
-            .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .column(GridColumn::new("Level").width(56).read_only())
-            .column(GridColumn::new("Default").width(76).read_only())
-            .column(GridColumn::new("Edited").width(76).read_only())
-            .column(GridColumn::new("Difference").width(76).read_only())
+            .with_row_height(crate::list_style::TEXT_ROW_HEIGHT)
+            .column(GridColumn::new("Level").with_width(56).read_only())
+            .column(GridColumn::new("Default").with_width(76).read_only())
+            .column(GridColumn::new("Edited").with_width(76).read_only())
+            .column(GridColumn::new("Difference").with_width(76).read_only())
             .bounds(8, GROUP_INSET, 304, 134),
     );
 
@@ -700,7 +700,7 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
         let expr = project.formulas.get(&field).unwrap_or("").to_owned();
         if ui[doc.expression_edit].text() != expr {
             ui[doc.expression_edit].set_text(expr.clone());
-            ui[doc.expression_edit].select(0, 0);
+            ui[doc.expression_edit].set_selection(0, 0);
         }
         let comment = project.formulas.doc(&field).unwrap_or("").to_owned();
         ui[doc.doc_label].set_caption(comment);
@@ -838,7 +838,7 @@ impl App {
                 {
                     if row < formula_doc.items.len() {
                         formula_doc.selected = row;
-                        ui[formula_doc.list].select(Some(row));
+                        ui[formula_doc.list].set_selected(Some(row));
                     }
                     if let Some(open) = self.open.as_ref() {
                         refresh_formula_doc(ui, formula_doc, &open.project);

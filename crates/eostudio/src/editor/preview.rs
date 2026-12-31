@@ -954,10 +954,10 @@ pub(crate) fn build_preview(
             let action_combo = ui.add(
                 group,
                 ComboBox::new()
-                    .accessible_name("Action")
+                    .with_accessible_name("Action")
                     .style(ComboStyle::DropDownList)
                     .items(["Stand", "Walk", "Attack"])
-                    .selected(0)
+                    .with_selected(0)
                     .bounds(NPC_PREVIEW_CONTROLS_X, 34, 88, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -2304,7 +2304,7 @@ pub fn handle_preview_message(
                     state.action = *action;
                     state.clock = Clock::default();
                 }
-                ui[npc.action_combo].select(Some(match action {
+                ui[npc.action_combo].set_selected(Some(match action {
                     NpcAction::Walk => 1,
                     NpcAction::Attack | NpcAction::AltAttack => 2,
                     NpcAction::Stand => 0,

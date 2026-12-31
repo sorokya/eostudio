@@ -32,7 +32,10 @@ fn open_project(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     settle(&mut h);
     Some((h, temp, hooks))
 }
@@ -45,7 +48,10 @@ fn capture_size(width: i32, height: i32, size: &str) {
     let hooks = TestHooks::set(Some(config), None);
     let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
     let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     shot(&mut h, size, "start");
     drop(h);
     drop(hooks);
@@ -148,7 +154,7 @@ fn capture_size(width: i32, height: i32, size: &str) {
         .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
         .map(|grid| grid.grid)
     {
-        h.ui()[grid].select(Some((master_row, 0)));
+        h.ui()[grid].set_selected(Some((master_row, 0)));
     }
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: master_doc.clone(),

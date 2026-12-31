@@ -51,7 +51,11 @@ fn launch(dir: std::path::PathBuf, width: i32, height: i32) -> (TestHooks, Harne
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, width, height);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(main_form, __r.x, __r.y, width, height)
+    };
     h.paint();
     h.paint();
     (hooks, h)
@@ -557,7 +561,7 @@ roles = ["name"]
             .expect("schema document");
         let names = state.icon_names.clone();
         let combo = state.icon_combo;
-        let selected = h.ui()[combo].selection();
+        let selected = h.ui()[combo].selected();
         let row_image = selected
             .and_then(|row| h.ui()[combo].row_image(row))
             .map(|image| (image.width(), image.height()));
@@ -1214,7 +1218,11 @@ fn r12_tables_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let main_form = h.app().form;
-        h.ui().set_form_size(main_form, width, height);
+        {
+            let __r = h.ui().form_rect(main_form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(main_form, __r.x, __r.y, width, height)
+        };
         h.paint();
         h.paint();
         let prefix = format!("r12-tables-{label}-{width}x{height}");
@@ -1484,7 +1492,7 @@ magic = "EPT"
             let metrics = h.ui().theme_metrics();
             let border = metrics.field_border.max(0) * 2;
             let rows = h.ui()[grid].rows() as i32;
-            let row_h = h.ui()[grid].get_row_height(0).max(1);
+            let row_h = h.ui()[grid].row_height(0).max(1);
             let inner_h = (rect.height - border).max(0);
             let vbar = rows * row_h > (inner_h - row_h).max(0);
             let usable = rect.width
@@ -1497,7 +1505,7 @@ magic = "EPT"
             let total: i32 = h.ui()[grid]
                 .columns()
                 .iter()
-                .map(|column| column.get_width())
+                .map(|column| column.width())
                 .sum();
             assert!(
                 total <= usable + 1,

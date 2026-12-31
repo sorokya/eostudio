@@ -299,16 +299,16 @@ fn open_history_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let list = ui.add(
         root,
         ListView::new()
-            .style(ListViewStyle::Report)
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
             .align(Align::Client)
-            .column(Column::new("Commit").width(84))
-            .column(Column::new("Summary").width(380))
-            .column(Column::new("Author").width(150))
-            .column(Column::new("Date").width(140))
+            .column(Column::new("Commit").with_width(84))
+            .column(Column::new("Summary").with_width(380))
+            .column(Column::new("Author").with_width(150))
+            .column(Column::new("Date").with_width(140))
             .items(items)
             .on_activate(move |row| {
                 Msg::Git(GitMsg::HistoryActivate {
@@ -318,7 +318,7 @@ fn open_history_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             }),
     );
     if !commits.is_empty() {
-        ui[list].select(Some(0));
+        ui[list].set_selected(Some(0));
     }
     let mut document = Document::new(key.clone(), panel, None, None, None);
     document.git = Some(GitDoc::History(HistoryDoc {
@@ -526,7 +526,7 @@ fn build_record_diff(
     let canvas = ui.add(
         root,
         Canvas::new()
-            .accessible_name("Record diff")
+            .with_accessible_name("Record diff")
             .align(Align::Client)
             .focusable(true)
             .color(window_color)
@@ -1030,7 +1030,7 @@ fn build_text_diff(
         Memo::new(unified.clone())
             .read_only(true)
             .word_wrap(false)
-            .scroll_bars(ScrollBars::Both)
+            .with_scroll_bars(ScrollBars::Both)
             .align(Align::Client),
     );
     let _ = file.name;
@@ -1115,7 +1115,7 @@ fn build_map_diff(
         Button::new("Before")
             .toggle(true)
             .checked(false)
-            .hint("Show the old map version")
+            .with_hint("Show the old map version")
             .bounds(6, 5, 68, 22)
             .on_toggle({
                 let doc = doc_key.clone();
@@ -1132,7 +1132,7 @@ fn build_map_diff(
         Button::new("After")
             .toggle(true)
             .checked(true)
-            .hint("Show the new map version")
+            .with_hint("Show the new map version")
             .bounds(78, 5, 68, 22)
             .on_toggle({
                 let doc = doc_key.clone();
@@ -1148,8 +1148,10 @@ fn build_map_diff(
     let viewport = ui.add(
         root,
         Viewport::new(SceneViewport::new(source.clone()))
-            .accessible_name("Map diff view")
-            .accessible_description("Map diff view: right-drag to pan and use the wheel to zoom")
+            .with_accessible_name("Map diff view")
+            .with_accessible_description(
+                "Map diff view: right-drag to pan and use the wheel to zoom",
+            )
             .align(Align::Client)
             .focusable(true)
             .animate(false)

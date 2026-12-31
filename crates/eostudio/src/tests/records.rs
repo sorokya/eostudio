@@ -530,7 +530,7 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
     h.focus_widget(experience_spin);
     assert!(h.has_focus(experience_spin), "experience takes focus");
     assert!(
-        h.ui()[combat_scroll].position().y > 0,
+        h.ui()[combat_scroll].scroll_position().y > 0,
         "focusing an off-screen field scrolled the tab"
     );
     let field_rect = h.widget_rect(experience_spin).expect("last field visible");
@@ -796,10 +796,10 @@ fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
         !h.ui()[spawn_ref.id].is_visible(),
         "the dimmed raw id label is hidden"
     );
-    let hint = h.ui()[spawn_ref.link].hint_text().to_owned();
+    let hint = h.ui()[spawn_ref.link].hint().to_owned();
     assert!(hint.is_empty(), "ref link has no tooltip: {hint:?}");
     let description = h.ui()[spawn_ref.link]
-        .accessible_description_text()
+        .accessible_description()
         .unwrap_or("")
         .to_owned();
     assert!(
@@ -1029,7 +1029,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
 
     // Copy one drops cell as display text and paste it into another NPC's cell.
     select_doc_tab(&mut h, &src_doc, "Drops");
-    h.ui()[drops_grid].select(Some((0, 0)));
+    h.ui()[drops_grid].set_selected(Some((0, 0)));
     h.focus_widget(drops_grid);
     h.send(Msg::Menu(MenuMsg::Copy));
     h.paint();
@@ -1071,7 +1071,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
         Value::List(rows) => rows.len(),
         _ => panic!("drops list"),
     };
-    h.ui()[dst_grid].select(Some((0, 0)));
+    h.ui()[dst_grid].set_selected(Some((0, 0)));
     h.focus_widget(dst_grid);
     h.send(Msg::Menu(MenuMsg::Paste));
     h.paint();
@@ -1088,7 +1088,7 @@ fn w6_record_editor_text_spin_and_grid_clipboard() {
     );
 
     // Delete removes the selected row in one step and Undo restores it.
-    h.ui()[dst_grid].select(Some((0, 0)));
+    h.ui()[dst_grid].set_selected(Some((0, 0)));
     h.focus_widget(dst_grid);
     h.send(Msg::Menu(MenuMsg::Delete));
     h.paint();
@@ -1173,9 +1173,9 @@ fn w6_inline_field_error_keeps_value_blocks_save_and_focuses_field() {
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert_eq!(h.ui()[hp_spin].text(), "abc", "invalid spin text is kept");
     assert!(
-        h.ui()[hp_spin].hint_text().contains("whole number"),
+        h.ui()[hp_spin].hint().contains("whole number"),
         "field tooltip carries the inline error: {}",
-        h.ui()[hp_spin].hint_text()
+        h.ui()[hp_spin].hint()
     );
     let editor_has_error = h
         .app()
@@ -1296,7 +1296,7 @@ fn w6_editing_screenshots_inline_error_and_grid_paste() {
         };
         select_doc_tab(&mut h, &doc, "Drops");
         h.paint();
-        h.ui()[drops_grid].select(Some((0, 0)));
+        h.ui()[drops_grid].set_selected(Some((0, 0)));
         h.focus_widget(drops_grid);
         h.send(Msg::Menu(MenuMsg::Copy));
         h.paint();

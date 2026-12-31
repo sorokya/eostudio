@@ -48,7 +48,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         .tooltip_for_node(item_node)
         .expect("item tree tooltip content");
     assert!(
-        item_tip.picture().is_some(),
+        item_tip.image().is_some(),
         "item tooltip includes its inventory icon"
     );
     assert!(
@@ -79,7 +79,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         .tooltip_for_node(npc_node)
         .expect("NPC tree tooltip content");
     assert!(
-        npc_tip.picture().is_some(),
+        npc_tip.image().is_some(),
         "NPC tooltip includes its standing frame"
     );
     h.pointer_move(npc_point);
@@ -97,7 +97,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         .tooltip_for_node(class_node)
         .expect("class tree tooltip content");
     assert!(
-        class_tip.picture().is_none(),
+        class_tip.image().is_none(),
         "class tooltip is text-only because classes have no graphic role"
     );
     assert!(
@@ -154,7 +154,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         .position(|entry| i64::from(entry.id) == current_graphic)
         .expect("current graphic exists in the item library");
     assert_eq!(
-        h.ui()[picker_list].selection(),
+        h.ui()[picker_list].selected(),
         Some(expected_row),
         "picker opens with the field's current graphic selected"
     );
@@ -205,10 +205,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         .as_ref()
         .expect("hat graphics document")
         .list;
-    let images = h.ui()[hat_list]
-        .image_list()
-        .cloned()
-        .expect("hat list images");
+    let images = h.ui()[hat_list].images().cloned().expect("hat list images");
     assert!(!images.is_empty(), "hat library has thumbnails");
     for index in 0..images.len() {
         let image = images.get(index).expect("thumbnail image");
@@ -291,7 +288,7 @@ fn f7a_tree_tooltip_survives_edits_and_undo() {
         .tree
         .tooltip_for_node(node)
         .expect("initial tree tooltip");
-    assert!(before.picture().is_some(), "initial tooltip has an image");
+    assert!(before.image().is_some(), "initial tooltip has an image");
     assert!(
         before.lines().iter().any(|line| line.contains(&old_name)),
         "initial tooltip lines: {:?}",
@@ -321,7 +318,7 @@ fn f7a_tree_tooltip_survives_edits_and_undo() {
         .tooltip_for_node(node)
         .expect("tree tooltip survives an edit");
     assert!(
-        after_edit.picture().is_some(),
+        after_edit.image().is_some(),
         "tooltip image survives an edit"
     );
     assert!(
@@ -346,7 +343,7 @@ fn f7a_tree_tooltip_survives_edits_and_undo() {
         .tree
         .tooltip_for_node(node)
         .expect("tree tooltip survives save");
-    assert!(after_save.picture().is_some());
+    assert!(after_save.image().is_some());
     assert!(
         after_save
             .lines()
@@ -365,10 +362,7 @@ fn f7a_tree_tooltip_survives_edits_and_undo() {
         .tree
         .tooltip_for_node(node)
         .expect("tree tooltip survives undo");
-    assert!(
-        after_undo.picture().is_some(),
-        "tooltip image survives undo"
-    );
+    assert!(after_undo.image().is_some(), "tooltip image survives undo");
     assert!(
         after_undo
             .lines()
@@ -519,23 +513,23 @@ fn m49_g_schema_tooltips_and_screenshots() {
 fn assert_no_surface_tooltips(h: &mut Harness<App>, label: &str) {
     for canvas in h.widgets::<bevel::Canvas<Msg>>() {
         assert!(
-            h.ui()[canvas].hint_text().is_empty(),
+            h.ui()[canvas].hint().is_empty(),
             "{label}: a Canvas has a tooltip: {:?}",
-            h.ui()[canvas].hint_text()
+            h.ui()[canvas].hint()
         );
         assert!(
-            h.ui()[canvas].tooltip_content().is_none(),
+            h.ui()[canvas].tooltip().is_none(),
             "{label}: a Canvas has a rich tooltip"
         );
     }
     for viewport in h.widgets::<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>() {
         assert!(
-            h.ui()[viewport].hint_text().is_empty(),
+            h.ui()[viewport].hint().is_empty(),
             "{label}: a Viewport has a tooltip: {:?}",
-            h.ui()[viewport].hint_text()
+            h.ui()[viewport].hint()
         );
         assert!(
-            h.ui()[viewport].tooltip_content().is_none(),
+            h.ui()[viewport].tooltip().is_none(),
             "{label}: a Viewport has a rich tooltip"
         );
     }
@@ -743,12 +737,13 @@ fn r12_npc_table_graphic_tooltip_stays_near_the_pointer() {
         eprintln!("skipping r12_npc_table_graphic_tooltip: test data is missing");
         return;
     };
-    h.ui().set_tooltip_options(bevel::TooltipOptions {
-        initial: Duration::ZERO,
-        reshow: Duration::ZERO,
-        autopop: Duration::ZERO,
-        max_width: 0,
-    });
+    h.ui().set_tooltip_options(
+        bevel::TooltipOptions::default()
+            .initial(Duration::ZERO)
+            .reshow(Duration::ZERO)
+            .autopop(Duration::ZERO)
+            .max_width(0),
+    );
     let Some(npc_key) = project.tables.get("npcs").and_then(|npcs| {
         let mut keys: Vec<&Key> = npcs.keys().collect();
         keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));

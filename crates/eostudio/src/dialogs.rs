@@ -88,8 +88,8 @@ pub fn show_open_project_dialog(
     );
     let edit = form.add(
         Edit::new(initial_path)
-            .accessible_name("Project folder")
-            .hint(initial_path)
+            .with_accessible_name("Project folder")
+            .with_hint(initial_path)
             .bounds(12, 30, 456, 21)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
             .on_change(|text| Msg::Project(ProjectMsg::OpenDialogPath(text))),
@@ -116,10 +116,10 @@ pub fn show_open_project_dialog(
     form.add(
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Recent Projects")
+            .with_accessible_name("Recent Projects")
             .row_select(!empty_recent)
             .show_header(false)
-            .column(bevel::Column::new("Project").width(520))
+            .column(bevel::Column::new("Project").with_width(520))
             .items(recent_items)
             .bounds(12, 79, 556, list_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
@@ -161,7 +161,7 @@ pub fn show_open_project_dialog(
             .bounds(width - 12 - 78, height - 35, 78, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
-    form.ui()[edit].select(0, 0);
+    form.ui()[edit].set_selection(0, 0);
     form.ui().focus(edit);
     OpenProjectDialog {
         form: form.id(),
@@ -197,7 +197,7 @@ pub fn show_browse_project_dialog(
         }
     }
     let mut options = FileDialogOptions::new()
-        .title("Open Project")
+        .caption("Open Project")
         .view(FileView::Details)
         .filters([
             FileFilter::new("EO Studio project (eostudio.toml)", ["*.toml"]),
@@ -691,7 +691,7 @@ pub fn show_delete_dialog(
                     LinkLabel::new(caption.clone())
                         .image(image.clone())
                         .text_color(ColorRole::WindowText)
-                        .hint(caption.clone())
+                        .with_hint(caption.clone())
                         .bounds(12, y, width - 56, 18)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                         .on_click(message.clone()),
@@ -1098,7 +1098,7 @@ pub fn show_new_quest_dialog(
     );
     let title_edit = form.add(
         Edit::new("New Quest")
-            .accessible_name("Quest title")
+            .with_accessible_name("Quest title")
             .max_length(120)
             .bounds(12, 28, width - 24, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewQuestTitle(text))),
@@ -1111,9 +1111,9 @@ pub fn show_new_quest_dialog(
     let dialect_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Quest format")
+            .with_accessible_name("Quest format")
             .items(["Original (.oqf)", "EO+ (.eqf)"])
-            .selected(0)
+            .with_selected(0)
             .bounds(12, 76, 170, 21)
             .on_change(|row| Msg::Tree(TreeMsg::NewQuestDialect(row.unwrap_or(0)))),
     );
@@ -1125,9 +1125,9 @@ pub fn show_new_quest_dialog(
     let template_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .accessible_name("Starting point")
+            .with_accessible_name("Starting point")
             .items(QuestStartingPoint::ALL.iter().map(|point| point.label()))
-            .selected(0)
+            .with_selected(0)
             .bounds(194, 76, width - 206, 21)
             .on_change(|row| Msg::Tree(TreeMsg::NewQuestTemplate(row.unwrap_or(0)))),
     );
@@ -1138,7 +1138,7 @@ pub fn show_new_quest_dialog(
     );
     let npc_button = form.add(
         Button::new("Choose NPC\u{2026}")
-            .accessible_name("Choose NPC")
+            .with_accessible_name("Choose NPC")
             .bounds(56, 104, width - 68, 22)
             .on_click(Msg::Tree(TreeMsg::NewQuestPick(0))),
     );
@@ -1149,7 +1149,7 @@ pub fn show_new_quest_dialog(
     );
     let item_button = form.add(
         Button::new("Choose Item\u{2026}")
-            .accessible_name("Choose item")
+            .with_accessible_name("Choose item")
             .bounds(56, 132, width - 68, 22)
             .on_click(Msg::Tree(TreeMsg::NewQuestPick(1))),
     );
@@ -1160,7 +1160,7 @@ pub fn show_new_quest_dialog(
     );
     let amount_edit = form.add(
         Edit::new("1")
-            .accessible_name("Amount")
+            .with_accessible_name("Amount")
             .max_length(6)
             .bounds(70, 160, 70, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewQuestAmount(text))),
@@ -1186,11 +1186,11 @@ pub fn show_new_quest_dialog(
     );
     let picker = form.add(
         bevel::PickList::new()
-            .accessible_name("Choose a record")
-            .placeholder("Filter\u{2026}")
+            .with_accessible_name("Choose a record")
+            .with_placeholder("Filter\u{2026}")
             .visible_rows(9)
             .width(380)
-            .empty_text("No matching records")
+            .with_empty_text("No matching records")
             .on_pick(|index| Msg::Tree(TreeMsg::NewQuestPicked(index)))
             .on_cancel(Msg::Tree(TreeMsg::NewQuestPickCancelled)),
     );
@@ -1493,7 +1493,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     form.add(Label::new("&Name:").bounds(12, 45, 90, 14));
     let name_edit = form.add(
         Edit::new(default_name)
-            .accessible_name("Map name")
+            .with_accessible_name("Map name")
             .max_length(64)
             .bounds(110, 41, width - 122, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewMapName(text))),
@@ -1501,18 +1501,18 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     form.add(Label::new("&Width (Tiles):").bounds(12, 75, 96, 14));
     let width_edit = form.add(
         Edit::new(DEFAULT_MAP_WIDTH.to_string())
-            .accessible_name("Width in tiles")
+            .with_accessible_name("Width in tiles")
             .max_length(3)
-            .hint("Width in tiles (1 to 253)")
+            .with_hint("Width in tiles (1 to 253)")
             .bounds(110, 71, 96, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewMapWidth(text))),
     );
     form.add(Label::new("&Height (Tiles):").bounds(12, 105, 96, 14));
     let height_edit = form.add(
         Edit::new(DEFAULT_MAP_HEIGHT.to_string())
-            .accessible_name("Height in tiles")
+            .with_accessible_name("Height in tiles")
             .max_length(3)
-            .hint("Height in tiles (1 to 253)")
+            .with_hint("Height in tiles (1 to 253)")
             .bounds(110, 101, 96, 21)
             .on_change(|text| Msg::Tree(TreeMsg::NewMapHeight(text))),
     );
@@ -1796,7 +1796,7 @@ pub fn show_gfx_open_image_dialog(
     initial_name: Option<&str>,
 ) -> FileDialog<Msg> {
     let mut options = FileDialogOptions::new()
-        .title(title)
+        .caption(title)
         .view(FileView::Details)
         .filters(gfx_image_open_filters());
     if let Some(dir) = initial_dir {
@@ -1823,7 +1823,7 @@ pub fn show_gfx_save_bitmap_dialog(
     initial_name: &str,
 ) -> FileDialog<Msg> {
     let mut options = FileDialogOptions::new()
-        .title(title)
+        .caption(title)
         .view(FileView::Details)
         .initial_name(initial_name)
         .filters([
@@ -1849,7 +1849,9 @@ pub fn show_gfx_export_folder_dialog(
     title: &str,
     initial_dir: Option<&str>,
 ) -> FolderDialog<Msg> {
-    let mut options = FolderDialogOptions::new().title(title).view(FileView::List);
+    let mut options = FolderDialogOptions::new()
+        .caption(title)
+        .view(FileView::List);
     if let Some(dir) = initial_dir {
         options = options.initial_dir(dir);
     }
@@ -1971,7 +1973,7 @@ pub fn show_gfx_export_folder_format_dialog(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(["PNG image (*.png)", "BMP image (*.bmp)"])
-            .selected(0)
+            .with_selected(0)
             .bounds(76, 46, width - 88, 21),
     );
     form.add(
@@ -2134,7 +2136,7 @@ pub fn show_gfx_replace_dialog(
             ComboBox::new()
                 .style(ComboStyle::DropDownList)
                 .items(items)
-                .selected(selected)
+                .with_selected(selected)
                 .bounds(76, next_y, width - 88, 21)
                 .on_change(|row| Msg::Gfx(GfxMsg::ReplaceFrame(row.unwrap_or(0)))),
         );
@@ -2976,8 +2978,8 @@ pub fn show_gfx_add_dialog_with_drop(
     let width_spin = form.add(
         SpinEdit::new()
             .range(1, 4096)
-            .value(blank_width.min(4096) as i32)
-            .accessible_name("Blank width")
+            .with_value(blank_width.min(4096) as i32)
+            .with_accessible_name("Blank width")
             .bounds(74, GFX_ADD_PANEL_Y, 64, 21)
             .on_change(|value| {
                 Msg::Gfx(GfxMsg::AddSizeChanged {
@@ -2995,8 +2997,8 @@ pub fn show_gfx_add_dialog_with_drop(
     let height_spin = form.add(
         SpinEdit::new()
             .range(1, 4096)
-            .value(blank_height.min(4096) as i32)
-            .accessible_name("Blank height")
+            .with_value(blank_height.min(4096) as i32)
+            .with_accessible_name("Blank height")
             .bounds(196, GFX_ADD_PANEL_Y, 64, 21)
             .on_change(|value| {
                 Msg::Gfx(GfxMsg::AddSizeChanged {
@@ -3067,7 +3069,7 @@ pub fn show_gfx_add_dialog_with_drop(
         sheet_button = Some(
             form.add(
                 Button::new("Add Files\u{2026}")
-                    .hint("Add one strip or grid image, or several frame images")
+                    .with_hint("Add one strip or grid image, or several frame images")
                     .bounds(width - 12 - 96, 169, 96, 21)
                     .on_click(Msg::Gfx(GfxMsg::AddBrowseSlot(0))),
             ),
@@ -3110,7 +3112,7 @@ pub fn show_gfx_add_dialog_with_drop(
             form.add_to(
                 slot_scroll,
                 Canvas::new()
-                    .accessible_name(format!("Drag {} picture", frame.caption))
+                    .with_accessible_name(format!("Drag {} picture", frame.caption))
                     .bounds(148, y + 2, 24, 24)
                     .on_mouse(move |event| match event.kind {
                         MouseKind::Down(MouseButton::Left) => {
@@ -3141,8 +3143,8 @@ pub fn show_gfx_add_dialog_with_drop(
                 form.add_to(
                     slot_scroll,
                     Button::new("Up")
-                        .accessible_name(format!("Move {} earlier", frame.caption))
-                        .hint("Move this picture to the previous slot")
+                        .with_accessible_name(format!("Move {} earlier", frame.caption))
+                        .with_hint("Move this picture to the previous slot")
                         .bounds(334, y + 3, 36, 21)
                         .on_click(Msg::Gfx(GfxMsg::AddSlotMove {
                             slot: index,
@@ -3154,8 +3156,8 @@ pub fn show_gfx_add_dialog_with_drop(
                 form.add_to(
                     slot_scroll,
                     Button::new("Down")
-                        .accessible_name(format!("Move {} later", frame.caption))
-                        .hint("Move this picture to the next slot")
+                        .with_accessible_name(format!("Move {} later", frame.caption))
+                        .with_hint("Move this picture to the next slot")
                         .bounds(372, y + 3, 42, 21)
                         .on_click(Msg::Gfx(GfxMsg::AddSlotMove {
                             slot: index,
@@ -3167,8 +3169,8 @@ pub fn show_gfx_add_dialog_with_drop(
                 form.add_to(
                     slot_scroll,
                     Button::new("Clear")
-                        .accessible_name(format!("Clear {}", frame.caption))
-                        .hint("Leave this slot empty")
+                        .with_accessible_name(format!("Clear {}", frame.caption))
+                        .with_hint("Leave this slot empty")
                         .bounds(416, y + 3, 44, 21)
                         .on_click(Msg::Gfx(GfxMsg::AddSlotClear { slot: index })),
                 ),
@@ -4096,7 +4098,7 @@ pub fn update_gfx_add_size(
     if let Some(width) = width {
         dialog.blank_width = u32::try_from(width.max(1)).unwrap_or(1);
         if let Some(spin) = ui.get(dialog.width_spin)
-            && spin.get_value() != dialog.blank_width as i32
+            && spin.value() != dialog.blank_width as i32
         {
             spin.set_value(dialog.blank_width as i32);
         }
@@ -4104,7 +4106,7 @@ pub fn update_gfx_add_size(
     if let Some(height) = height {
         dialog.blank_height = u32::try_from(height.max(1)).unwrap_or(1);
         if let Some(spin) = ui.get(dialog.height_spin)
-            && spin.get_value() != dialog.blank_height as i32
+            && spin.value() != dialog.blank_height as i32
         {
             spin.set_value(dialog.blank_height as i32);
         }
@@ -4242,7 +4244,7 @@ pub fn show_gfx_remove_dialog(
                     LinkLabel::new(caption.clone())
                         .image(image)
                         .text_color(ColorRole::WindowText)
-                        .hint(caption)
+                        .with_hint(caption)
                         .bounds(4, 4 + row as i32 * 24, width - 44, 18)
                         .on_click(Msg::Gfx(GfxMsg::RemoveOpenReference {
                             table: usage.table.clone(),

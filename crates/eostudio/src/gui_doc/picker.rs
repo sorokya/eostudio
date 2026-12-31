@@ -313,21 +313,21 @@ pub fn show(
     let filter_edit = form.add_to(
         sprites_group,
         Edit::new("")
-            .placeholder("Search pictures\u{2026}")
-            .accessible_name("Search pictures")
+            .with_placeholder("Search pictures\u{2026}")
+            .with_accessible_name("Search pictures")
             .bounds(8, 18, 252, 21)
             .on_change(|text| Msg::Gui(GuiMsg::PickerFilter(text))),
     );
     let sprite_list = form.add_to(
         sprites_group,
         ListView::new()
-            .accessible_name("Pictures")
-            .style(ListViewStyle::LargeIcon)
+            .with_accessible_name("Pictures")
+            .with_style(ListViewStyle::LargeIcon)
             .large_cell_size(
                 crate::gfx_doc::GFX_SMALL_CELL_WIDTH,
                 crate::gfx_doc::GFX_SMALL_CELL_HEIGHT,
             )
-            .images(ImageList::new(48, 48))
+            .with_images(ImageList::new(48, 48))
             .row_select(true)
             .hide_selection(false)
             .show_header(false)
@@ -342,7 +342,7 @@ pub fn show(
     let preview_canvas = form.add_to(
         sprites_group,
         Canvas::new()
-            .accessible_name("Selected picture preview")
+            .with_accessible_name("Selected picture preview")
             .color(window_color)
             .bounds(8, 428, 252, 68),
     );
@@ -357,7 +357,7 @@ pub fn show(
     let file_combo = form.add_to(
         cut_group,
         ComboBox::new()
-            .accessible_name("Graphic library")
+            .with_accessible_name("Graphic library")
             .bounds(60, 18, 104, 21)
             .on_change(|row| Msg::Gui(GuiMsg::PickerSheetFile(row))),
     );
@@ -370,7 +370,7 @@ pub fn show(
     let image_combo = form.add_to(
         cut_group,
         ComboBox::new()
-            .accessible_name("Graphic picture")
+            .with_accessible_name("Graphic picture")
             .bounds(224, 18, 204, 21)
             .on_change(|row| Msg::Gui(GuiMsg::PickerSheetImage(row))),
     );
@@ -381,8 +381,8 @@ pub fn show(
     let sheet_canvas = form.add_to(
         sheet_scroll,
         Canvas::new()
-            .accessible_name("Graphic sheet")
-            .hint("Drag a rectangle to cut out the active state")
+            .with_accessible_name("Graphic sheet")
+            .with_hint("Drag a rectangle to cut out the active state")
             .focusable(true)
             .color(window_color)
             .bounds(0, 0, 420, 274)
@@ -398,21 +398,21 @@ pub fn show(
         form.add_to(
             cut_group,
             Button::new("Normal")
-                .accessible_name("Cut the normal state")
+                .with_accessible_name("Cut the normal state")
                 .bounds(50, 326, 78, 23)
                 .on_click(Msg::Gui(GuiMsg::PickerSheetState(0))),
         ),
         form.add_to(
             cut_group,
             Button::new("Hover")
-                .accessible_name("Cut the hover state")
+                .with_accessible_name("Cut the hover state")
                 .bounds(132, 326, 70, 23)
                 .on_click(Msg::Gui(GuiMsg::PickerSheetState(1))),
         ),
         form.add_to(
             cut_group,
             Button::new("Pressed")
-                .accessible_name("Cut the pressed state")
+                .with_accessible_name("Cut the pressed state")
                 .bounds(206, 326, 74, 23)
                 .on_click(Msg::Gui(GuiMsg::PickerSheetState(2))),
         ),
@@ -440,8 +440,8 @@ pub fn show(
         cut_group,
         CheckBox::new("&Resize to Any Size")
             .checked(initial_resize_any)
-            .accessible_name("Resize the picture to any size with edge slices")
-            .hint("Corners stay fixed; sides and center repeat when the frame is resized")
+            .with_accessible_name("Resize the picture to any size with edge slices")
+            .with_hint("Corners stay fixed; sides and center repeat when the frame is resized")
             .bounds(8, 408, 300, 18)
             .on_change(|on| Msg::Gui(GuiMsg::PickerResizeAny(on))),
     );
@@ -461,8 +461,8 @@ pub fn show(
             cut_group,
             SpinEdit::new()
                 .range(0, 4096)
-                .value(initial_slices[index])
-                .accessible_name(format!(
+                .with_value(initial_slices[index])
+                .with_accessible_name(format!(
                     "{} slice size",
                     slice_names[index].trim_end_matches(':')
                 ))
@@ -483,21 +483,21 @@ pub fn show(
     let name_edit = form.add_to(
         cut_group,
         Edit::new(&current_name)
-            .accessible_name("New picture name")
+            .with_accessible_name("New picture name")
             .bounds(50, 458, 372, 21)
             .on_change(|text| Msg::Gui(GuiMsg::PickerName(text))),
     );
 
     let edit_paint = form.add(
         Button::new("Edit in Paint")
-            .accessible_name("Edit the chosen graphic in Paint")
+            .with_accessible_name("Edit the chosen graphic in Paint")
             .bounds(14, DIALOG_HEIGHT - 36, 108, 23)
             .on_click(Msg::Gui(GuiMsg::PickerEditPaint)),
     );
     let use_sprite = form.add(
         Button::new("Use Picture")
             .default(true)
-            .accessible_name("Use the selected existing picture")
+            .with_accessible_name("Use the selected existing picture")
             .bounds(DIALOG_WIDTH - 300, DIALOG_HEIGHT - 36, 110, 23)
             .on_click(Msg::Gui(GuiMsg::PickerAccept {
                 mode: GuiPickerMode::Sprites,
@@ -505,13 +505,13 @@ pub fn show(
     );
     form.add(
         Button::new("Delete Picture")
-            .accessible_name("Delete the selected picture")
+            .with_accessible_name("Delete the selected picture")
             .bounds(128, DIALOG_HEIGHT - 36, 112, 23)
             .on_click(Msg::Gui(GuiMsg::DeleteCurrentSprite)),
     );
     let cut_and_use = form.add(
         Button::new("Cut and Use")
-            .accessible_name("Cut the selected rectangle and use it")
+            .with_accessible_name("Cut the selected rectangle and use it")
             .bounds(DIALOG_WIDTH - 182, DIALOG_HEIGHT - 36, 100, 23)
             .on_click(Msg::Gui(GuiMsg::PickerAccept {
                 mode: GuiPickerMode::Cut,
@@ -625,7 +625,7 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
     {
         picker.selected = (!picker.visible.is_empty()).then_some(0);
     }
-    ui[picker.sprite_list].select(picker.selected);
+    ui[picker.sprite_list].set_selected(picker.selected);
     ui[picker.use_sprite].set_enabled(picker.selected.is_some());
     // Sprite preview.
     let preview = picker.selected.and_then(|row| {
@@ -658,7 +658,7 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
 
     // Sheet controls.
     ui[picker.file_combo].set_items(picker.sheet_file_names.clone());
-    ui[picker.file_combo].select(Some(picker.sheet_file));
+    ui[picker.file_combo].set_selected(Some(picker.sheet_file));
     let image_names: Vec<String> = picker
         .sheet_resources
         .iter()
@@ -684,7 +684,7 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
         })
         .collect();
     ui[picker.image_combo].set_items(image_names);
-    ui[picker.image_combo].select(Some(
+    ui[picker.image_combo].set_selected(Some(
         picker
             .sheet_image_index
             .min(picker.sheet_resources.len().saturating_sub(1)),
@@ -699,7 +699,7 @@ fn refresh(picker: &mut GuiPicker, ui: &mut Ui<Msg>, data: &GuiData) {
     }
     ui[picker.resize_check].set_checked(picker.resize_any);
     for index in 0..4 {
-        if ui[picker.slice_spins[index]].get_value() != picker.slices[index] {
+        if ui[picker.slice_spins[index]].value() != picker.slices[index] {
             ui[picker.slice_spins[index]].set_value(picker.slices[index]);
         }
         ui[picker.slice_spins[index]].set_enabled(picker.resize_any);

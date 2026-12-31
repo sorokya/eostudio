@@ -346,7 +346,7 @@ fn click_map_panel_row(h: &mut Harness<App>, map_doc: &DocKey, row: usize) {
         + crate::map_edit::layers::ROW_HEIGHT / 2;
     if row_y < scroll_rect.y || row_y >= scroll_rect.bottom() {
         let want = (row_y - scroll_rect.y - scroll_rect.height / 2).max(0);
-        h.ui()[scroll].scroll_to(Point::new(0, want));
+        h.ui()[scroll].set_scroll_position(Point::new(0, want));
         settle(h);
     }
     let canvas_rect = h.widget_rect(canvas).expect("layer canvas");
@@ -941,7 +941,7 @@ fn r12_layers_page_layout_fits_900x700_and_1024x768() {
             };
             let up_rect = h.widget_rect(up_btn).expect("Up");
             let down_rect = h.widget_rect(down_btn).expect("Down");
-            let tile_symbol_w = h.ui()[tile_grid].columns()[3].get_width();
+            let tile_symbol_w = h.ui()[tile_grid].columns()[3].width();
             let up_text = h.ui().text_size("Up", false).width;
             let down_text = h.ui().text_size("Down", false).width;
             assert!(
@@ -1858,7 +1858,7 @@ fn r12_map_layer_panel_follows_schema_and_scrolls() {
         last_id
     );
     assert!(
-        short.ui()[short_scroll].position().y > 0,
+        short.ui()[short_scroll].scroll_position().y > 0,
         "clicking a low row scrolls it into view"
     );
 }
@@ -2236,10 +2236,7 @@ fn r12_symbol_picker_has_builtins_and_letter_for_objects_and_tiles() {
         .as_ref()
         .expect("symbol picker")
         .list;
-    let images = h.ui()[list]
-        .image_list()
-        .expect("pictures of symbols")
-        .len();
+    let images = h.ui()[list].images().expect("pictures of symbols").len();
     assert_eq!(images, builtin.len() + 1, "built-in symbols plus Letter");
     let chest = builtin
         .iter()
@@ -2253,7 +2250,7 @@ fn r12_symbol_picker_has_builtins_and_letter_for_objects_and_tiles() {
         },
     );
     assert_eq!(
-        h.ui()[list].selection(),
+        h.ui()[list].selected(),
         Some(chest),
         "picker selects the chosen row"
     );
@@ -2525,7 +2522,7 @@ fn r12_layer_opacity_shows_percent_and_keeps_stored_values() {
             .graphic_layer("shadow")
             .unwrap();
         assert_eq!(shadow.blend_alpha, 48);
-        assert_eq!(h.ui()[opacity_spin].get_value(), 19, "stored 48 shows 19%");
+        assert_eq!(h.ui()[opacity_spin].value(), 19, "stored 48 shows 19%");
     }
     assert_eq!(
         h.app()
@@ -2569,7 +2566,7 @@ fn r12_layer_opacity_shows_percent_and_keeps_stored_values() {
             value: "100".into(),
         },
     );
-    let shown = h.ui()[opacity_spin].get_value();
+    let shown = h.ui()[opacity_spin].value();
     {
         let open = h.app().open.as_ref().unwrap();
         let schema = open.project.schema("maps").unwrap();
@@ -2588,7 +2585,7 @@ fn r12_layer_opacity_shows_percent_and_keeps_stored_values() {
             value: "50".into(),
         },
     );
-    let shown = h.ui()[opacity_spin].get_value();
+    let shown = h.ui()[opacity_spin].value();
     {
         let open = h.app().open.as_ref().unwrap();
         let schema = open.project.schema("maps").unwrap();
@@ -2647,12 +2644,12 @@ fn r12_layer_words_help_and_palette_icon_picker() {
     };
     assert_eq!(h.ui()[pass_label].caption(), "Drawn:");
     assert_eq!(h.ui()[align_label].caption(), "Position on tile:");
-    let resoff_hint = h.ui()[resoff_label].hint_text().to_owned();
-    let celloff_hint = h.ui()[celloff_label].hint_text().to_owned();
-    let order_hint = h.ui()[order_label].hint_text().to_owned();
-    let thresh_hint = h.ui()[thresh_label].hint_text().to_owned();
-    let frames_hint = h.ui()[frames_label].hint_text().to_owned();
-    let fill_hint = h.ui()[fill_label].hint_text().to_owned();
+    let resoff_hint = h.ui()[resoff_label].hint().to_owned();
+    let celloff_hint = h.ui()[celloff_label].hint().to_owned();
+    let order_hint = h.ui()[order_label].hint().to_owned();
+    let thresh_hint = h.ui()[thresh_label].hint().to_owned();
+    let frames_hint = h.ui()[frames_label].hint().to_owned();
+    let fill_hint = h.ui()[fill_label].hint().to_owned();
     let hints = [
         ("Graphic offset", resoff_hint),
         ("Row offset", celloff_hint),
@@ -2809,7 +2806,7 @@ fn r12_tile_types_have_one_add_button_and_clear_layer_actions() {
                 !h.ui()[button].is_enabled(),
                 "{name} is disabled for tile types"
             );
-            let hint = h.ui()[button].hint_text().to_owned();
+            let hint = h.ui()[button].hint().to_owned();
             assert!(
                 hint.contains(reason) && hint.chars().count() <= 80,
                 "{name} explains why in its tooltip: {hint:?}"
@@ -2844,7 +2841,7 @@ fn r12_tile_types_have_one_add_button_and_clear_layer_actions() {
                 h.ui()[button].is_enabled(),
                 "{name} is enabled for pictures"
             );
-            assert_eq!(h.ui()[button].hint_text(), hint);
+            assert_eq!(h.ui()[button].hint(), hint);
         }
     }
 }
@@ -2882,7 +2879,7 @@ fn r12_enums_tile_types_link_goes_to_layers() {
             "link explains where tile types are easier to edit: {caption:?}"
         );
         assert_eq!(
-            h.ui()[link].hint_text(),
+            h.ui()[link].hint(),
             "Open the Layers page to edit tile types"
         );
         assert!(h.widget_rect(link).is_some(), "link is shown for TileSpec");
@@ -3052,7 +3049,10 @@ fn r12_odd_old_layer_and_tile_values_survive_editor_edits() {
         );
     }
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1024, 768)
+    };
     h.paint();
     h.paint();
     let doc = DocKey::Schema("maps".to_owned());

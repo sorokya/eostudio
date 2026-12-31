@@ -391,29 +391,29 @@ pub(crate) fn build_ui(
     let map_group = ui.add(
         arena_root,
         GroupBox::new("Map")
-            .hint("Waiting tiles and arena tiles on the arena map")
+            .with_hint("Waiting tiles and arena tiles on the arena map")
             .bounds(0, 0, 500, 300),
     );
     let add_button = ui.add(
         map_group,
         Button::new("Add Place")
-            .accessible_name("Add Place")
-            .hint("Click the waiting tile, then the arena tile (Esc cancels)")
+            .with_accessible_name("Add Place")
+            .with_hint("Click the waiting tile, then the arena tile (Esc cancels)")
             .bounds(8, GROUP_TOP, 88, 23)
             .on_click(Msg::Arena(ArenaMsg::AddPlace { doc: doc.clone() })),
     );
     let delete_button = ui.add(
         map_group,
         Button::new("Delete")
-            .accessible_name("Delete Place")
-            .hint("Remove the selected place")
+            .with_accessible_name("Delete Place")
+            .with_hint("Remove the selected place")
             .bounds(102, GROUP_TOP, 64, 23)
             .on_click(Msg::Arena(ArenaMsg::DeletePlace { doc: doc.clone() })),
     );
     let legend = ui.add(
         map_group,
         Canvas::new()
-            .accessible_name("Arena marker legend")
+            .with_accessible_name("Arena marker legend")
             .mouse_transparent(true)
             .focusable(false)
             .bounds(174, GROUP_TOP + 1, 180, 18),
@@ -427,7 +427,7 @@ pub(crate) fn build_ui(
     let viewport = ui.add(
         map_group,
         Viewport::new(SceneViewport::new(source.clone()))
-            .accessible_name("Arena map")
+            .with_accessible_name("Arena map")
             .align(Align::None)
             .focusable(false)
             .bounds(4, GROUP_TOP + 42, 492, 240),
@@ -435,8 +435,8 @@ pub(crate) fn build_ui(
     let overlay = ui.add(
         map_group,
         Canvas::new()
-            .accessible_name("Arena map places")
-            .accessible_description(
+            .with_accessible_name("Arena map places")
+            .with_accessible_description(
                 "Arena map. Drag a waiting or arena tile to move it; right-drag or middle-drag pans; the wheel zooms.",
             )
             .focusable(true)
@@ -473,7 +473,7 @@ pub(crate) fn build_ui(
     let arena_group = ui.add(
         arena_root,
         GroupBox::new("Arena")
-            .hint("Arena settings")
+            .with_hint("Arena settings")
             .bounds(0, 0, 330, 142),
     );
     let map_label = ui.add(arena_group, Label::new("&Map:").bounds(10, 23, 54, LABEL_H));
@@ -490,8 +490,8 @@ pub(crate) fn build_ui(
     let enabled_check = ui.add(
         arena_group,
         CheckBox::new("Enabled")
-            .accessible_name("Enabled")
-            .hint("Run rounds on this arena.")
+            .with_accessible_name("Enabled")
+            .with_hint("Run rounds on this arena.")
             .bounds(10, 55, 110, 17)
             .on_change({
                 let doc = doc.clone();
@@ -512,8 +512,8 @@ pub(crate) fn build_ui(
     let time_edit = ui.add(
         arena_group,
         Edit::new("")
-            .accessible_name("Time between rounds in seconds")
-            .hint("Time between rounds in seconds.")
+            .with_accessible_name("Time between rounds in seconds")
+            .with_hint("Time between rounds in seconds.")
             .bounds(148, 82, 76, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
@@ -541,9 +541,9 @@ pub(crate) fn build_ui(
         arena_group,
         SpinEdit::new()
             .range(0, 252)
-            .value(0)
-            .accessible_name("Wait while this many are fighting")
-            .hint("A round waits while this many or more players are still fighting.")
+            .with_value(0)
+            .with_accessible_name("Wait while this many are fighting")
+            .with_hint("A round waits while this many or more players are still fighting.")
             .bounds(148, 110, 76, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
@@ -559,19 +559,19 @@ pub(crate) fn build_ui(
     let places_group = ui.add(
         arena_root,
         GroupBox::new("Places")
-            .hint("Waiting tile to arena tile pairs")
+            .with_hint("Waiting tile to arena tile pairs")
             .bounds(0, 0, 330, 300),
     );
     let list = ui.add(
         places_group,
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Places")
+            .with_accessible_name("Places")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("#").width(30))
-            .column(Column::new("From").width(100))
-            .column(Column::new("To").width(100))
+            .column(Column::new("#").with_width(30))
+            .column(Column::new("From").with_width(100))
+            .column(Column::new("To").with_width(100))
             .bounds(10, 14, 300, 150)
             .on_change({
                 let doc = doc.clone();
@@ -593,8 +593,8 @@ pub(crate) fn build_ui(
         places_group,
         SpinEdit::new()
             .range(0, 252)
-            .value(0)
-            .accessible_name("From X")
+            .with_value(0)
+            .with_accessible_name("From X")
             .bounds(60, 178, 72, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
@@ -618,8 +618,8 @@ pub(crate) fn build_ui(
         places_group,
         SpinEdit::new()
             .range(0, 252)
-            .value(0)
-            .accessible_name("From Y")
+            .with_value(0)
+            .with_accessible_name("From Y")
             .bounds(196, 178, 72, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
@@ -643,8 +643,8 @@ pub(crate) fn build_ui(
         places_group,
         SpinEdit::new()
             .range(0, 252)
-            .value(0)
-            .accessible_name("To X")
+            .with_value(0)
+            .with_accessible_name("To X")
             .bounds(60, 206, 72, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
@@ -668,8 +668,8 @@ pub(crate) fn build_ui(
         places_group,
         SpinEdit::new()
             .range(0, 252)
-            .value(0)
-            .accessible_name("To Y")
+            .with_value(0)
+            .with_accessible_name("To Y")
             .bounds(196, 206, 72, ROW_HEIGHT)
             .on_change({
                 let doc = doc.clone();
@@ -695,8 +695,8 @@ pub(crate) fn build_ui(
     let pick_button = ui.add(
         places_group,
         Button::new("Pick on Map")
-            .accessible_name("Pick on Map")
-            .hint("Pick the waiting tile, then the arena tile (Esc cancels)")
+            .with_accessible_name("Pick on Map")
+            .with_hint("Pick the waiting tile, then the arena tile (Esc cancels)")
             .bounds(10, 254, 112, 23)
             .on_click(Msg::Arena(ArenaMsg::PickOnMap { doc: doc.clone() })),
     );
@@ -1344,7 +1344,7 @@ pub fn refresh_ui(
     if !ui.has_focus(arena.time_edit) && ui[arena.time_edit].text() != seconds {
         ui[arena.time_edit].set_text(seconds);
     }
-    if ui[arena.fighters_spin].get_value() != fighters as i32 {
+    if ui[arena.fighters_spin].value() != fighters as i32 {
         ui[arena.fighters_spin].set_value(fighters as i32);
     }
     ref_field::refresh_ref_field(
@@ -1391,8 +1391,8 @@ pub fn refresh_ui(
         );
     }
     ui[arena.list].set_items(items);
-    if ui[arena.list].selection() != arena.selected_place {
-        ui[arena.list].select(arena.selected_place);
+    if ui[arena.list].selected() != arena.selected_place {
+        ui[arena.list].set_selected(arena.selected_place);
     }
     let off_count = places
         .iter()
@@ -1440,7 +1440,7 @@ pub fn refresh_ui(
         ui[spin].set_enabled(active);
         match coord {
             Some(value) => {
-                if ui[spin].get_value() != value as i32 || ui[spin].text().is_empty() {
+                if ui[spin].value() != value as i32 || ui[spin].text().is_empty() {
                     ui[spin].set_value(value as i32);
                 }
             }

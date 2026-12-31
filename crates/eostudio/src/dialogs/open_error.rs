@@ -74,7 +74,7 @@ pub(crate) fn show_open_error_dialog(
     let open_file = allow_file.then(|| {
         form.add(
             Button::new("Open &File")
-                .accessible_name("Open File")
+                .with_accessible_name("Open File")
                 .bounds(14, buttons_y, 100, 23)
                 .anchors(Anchors::LEFT | Anchors::BOTTOM)
                 .on_click(Msg::Help(HelpMsg::OpenExternalFile(file_text.clone()))),
@@ -91,7 +91,7 @@ pub(crate) fn show_open_error_dialog(
     let folder_x = if allow_file { 122 } else { 14 };
     let open_folder = form.add(
         Button::new("Open F&older")
-            .accessible_name("Open Folder")
+            .with_accessible_name("Open Folder")
             .bounds(folder_x, buttons_y, 110, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Help(HelpMsg::OpenExternalFolder(folder))),
@@ -101,7 +101,7 @@ pub(crate) fn show_open_error_dialog(
             .modal_result(bevel::ModalResult::Ok)
             .default(true)
             .cancel(true)
-            .accessible_name("OK")
+            .with_accessible_name("OK")
             .bounds(width - 14 - 84, buttons_y, 84, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );

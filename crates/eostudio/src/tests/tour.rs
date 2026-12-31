@@ -190,7 +190,7 @@ fn m47_v1_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
         .and_then(|document| document.editor.as_ref())
         .map(|editor| editor.scroll)
     {
-        h.ui()[scroll].scroll_to(Point::new(0, 0));
+        h.ui()[scroll].set_scroll_position(Point::new(0, 0));
         h.paint();
     }
 }
@@ -253,7 +253,7 @@ fn m47_v1_used_by_shot(
         what,
         &format!("{description} — References list in the Record panel."),
     );
-    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 0));
     h.paint();
     true
 }
@@ -363,7 +363,7 @@ fn m47_v1_map_hover_shot(
     h.paint();
     let hint_viewport = m47_v1_map_doc(h, doc).map(|map| map.viewport);
     let hint = hint_viewport
-        .map(|viewport| h.ui()[viewport].hint_text().to_owned())
+        .map(|viewport| h.ui()[viewport].hint().to_owned())
         .unwrap_or_default();
     let shown = h.ui().has_tooltip();
     let detail = if shown {
@@ -997,7 +997,7 @@ fn m47_v1_screenshot_tour() {
             .and_then(|editor| editor.grids.get(&FieldPath::new("crafts")))
             .map(|grid| grid.grid)
         {
-            h.ui()[crafts].select(Some((craft_index, 1)));
+            h.ui()[crafts].set_selected(Some((craft_index, 1)));
             h.paint();
         }
         h.paint();
@@ -1037,7 +1037,7 @@ fn m47_v1_screenshot_tour() {
             .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
             .map(|grid| grid.grid)
         {
-            h.ui()[grid].select(Some((master_row, 0)));
+            h.ui()[grid].set_selected(Some((master_row, 0)));
         }
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: doc.clone(),
@@ -1637,7 +1637,7 @@ fn m47_v1_screenshot_tour() {
     {
         let tree = h.app().project_tree;
         if let Some(node) = h.ui()[tree].find(node_key) {
-            h.ui()[tree].select(Some(node));
+            h.ui()[tree].set_selected(Some(node));
             h.send(Msg::Tree(TreeMsg::Activate(node)));
             h.paint();
             let status = h.app().status;
@@ -1655,7 +1655,7 @@ fn m47_v1_screenshot_tour() {
     {
         let tree = h.app().project_tree;
         if let Some(node) = h.ui()[tree].find(node_key) {
-            h.ui()[tree].select(Some(node));
+            h.ui()[tree].set_selected(Some(node));
             h.send(Msg::Tree(TreeMsg::Activate(node)));
             h.paint();
             let status = h.app().status;
@@ -1992,8 +1992,11 @@ fn m47_v1_screenshot_tour() {
             );
         }
         let main_form = sh.app().form;
-        sh.ui()
-            .set_form_size(main_form, width as i32, height as i32);
+        {
+            let __r = sh.ui().form_rect(main_form).unwrap_or_default();
+            sh.ui()
+                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
+        };
         sh.paint();
         sh.paint();
         for (name, table, key, primary_tab) in &size_editors {
@@ -2567,7 +2570,7 @@ fn m11_final_tour() {
             .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
             .map(|grid| grid.grid)
         {
-            h.ui()[grid].select(Some((row, 0)));
+            h.ui()[grid].set_selected(Some((row, 0)));
         }
         h.send(Msg::Editor(EditorMsg::GridSelected {
             doc: doc.clone(),
@@ -2819,7 +2822,7 @@ fn m11_final_tour() {
                 let token_start = sample[..token_byte].chars().count();
                 let token_end = token_start + token.chars().count();
                 h.focus_widget(memo);
-                h.ui()[memo].select(token_start, token_end);
+                h.ui()[memo].set_selection(token_start, token_end);
                 let prefix = item_key.as_str().chars().next().unwrap_or('a').to_string();
                 h.type_text(&format!("@item:{prefix}"));
                 for _ in 0..10 {
@@ -3087,7 +3090,7 @@ fn m11_final_tour() {
     let problem_rows = h.app().problem_state.view.len();
     if problem_rows > 0 {
         let list = h.app().problem_state.list;
-        h.ui()[list].select(Some(0));
+        h.ui()[list].set_selected(Some(0));
         h.paint();
         tour.shot(
             &mut h,
@@ -3739,7 +3742,11 @@ fn ux_audit_tour() {
         seed_tour_settings();
         let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
         let main_form = h.app().form;
-        h.ui().set_form_size(main_form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(main_form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
+        };
         maximize_main_form(&mut h);
         assert_main_window_fills(&h, width, height);
         ux_tour_settle(&mut h);
@@ -3809,7 +3816,7 @@ fn ux_audit_tour() {
                     .as_ref()
                     .expect("Import dialog open")
                     .list;
-                h.ui()[list].select(Some(row));
+                h.ui()[list].set_selected(Some(row));
                 h.send(Msg::Work(WorkMsg::ImportSelect(Some(row))));
                 ux_tour_settle(&mut h);
             }
@@ -3858,7 +3865,11 @@ fn ux_audit_tour() {
         }
         m11_wait_until(&mut h, "project load", |app| app.open.is_some());
         let main_form = h.app().form;
-        h.ui().set_form_size(main_form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(main_form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
+        };
         ux_tour_settle(&mut h);
         let project = h.app().open.as_ref().expect("project open").project.clone();
 
@@ -3967,7 +3978,7 @@ fn ux_audit_tour() {
         }
         let problem_list = h.app().problem_state.list;
         if !h.ui()[problem_list].is_empty() {
-            h.ui()[problem_list].select(Some(0));
+            h.ui()[problem_list].set_selected(Some(0));
         }
         ux_tour_settle(&mut h);
         if !h.app().problem_state.view.is_empty() {
@@ -4401,7 +4412,7 @@ fn ux_audit_tour() {
                 .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
                 .map(|grid| grid.grid)
             {
-                h.ui()[grid].select(Some((row, 0)));
+                h.ui()[grid].set_selected(Some((row, 0)));
             }
             h.send(Msg::Editor(EditorMsg::GridSelected {
                 doc: doc.clone(),
@@ -5580,7 +5591,7 @@ fn ux_audit_tour() {
             let output_text = export_out.to_string_lossy().into_owned();
             h.ui()[output_edit].set_text(&output_text);
             h.send(Msg::Work(WorkMsg::ExportOutput(output_text)));
-            h.ui()[output_edit].select(0, 0);
+            h.ui()[output_edit].set_selection(0, 0);
             ux_tour_settle(&mut h);
             tour.shot(
                 &mut h,
@@ -5619,7 +5630,7 @@ fn ux_audit_tour() {
                 .and_then(|document| document.loss.as_ref())
                 .map(|loss| loss.list);
             if let Some(list) = loss_list {
-                h.ui()[list].select(Some(0));
+                h.ui()[list].set_selected(Some(0));
                 h.send(Msg::Work(WorkMsg::LossSelect(0)));
                 ux_tour_settle(&mut h);
             }

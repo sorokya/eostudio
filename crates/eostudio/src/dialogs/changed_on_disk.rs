@@ -98,10 +98,10 @@ pub(crate) fn show_changed_on_disk_dialog(
     let list = form.add(
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Changed items")
+            .with_accessible_name("Changed items")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Item").width(usable))
+            .column(Column::new("Item").with_width(usable))
             .bounds(12, 54, list_width, 132)
             .on_change(|row| Msg::Watch(WatchMsg::ChangedOnDiskSelect(row.unwrap_or(0)))),
     );
@@ -114,31 +114,31 @@ pub(crate) fn show_changed_on_disk_dialog(
     let keep = form.add(
         Button::new("&Keep Mine")
             .default(true)
-            .accessible_name("Keep Mine")
+            .with_accessible_name("Keep Mine")
             .bounds(14, 232, 108, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskKeep)),
     );
     let use_disk = form.add(
         Button::new("&Use Disk")
-            .accessible_name("Use Disk")
+            .with_accessible_name("Use Disk")
             .bounds(130, 232, 108, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskUse)),
     );
     let show_diff = form.add(
         Button::new("Show &Diff")
-            .accessible_name("Show Diff")
+            .with_accessible_name("Show Diff")
             .bounds(246, 232, 108, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskShowDiff)),
     );
     let keep_all = form.add(
         Button::new("Keep Mine for &All")
-            .accessible_name("Keep Mine for All")
+            .with_accessible_name("Keep Mine for All")
             .bounds(14, 264, 150, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskKeepAll)),
     );
     let use_all = form.add(
         Button::new("Use Disk for A&ll")
-            .accessible_name("Use Disk for All")
+            .with_accessible_name("Use Disk for All")
             .bounds(172, 264, 150, 23)
             .on_click(Msg::Watch(WatchMsg::ChangedOnDiskUseAll)),
     );
@@ -149,8 +149,8 @@ pub(crate) fn show_changed_on_disk_dialog(
         Memo::new("")
             .read_only(true)
             .word_wrap(false)
-            .scroll_bars(ScrollBars::Both)
-            .accessible_name("Difference lines")
+            .with_scroll_bars(ScrollBars::Both)
+            .with_accessible_name("Difference lines")
             .bounds(12, diff_y, list_width, diff_height),
     );
     let field_width = 160;
@@ -158,17 +158,17 @@ pub(crate) fn show_changed_on_disk_dialog(
     let diff_list = form.add(
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Differences")
+            .with_accessible_name("Differences")
             .show_header(true)
             .visible(false)
-            .column(Column::new("Field").width(field_width))
-            .column(Column::new("Mine").width(value_width))
-            .column(Column::new("On Disk").width(usable - field_width - value_width))
+            .column(Column::new("Field").with_width(field_width))
+            .column(Column::new("Mine").with_width(value_width))
+            .column(Column::new("On Disk").with_width(usable - field_width - value_width))
             .bounds(12, diff_y, list_width, diff_height),
     );
     form.add(
         Button::new("&Cancel")
-            .accessible_name("Cancel")
+            .with_accessible_name("Cancel")
             .cancel(true)
             .bounds(width - 14 - 84, cancel_y, 84, 23)
             .anchors(Anchors::RIGHT | Anchors::BOTTOM)
@@ -206,12 +206,12 @@ pub(crate) fn refresh_changed_on_disk_dialog(ui: &mut Ui<Msg>, dialog: &mut Chan
     let has_items = !dialog.items.is_empty();
     if has_items {
         dialog.selected = dialog.selected.min(dialog.items.len() - 1);
-        if ui[dialog.list].selection() != Some(dialog.selected) {
-            ui[dialog.list].select(Some(dialog.selected));
+        if ui[dialog.list].selected() != Some(dialog.selected) {
+            ui[dialog.list].set_selected(Some(dialog.selected));
         }
     } else {
         dialog.selected = 0;
-        ui[dialog.list].select(None);
+        ui[dialog.list].set_selected(None);
     }
     let count = dialog.items.len();
     ui[dialog.status].set_caption(if count == 0 {

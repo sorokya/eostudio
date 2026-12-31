@@ -42,7 +42,11 @@ fn load_fixture_sized<T>(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width as i32, height as i32);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+    };
     h.paint();
     let has_link_prompt = h.widgets::<Button<Msg>>().into_iter().any(|button| {
         h.ui().form_of(button).is_some_and(|form| {
@@ -205,7 +209,7 @@ fn m8_c_quest_editor_highlight_completion_signature_and_screenshots() {
     let call_byte = source.find("ShowHint(").expect("ShowHint call") + "ShowHint".len();
     let call_char = source[..call_byte].chars().count();
     h.focus_widget(memo);
-    h.ui()[memo].select(call_char, call_char + 1);
+    h.ui()[memo].set_selection(call_char, call_char + 1);
     h.type_text("(");
     h.paint();
     assert!(h.ui()[memo].hint_open(), "signature hint opens at the call");
@@ -232,7 +236,7 @@ fn m8_c_quest_editor_highlight_completion_signature_and_screenshots() {
     let token_start = source[..token_byte].chars().count();
     let token_end = source[..token_byte + token.len()].chars().count();
     h.focus_widget(memo);
-    h.ui()[memo].select(token_start, token_end);
+    h.ui()[memo].set_selection(token_start, token_end);
     wait_for_thumbs(&mut h);
     let prefix = item_key.as_str().chars().next().unwrap_or('g').to_string();
     h.type_text(&format!("@item:{prefix}"));
@@ -313,7 +317,7 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
 
     // (c) Type a character that auto-opens completion right after the save.
     h.focus_widget(memo);
-    h.ui()[memo].select(token_start, token_end);
+    h.ui()[memo].set_selection(token_start, token_end);
     h.type_text("@");
     h.paint();
     assert!(
@@ -367,7 +371,7 @@ fn r2_quest_completion_and_signature_work_after_save_and_editing_another_tab() {
     let call_byte = source.find("ShowHint(").expect("ShowHint call") + "ShowHint".len();
     let call_char = source[..call_byte].chars().count();
     h.focus_widget(memo);
-    h.ui()[memo].select(call_char, call_char + 1);
+    h.ui()[memo].set_selection(call_char, call_char + 1);
     h.type_text("(");
     h.paint();
     assert!(
@@ -430,12 +434,13 @@ state Next\n\
     assert!(!h.ui()[memo].decorations().is_empty());
 
     // Hover a squiggle: the decoration hint supplies the diagnostic tooltip.
-    h.ui().set_tooltip_options(TooltipOptions {
-        initial: Duration::ZERO,
-        reshow: Duration::ZERO,
-        autopop: Duration::ZERO,
-        max_width: 0,
-    });
+    h.ui().set_tooltip_options(
+        TooltipOptions::default()
+            .initial(Duration::ZERO)
+            .reshow(Duration::ZERO)
+            .autopop(Duration::ZERO)
+            .max_width(0),
+    );
     let missing_byte = source.find("Missing").expect("unknown state");
     let missing_char = source[..missing_byte].chars().count();
     let caret = h.ui()[memo]
@@ -1572,7 +1577,7 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
                 .clone(),
         )
     };
-    assert_eq!(h.ui()[pages].active_page(), 0);
+    assert_eq!(h.ui()[pages].selected_index(), 0);
     let start_char = source_text[..name_start.min(source_text.len())]
         .chars()
         .count();
@@ -1670,7 +1675,7 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         .map(|document| document.panel)
         .expect("quest document panel");
     assert_eq!(
-        h.ui()[panel].title(),
+        h.ui()[panel].caption(),
         "Final Tour",
         "tab shows the quest name"
     );
@@ -1727,7 +1732,7 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         .find(|document| document.key == doc_meta)
         .map(|document| document.panel)
         .expect("titled quest panel");
-    assert_eq!(h.ui()[panel].title(), "Meta Title");
+    assert_eq!(h.ui()[panel].caption(), "Meta Title");
     let dialect_label = quest_doc_state(&h, &doc_meta).dialect_label;
     assert_eq!(
         h.ui()[dialect_label].caption(),
@@ -1892,7 +1897,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
     );
     assert!(
         h.ui()[title_edit]
-            .hint_text()
+            .hint()
             .contains("questname in the source"),
         "the Title tooltip explains that it overrides the source name"
     );
@@ -2640,7 +2645,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
         let (hbar_enabled, vbar_enabled) =
             scroll_axis.expect("zooming in makes at least one scroll bar active");
         if hbar_enabled {
-            let pos = h.ui()[hbar].get_position();
+            let pos = h.ui()[hbar].position();
             let before = quest_doc_state(&h, &doc).graph_pan.0;
             h.send(Msg::Quest(QuestMsg::GraphScroll {
                 doc: doc.clone(),
@@ -2655,7 +2660,7 @@ fn w8_state_graph_scrolls_zooms_and_reaches_every_node_at_both_sizes() {
             );
         }
         if vbar_enabled {
-            let pos = h.ui()[vbar].get_position();
+            let pos = h.ui()[vbar].position();
             let before = quest_doc_state(&h, &doc).graph_pan.1;
             h.send(Msg::Quest(QuestMsg::GraphScroll {
                 doc: doc.clone(),
@@ -2724,7 +2729,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
     let begin_end = source.find("Begin").unwrap() + "Begin".len();
     let begin_start = source[..source.find("Begin").unwrap()].chars().count();
     let begin_end_chars = source[..begin_end].chars().count();
-    h.ui()[memo].select(begin_start, begin_end_chars);
+    h.ui()[memo].set_selection(begin_start, begin_end_chars);
     h.send(Msg::Menu(MenuMsg::Copy));
     h.paint();
     assert_eq!(
@@ -2743,7 +2748,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
     );
 
     let pasted_end = source_chars + "Begin".chars().count();
-    h.ui()[memo].select(source_chars, pasted_end);
+    h.ui()[memo].set_selection(source_chars, pasted_end);
     h.send(Msg::Menu(MenuMsg::Delete));
     h.paint();
     assert_eq!(
@@ -2752,7 +2757,7 @@ fn w6_quest_editor_edit_menu_clipboard_and_dirty_caption_after_undo() {
         "Edit > Delete removes the selected quest text"
     );
 
-    h.ui()[memo].select(begin_start, begin_end_chars);
+    h.ui()[memo].set_selection(begin_start, begin_end_chars);
     h.send(Msg::Menu(MenuMsg::Cut));
     h.paint();
     assert_eq!(h.clipboard(), "Begin", "Edit > Cut copies the selection");
@@ -2881,7 +2886,7 @@ state Done\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         quest_doc_state(&h, &doc).side.current_state.as_deref(),
         Some("Middle")
     );
-    let selected = h.ui()[states_list].selection();
+    let selected = h.ui()[states_list].selected();
     assert_eq!(selected, Some(1), "the state at the caret is marked");
     let panel_rect = h.widget_rect(side).expect("side panel rect");
     let states_group = quest_doc_state(&h, &doc).side.states_group;
@@ -2965,14 +2970,15 @@ fn r3_quest_references_are_live_in_text() {
     let center = chip_center(&mut h, memo, &source, &token);
 
     // Hover shows the project tree's record card (name, picture data and facts).
-    h.ui().set_tooltip_options(TooltipOptions {
-        initial: Duration::ZERO,
-        reshow: Duration::ZERO,
-        autopop: Duration::ZERO,
-        max_width: 0,
-    });
+    h.ui().set_tooltip_options(
+        TooltipOptions::default()
+            .initial(Duration::ZERO)
+            .reshow(Duration::ZERO)
+            .autopop(Duration::ZERO)
+            .max_width(0),
+    );
     h.pointer_move(center);
-    h.fire_due_timers();
+    h.run_due_timers();
     let card = h.ui().tooltip_text().unwrap_or("").to_owned();
     let item_name = {
         let open = h.app().open.as_ref().unwrap();
@@ -3785,7 +3791,7 @@ fn r3_typing_indent_comments_undo_and_crlf_line_endings() {
     let start_char = body[..line_start].chars().count();
     let end_char = body[..line_end].chars().count();
     h.focus_widget(memo);
-    h.ui()[memo].select(start_char, end_char);
+    h.ui()[memo].set_selection(start_char, end_char);
     h.press_key(InputKey::Char('/'), command_modifiers());
     h.paint();
     assert!(
@@ -3983,14 +3989,15 @@ fn r3_duplicate_names_show_what_differs_in_completion_picker_panel_and_hover() {
     // Hover card names the record and what differs.
     let token = "@item:ancient_plate_a";
     let center = chip_center(&mut h, memo, &source, token);
-    h.ui().set_tooltip_options(TooltipOptions {
-        initial: Duration::ZERO,
-        reshow: Duration::ZERO,
-        autopop: Duration::ZERO,
-        max_width: 0,
-    });
+    h.ui().set_tooltip_options(
+        TooltipOptions::default()
+            .initial(Duration::ZERO)
+            .reshow(Duration::ZERO)
+            .autopop(Duration::ZERO)
+            .max_width(0),
+    );
     h.pointer_move(center);
-    h.fire_due_timers();
+    h.run_due_timers();
     let card = h.ui().tooltip_text().unwrap_or("").to_owned();
     assert!(
         card.contains("R3 Test Plate") && card.contains("Level 3"),
@@ -4053,14 +4060,15 @@ fn r3_quest_references_have_chip_picker_panel_group_completion_and_hover() {
     let center = chip_center(&mut h, memo, &source, token);
 
     // Hover card is the quest's record card.
-    h.ui().set_tooltip_options(TooltipOptions {
-        initial: Duration::ZERO,
-        reshow: Duration::ZERO,
-        autopop: Duration::ZERO,
-        max_width: 0,
-    });
+    h.ui().set_tooltip_options(
+        TooltipOptions::default()
+            .initial(Duration::ZERO)
+            .reshow(Duration::ZERO)
+            .autopop(Duration::ZERO)
+            .max_width(0),
+    );
     h.pointer_move(center);
-    h.fire_due_timers();
+    h.run_due_timers();
     let card = h.ui().tooltip_text().unwrap_or("").to_owned();
     assert!(
         card.contains("Helper Quest"),
@@ -4538,7 +4546,7 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         .map(|button| {
             (
                 h.ui()[button].caption().to_owned(),
-                h.ui()[button].hint_text().to_owned(),
+                h.ui()[button].hint().to_owned(),
             )
         })
         .collect();
@@ -4577,15 +4585,16 @@ state Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n"
         canvas_rect.y + link.rect.y + link.rect.height / 2,
     );
     // Hover shows facts, Ctrl+click opens the record, Back returns to the graph.
-    h.ui().set_tooltip_options(TooltipOptions {
-        initial: Duration::ZERO,
-        reshow: Duration::ZERO,
-        autopop: Duration::ZERO,
-        max_width: 0,
-    });
+    h.ui().set_tooltip_options(
+        TooltipOptions::default()
+            .initial(Duration::ZERO)
+            .reshow(Duration::ZERO)
+            .autopop(Duration::ZERO)
+            .max_width(0),
+    );
     h.pointer_move(Point::new(point.x + 1, point.y));
     h.pointer_move(point);
-    h.fire_due_timers();
+    h.run_due_timers();
     assert_eq!(h.ui().tooltip_text(), None, "the graph has no tooltip");
     let tip = h.app().status_hint.clone().unwrap_or_default();
     assert!(tip.contains(&npc_name), "graph link status text: {tip}");
@@ -5351,7 +5360,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     // A selection under the pointer stays; outside it the click puts the caret there.
     let sel_start = source[..state_byte].chars().count();
     let sel_end = sel_start + "finish".len();
-    h.ui()[memo].select(sel_start, sel_end);
+    h.ui()[memo].set_selection(sel_start, sel_end);
     h.right_click(state_point);
     h.paint();
     assert_eq!(
@@ -5402,7 +5411,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
     assert!(enabled_all("Paste"), "clipboard text enables Paste");
     h.press_key(InputKey::Escape, Modifiers::NONE);
     h.paint();
-    h.ui()[memo].select(0, 0);
+    h.ui()[memo].set_selection(0, 0);
     h.ui().set_clipboard_text("");
     h.paint();
 
@@ -5767,7 +5776,7 @@ state finish\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
         .find(&format!("record:items:{}", item_key.as_str()))
         .expect("item tree node");
     assert!(
-        h.ui()[tree].selected_nodes().contains(&node),
+        h.ui()[tree].selected_rows().contains(&node),
         "Show in Project Tree selects the referenced record"
     );
     assert!(
@@ -5855,7 +5864,7 @@ state beta {\n\tdesc \"Beta\"\n\taction End()\n}\n";
         let selection_start = source[..selection_start_byte].chars().count();
         let selection_end = source[..selection_end_byte].chars().count();
         h.focus_widget(memo);
-        h.ui()[memo].select(selection_start, selection_end);
+        h.ui()[memo].set_selection(selection_start, selection_end);
         assert_eq!(h.ui()[memo].selection(), (selection_start, selection_end));
         assert_eq!(
             h.ui()[memo].caret(),
@@ -6137,7 +6146,7 @@ state beta\n{\n\tdesc \"Beta\"\n\taction End()\n}\n";
     let sel_start = source[..line_start_byte].chars().count();
     let sel_end = source[..line_end_byte].chars().count();
     h.focus_widget(memo);
-    h.ui()[memo].select(sel_start, sel_end);
+    h.ui()[memo].set_selection(sel_start, sel_end);
     let beta_point = text_point_at(&mut h, memo, source, "beta");
     h.right_click(beta_point);
     h.paint();

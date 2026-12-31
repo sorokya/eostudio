@@ -52,14 +52,14 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
                 top: 160,
                 bottom: PROBLEMS_DOCK_DEFAULT_HEIGHT,
             })
-            .dirty_marker(DirtyMarker::Star)
+            .with_dirty_marker(DirtyMarker::Star)
             .tab_close_buttons(true)
             .middle_click_closes(true)
             .active_files_menu(true)
             .on_close_requested(|id| Msg::Dock(DockMsg::CloseRequested(id.to_owned())))
             .on_activate(|id| Msg::Dock(DockMsg::Activate(id.to_owned())))
             .on_state_changed(|id, state| Msg::Dock(DockMsg::StateChanged(id.to_owned(), state)))
-            .on_layout_changed(|| Msg::Dock(DockMsg::LayoutChanged))
+            .on_layout_changed(Msg::Dock(DockMsg::LayoutChanged))
             .on_document_order_changed(|ids| {
                 Msg::Dock(DockMsg::DocumentOrderChanged(
                     ids.iter().map(|id| (*id).to_owned()).collect(),
@@ -79,9 +79,9 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     let project_filter = form.add_to(
         project_body,
         Edit::new("")
-            .placeholder("Filter\u{2026}")
-            .accessible_name("Filter records, maps and files")
-            .hint("Filter records, maps and files")
+            .with_placeholder("Filter\u{2026}")
+            .with_accessible_name("Filter records, maps and files")
+            .with_hint("Filter records, maps and files")
             .align(Align::Top)
             .bounds(0, 0, 0, 21)
             .on_change(|text| Msg::Tree(TreeMsg::FilterChanged(text)))
@@ -105,10 +105,10 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     let problems_list = problems_widgets.list;
 
     let output = Memo::new("")
-        .accessible_name("Output")
+        .with_accessible_name("Output")
         .read_only(true)
         .word_wrap(false)
-        .scroll_bars(ScrollBars::Both);
+        .with_scroll_bars(ScrollBars::Both);
     let (output_panel, output) = form.ui().dock_tool(
         host,
         DockPanel::new("Output").id(OUTPUT_ID),
@@ -336,7 +336,7 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
     let panel_id = key.panel_id();
     let mut menu = Menu::new().item(
         MenuItem::new("&Show in Project Tree")
-            .shortcut(show_shortcut)
+            .with_shortcut(show_shortcut)
             .on_click(Msg::Menu(MenuMsg::ShowInProjectTreeFor(key.clone()))),
     );
     if matches!(key, DocKey::Record { .. } | DocKey::Map(_)) {
@@ -367,7 +367,7 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
         .separator()
         .item(
             MenuItem::new("&Close")
-                .shortcut(Shortcut::command('w'))
+                .with_shortcut(Shortcut::command('w'))
                 .on_click(Msg::Dock(DockMsg::CloseRequested(panel_id))),
         )
         .item(
@@ -383,7 +383,7 @@ pub(crate) fn tab_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) ->
         .separator()
         .item(
             MenuItem::new("&Reopen Closed Tab")
-                .shortcut(reopen_shortcut)
+                .with_shortcut(reopen_shortcut)
                 .on_click(Msg::Menu(MenuMsg::ReopenClosedTab)),
         );
     ui.popup_menu(app.form, menu, point);

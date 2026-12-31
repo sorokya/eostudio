@@ -35,7 +35,11 @@ fn launch(dir: std::path::PathBuf, width: i32, height: i32) -> (TestHooks, Harne
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, width, height);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui()
+            .set_form_bounds(main_form, __r.x, __r.y, width, height)
+    };
     h.paint();
     h.paint();
     (hooks, h)
@@ -694,9 +698,9 @@ fn m5_c2_per_case_bounds_label_on_teleport_vs_armor() {
             panic!("Teleport spec2 is a spin edit");
         };
         assert!(
-            h.ui()[widget].hint_text().contains("Range 0\u{2013}249"),
+            h.ui()[widget].hint().contains("Range 0\u{2013}249"),
             "{}",
-            h.ui()[widget].hint_text()
+            h.ui()[widget].hint()
         );
     }
     // 250 is outside the Teleport case range and marks the field in error colour.
@@ -716,10 +720,10 @@ fn m5_c2_per_case_bounds_label_on_teleport_vs_armor() {
         };
         assert!(
             h.ui()[widget]
-                .hint_text()
+                .hint()
                 .contains("outside the usual range 0\u{2013}249"),
             "{}",
-            h.ui()[widget].hint_text()
+            h.ui()[widget].hint()
         );
     }
     let armor_doc = DocKey::Record {
@@ -738,9 +742,9 @@ fn m5_c2_per_case_bounds_label_on_teleport_vs_armor() {
         panic!("Armor spec2 is a choice");
     };
     assert!(
-        h.ui()[widget].hint_text().contains("Range 0\u{2013}252"),
+        h.ui()[widget].hint().contains("Range 0\u{2013}252"),
         "{}",
-        h.ui()[widget].hint_text()
+        h.ui()[widget].hint()
     );
 }
 
@@ -772,12 +776,12 @@ fn m5_c2_tree_schemas_node_opens_schema_document() {
         .expect("tree node opens the schema document");
     let panel = document.panel;
     assert_eq!(
-        h.ui()[panel].title(),
+        h.ui()[panel].caption(),
         "Schema: Items",
         "the schema tab uses the display table name"
     );
     assert_eq!(
-        h.ui()[panel].hint_text(),
+        h.ui()[panel].hint(),
         "schema/items.toml",
         "the raw schema file stays in the tab tooltip"
     );
@@ -899,7 +903,10 @@ fn m5_c2_screenshots() {
         );
     }
     let form = small.app().form;
-    small.ui().set_form_size(form, 900, 700);
+    {
+        let __r = small.ui().form_rect(form).unwrap_or_default();
+        small.ui().set_form_bounds(form, __r.x, __r.y, 900, 700)
+    };
     small.paint();
     small.paint();
     let small_schema_doc = open_schema(&mut small);
@@ -1773,7 +1780,7 @@ fn fb5_nosim_schema_update_plain_descriptions_and_tooltips() {
         .iter()
         .position(|caption| caption == expected)
         .unwrap_or_else(|| panic!("plain attribute description missing: {captions:?}"));
-    let hint = h.ui()[checks[index]].hint_text().to_owned();
+    let hint = h.ui()[checks[index]].hint().to_owned();
     assert!(
         hint.contains("Add attribute `Accessory.equip_slot` (accessory) on enum `ItemType`"),
         "row tooltip keeps the raw detail: {hint}"
@@ -2003,7 +2010,7 @@ fn schema_grid_visible_rows(
 ) -> i32 {
     let metrics = h.ui().theme_metrics();
     let border = metrics.field_border.max(0) * 2;
-    let row_h = h.ui()[grid].get_row_height(0).max(1);
+    let row_h = h.ui()[grid].row_height(0).max(1);
     let inner = (rect.height - border).max(0);
     ((inner - row_h).max(0) / row_h).max(0)
 }
@@ -2017,7 +2024,7 @@ fn assert_schema_grid_fits(
     let metrics = h.ui().theme_metrics();
     let border = metrics.field_border.max(0) * 2;
     let rows = h.ui()[grid].rows() as i32;
-    let row_h = h.ui()[grid].get_row_height(0).max(1);
+    let row_h = h.ui()[grid].row_height(0).max(1);
     assert_eq!(
         row_h,
         crate::list_style::TEXT_ROW_HEIGHT,
@@ -2035,7 +2042,7 @@ fn assert_schema_grid_fits(
     let columns: Vec<(String, i32)> = h.ui()[grid]
         .columns()
         .iter()
-        .map(|column| (column.caption().to_owned(), column.get_width()))
+        .map(|column| (column.caption().to_owned(), column.width()))
         .collect();
     let mut total = 0;
     for (index, (caption, width)) in columns.iter().enumerate() {
@@ -2185,7 +2192,7 @@ fn w8_schema_tabs_fit_with_rows_and_plain_labels_at_both_sizes() {
             &format!("w8-editors-schema-fields-{width}x{height}.png"),
         );
         // Cases are reachable inside the field-details scroller at 1024 too.
-        h.ui()[detail_scroll].scroll_to(bevel::Point::new(0, 100_000));
+        h.ui()[detail_scroll].set_scroll_position(bevel::Point::new(0, 100_000));
         h.paint();
         let detail_rect = h.widget_rect(detail_scroll).expect("detail scroll");
         let cases_label_rect = h.widget_rect(cases_label).expect("cases label");
@@ -2200,7 +2207,7 @@ fn w8_schema_tabs_fit_with_rows_and_plain_labels_at_both_sizes() {
                 && cases_grid_rect.y >= detail_rect.y,
             "{label}: cases grid is reachable in the details scroller: {cases_grid_rect:?} in {detail_rect:?}"
         );
-        h.ui()[detail_scroll].scroll_to(bevel::Point::new(0, 0));
+        h.ui()[detail_scroll].set_scroll_position(bevel::Point::new(0, 0));
         h.paint();
 
         // ---- Enums tab ----
@@ -2607,7 +2614,7 @@ fn r4_schema_add_field_dialog_dropdowns_not_exported_and_invalid_cells() {
         let column = &h.ui()[fields_grid].columns()[index];
         assert_eq!(column.caption(), caption);
         assert!(
-            matches!(column.get_edit(), bevel::GridEdit::Combo(_)),
+            matches!(column.edit(), bevel::GridEdit::Combo(_)),
             "{caption} cells are drop-downs"
         );
     }

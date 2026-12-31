@@ -31,7 +31,10 @@ fn open_project(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     settle(&mut h);
     Some((h, temp, hooks))
 }
@@ -222,7 +225,7 @@ fn opens_every_builtin_screen() {
         };
         assert!(previews > 0, "{key} has previews");
         assert!(
-            h.ui()[surface].background_image().is_some(),
+            h.ui()[surface].background().is_some(),
             "{key} draws its background"
         );
         h.send(Msg::Dock(DockMsg::CloseRequested(doc.panel_id())));
@@ -1053,7 +1056,7 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         "the first look opens the main Sample preview"
     );
     assert!(screen_doc(&h, &doc).previews[sample].main);
-    assert_eq!(h.ui()[combo].selection(), Some(sample));
+    assert_eq!(h.ui()[combo].selected(), Some(sample));
     let sample_image = screen_doc(&h, &doc)
         .rendered_image
         .clone()
@@ -1064,7 +1067,7 @@ fn preview_bar_lists_pages_hover_empty_and_long_list_and_uses_record_samples() {
         index: menu,
     }));
     settle(&mut h);
-    assert_eq!(h.ui()[combo].selection(), Some(menu));
+    assert_eq!(h.ui()[combo].selected(), Some(menu));
     let menu_image = screen_doc(&h, &doc)
         .rendered_image
         .clone()
@@ -1382,7 +1385,11 @@ fn gui_editor_review_screenshots() {
                 let _ = h.wait_for_message(Duration::from_millis(100));
             }
             let form = h.app().form;
-            h.ui().set_form_size(form, *width as i32, *height as i32);
+            {
+                let __r = h.ui().form_rect(form).unwrap_or_default();
+                h.ui()
+                    .set_form_bounds(form, __r.x, __r.y, *width as i32, *height as i32)
+            };
             match shot {
                 Shot::Screen(screen) => {
                     let doc = DocKey::GuiScreen((*screen).to_owned());
@@ -1479,7 +1486,10 @@ fn open_0329_project(
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, width, height);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+    };
     settle(&mut h);
     Some((h, temp, hooks))
 }
@@ -2342,11 +2352,11 @@ fn colors_and_text_styles_show_swatches_sample_and_open_used_by_places() {
         )
     };
     assert!(
-        h.ui()[colors].image_list().is_some(),
+        h.ui()[colors].images().is_some(),
         "colors have swatch images"
     );
     assert!(
-        h.ui()[styles].image_list().is_some(),
+        h.ui()[styles].images().is_some(),
         "styles have swatch images"
     );
     assert!(h.ui()[sample].is_visible(), "sample canvas is shown");
@@ -2643,7 +2653,7 @@ fn every_screen_opens_in_both_presets_without_gui_problems() {
             };
             assert!(previews > 0, "{key} has previews");
             assert!(
-                h.ui()[surface].background_image().is_some(),
+                h.ui()[surface].background().is_some(),
                 "{key} draws its background"
             );
             h.send(Msg::Dock(DockMsg::CloseRequested(doc.panel_id())));
@@ -4618,7 +4628,10 @@ fn r11_deleting_an_own_screen_in_use_lists_the_action_and_asks() {
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, 1280, 900);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1280, 900)
+    };
     settle(&mut h);
     h.send(Msg::Menu(MenuMsg::NewScreen));
     settle(&mut h);
@@ -4758,7 +4771,7 @@ fn r11c2_choosers_guard_builtins_and_show_name_errors_only_after_typing() {
         let columns: i32 = h.ui()[list]
             .columns()
             .iter()
-            .map(bevel::Column::get_width)
+            .map(bevel::Column::width)
             .sum();
         assert!(
             columns <= list_width - 17,
@@ -4886,7 +4899,7 @@ fn r11c2_new_and_copied_screens_select_their_tree_row_and_keep_problems_clean() 
     let selected_tree_keys = |h: &mut Harness<App>| -> Vec<String> {
         let tree = h.app().project_tree;
         let ui = h.ui();
-        let nodes = ui[tree].selected_nodes();
+        let nodes = ui[tree].selected_rows();
         nodes
             .into_iter()
             .filter_map(|node| ui[tree].key(node).map(str::to_owned))
@@ -5830,7 +5843,7 @@ fn perf_gui_drop_part_and_property_typing_release_timing() {
     settle(&mut h);
     select_part(&mut h, &doc, "title");
     let props = screen_doc(&h, &doc).props;
-    h.ui()[props].select(PropertyId::new(20));
+    h.ui()[props].set_selected(PropertyId::new(20));
     h.focus_widget(props);
     assert!(h.has_focus(props), "properties grid takes focus");
     h.press_key(bevel::Key::Enter, Modifiers::NONE);
@@ -5872,7 +5885,10 @@ fn r11_create_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, 1280, 900);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui().set_form_bounds(form, __r.x, __r.y, 1280, 900)
+        };
         settle(&mut h);
 
         let create_any_size_window = |h: &mut Harness<App>,
@@ -6104,7 +6120,11 @@ fn r11_create_review_screenshots() {
                 let _ = h.wait_for_message(Duration::from_millis(100));
             }
             let form = h.app().form;
-            h.ui().set_form_size(form, *width as i32, *height as i32);
+            {
+                let __r = h.ui().form_rect(form).unwrap_or_default();
+                h.ui()
+                    .set_form_bounds(form, __r.x, __r.y, *width as i32, *height as i32)
+            };
             match subject {
                 "showcase-window" => {
                     let doc = DocKey::GuiScreen("showcase-window".to_owned());
@@ -6235,7 +6255,11 @@ fn r12_dialogs_theme_swatch_review_screenshots() {
             let _ = h.wait_for_message(Duration::from_millis(100));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.send(Msg::Document(DocumentMsg::Open(DocKey::GuiTheme)));
         settle(&mut h);
         h.send(Msg::Gui(GuiMsg::ThemeSelectColor(0)));

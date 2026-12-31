@@ -327,8 +327,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     let preview_combo = ui.add(
         root,
         ComboBox::new()
-            .accessible_name("Preview state")
-            .hint("Choose a page or sample state to preview")
+            .with_accessible_name("Preview state")
+            .with_hint("Choose a page or sample state to preview")
             .bounds(52, 4, 118, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -343,8 +343,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     let show_areas = ui.add(
         root,
         CheckBox::new("Click Areas")
-            .accessible_name("Show Click Areas")
-            .hint("Outline and label every click area over the drawing")
+            .with_accessible_name("Show Click Areas")
+            .with_hint("Outline and label every click area over the drawing")
             .bounds(176, 5, 88, 18)
             .on_change({
                 let doc = doc_key.clone();
@@ -359,8 +359,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     let show_game = ui.add(
         root,
         CheckBox::new("Game Screen")
-            .accessible_name("Show Game Screen")
-            .hint("Show windows and boxes at their place on the dimmed game screen")
+            .with_accessible_name("Show Game Screen")
+            .with_hint("Show windows and boxes at their place on the dimmed game screen")
             .checked(true)
             .bounds(268, 5, 96, 18)
             .on_change({
@@ -380,8 +380,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                 eostudio::icons::Icon::ZoomOut,
                 dark,
             ))
-            .accessible_name("Zoom Out")
-            .hint("Zoom out")
+            .with_accessible_name("Zoom Out")
+            .with_hint("Zoom out")
             .bounds(660, 3, 20, 22)
             .on_click(Msg::Gui(GuiMsg::Zoom {
                 doc: doc_key.clone(),
@@ -401,8 +401,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                 eostudio::icons::Icon::ZoomIn,
                 dark,
             ))
-            .accessible_name("Zoom In")
-            .hint("Zoom in")
+            .with_accessible_name("Zoom In")
+            .with_hint("Zoom in")
             .bounds(722, 3, 20, 22)
             .on_click(Msg::Gui(GuiMsg::Zoom {
                 doc: doc_key.clone(),
@@ -416,8 +416,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
                 eostudio::icons::Icon::Animate,
                 dark,
             ))
-            .accessible_name("Try It")
-            .hint("Try this screen as in the game (F5)")
+            .with_accessible_name("Try It")
+            .with_hint("Try this screen as in the game (F5)")
             .bounds(950, 3, 22, 22)
             .on_click(Msg::Document(crate::msg::DocumentMsg::Open(
                 DocKey::GuiTryIt(screen_key.clone()),
@@ -429,8 +429,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
             root,
             Button::new("")
                 .image(eostudio::icons::image_for(icon, dark))
-                .accessible_name(hint)
-                .hint(hint)
+                .with_accessible_name(hint)
+                .with_hint(hint)
                 .bounds(300, 3, 18, 22)
                 .on_click(Msg::Gui(GuiMsg::Tool {
                     doc: doc_key.clone(),
@@ -470,8 +470,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     let palette_canvas = ui.add(
         palette_scroll,
         Canvas::new()
-            .accessible_name("Parts Palette")
-            .hint("Pick a part to add to the screen, then click or drag on the screen")
+            .with_accessible_name("Parts Palette")
+            .with_hint("Pick a part to add to the screen, then click or drag on the screen")
             .focusable(true)
             .color(ui.scheme().window)
             .bounds(0, 0, 148, 26)
@@ -502,10 +502,10 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         palette_group,
         ComboBox::new()
             .style(bevel::ComboStyle::DropDownList)
-            .accessible_name("Palette group")
-            .hint("Choose the kind of part to show in the palette")
+            .with_accessible_name("Palette group")
+            .with_hint("Choose the kind of part to show in the palette")
             .items(palette::GROUPS.to_vec())
-            .selected(0)
+            .with_selected(0)
             .bounds(6, 18, 148, 21)
             .on_change(|row| Msg::Gui(GuiMsg::PaletteGroup(row.unwrap_or(0)))),
     );
@@ -530,8 +530,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     let parts_canvas = ui.add(
         parts_scroll,
         Canvas::new()
-            .accessible_name("Parts")
-            .hint("Parts in drawing order; click the eye to hide or the lock to lock a part")
+            .with_accessible_name("Parts")
+            .with_hint("Parts in drawing order; click the eye to hide or the lock to lock a part")
             .focusable(true)
             .color(ui.scheme().window)
             .bounds(0, 0, 148, 20)
@@ -566,14 +566,14 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         surface_scroll,
         DesignSurface::new()
             .auto_size(true)
-            .accessible_name("Screen drawing")
+            .with_accessible_name("Screen drawing")
             .bare(true)
             .zooming(true)
             .pan(true)
-            .grid(None)
+            .with_grid(None)
             .snap(true)
             .guides(true)
-            .form_size(640, 480)
+            .form_bounds(640, 480)
             .on_event(move |event| {
                 Msg::Gui(GuiMsg::Design {
                     doc: design_doc.clone(),
@@ -625,8 +625,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         Button::new("Parts")
             .toggle(true)
             .checked(true)
-            .accessible_name("Parts tab")
-            .hint("Show the parts list")
+            .with_accessible_name("Parts tab")
+            .with_hint("Show the parts list")
             .bounds(6, 32, 64, 21)
             .on_toggle(move |_| {
                 Msg::Gui(GuiMsg::SideTab {
@@ -641,8 +641,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
         Button::new("Properties")
             .toggle(true)
             .checked(false)
-            .accessible_name("Properties tab")
-            .hint("Show the property grid")
+            .with_accessible_name("Properties tab")
+            .with_hint("Show the property grid")
             .bounds(72, 32, 84, 21)
             .on_toggle(move |_| {
                 Msg::Gui(GuiMsg::SideTab {
@@ -655,8 +655,8 @@ pub fn build_screen_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey
     let side_toggle = ui.add(
         root,
         Button::new("<<")
-            .accessible_name("Collapse Side Pane")
-            .hint("Collapse or expand the Parts and Properties side pane")
+            .with_accessible_name("Collapse Side Pane")
+            .with_hint("Collapse or expand the Parts and Properties side pane")
             .bounds(700, 32, 22, 21)
             .on_click(Msg::Gui(GuiMsg::ToggleSide {
                 doc: toggle_doc.clone(),
@@ -792,7 +792,7 @@ fn layout_palette(
     let inner_w = (width - 12).max(40);
     ui[doc.palette.group_combo].set_visible(true);
     ui[doc.palette.group_combo].set_bounds(6, 18, inner_w, 21);
-    ui[doc.palette.group_combo].select(Some(doc.palette.group));
+    ui[doc.palette.group_combo].set_selected(Some(doc.palette.group));
     let grid_top = 43;
     let grid_h = (height - grid_top - 6).max(24);
     ui[doc.palette.scroll].set_bounds(6, grid_top, inner_w, grid_h);
@@ -1246,7 +1246,7 @@ pub fn refresh_screen(
         let changed = doc.form_w != form_w || doc.form_h != form_h;
         doc.form_w = form_w;
         doc.form_h = form_h;
-        ui[doc.surface].set_form_size(form_w, form_h);
+        ui[doc.surface].set_form_bounds(form_w, form_h);
         if changed {
             doc.zoom_initialised = false;
             relayout = true;
@@ -1281,7 +1281,7 @@ pub fn refresh_screen(
         doc.preview_names = names.clone();
         doc.preview = selected;
         ui[doc.preview_combo].set_items(names);
-        ui[doc.preview_combo].select(Some(doc.preview));
+        ui[doc.preview_combo].set_selected(Some(doc.preview));
     }
     doc.preview = doc.preview.min(doc.previews.len().saturating_sub(1));
 
@@ -1441,7 +1441,7 @@ pub fn refresh_screen(
     } else {
         PropertyId::new(1)
     };
-    ui[doc.props].select(keep_selection.unwrap_or(default_id));
+    ui[doc.props].set_selected(keep_selection.unwrap_or(default_id));
     update_zoom_label(ui, doc);
     update_info_label(ui, doc);
 }
@@ -1640,7 +1640,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         app.dock,
         DockPanel::new(title.as_str())
             .id(id)
-            .hint(format!("gui/screens/{screen_key}.toml"))
+            .with_hint(format!("gui/screens/{screen_key}.toml"))
             .preview(preview_tab),
         root,
     );
@@ -1660,7 +1660,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         })
         .unwrap_or(0);
     ui[doc.preview_combo].set_items(doc.preview_names.clone());
-    ui[doc.preview_combo].select(Some(doc.preview));
+    ui[doc.preview_combo].set_selected(Some(doc.preview));
     layout_screen(ui, &mut doc, 760, 420);
     doc.zoom_initialised = false;
     refresh_screen(ui, &mut doc, &project, source.as_ref());
@@ -1886,7 +1886,7 @@ pub(crate) fn apply_gui_edits(
         document.gui_history.push(entry);
         document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
         let dirty = document.dirty;
-        ui.set_panel_dirty(document.panel, dirty);
+        ui.set_dirty(document.panel, dirty);
     }
     if moved_info {
         mark_info_once(
@@ -2080,7 +2080,7 @@ pub(crate) fn record_full_history_and_refresh(
         });
         document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
         let dirty = document.dirty;
-        ui.set_panel_dirty(document.panel, dirty);
+        ui.set_dirty(document.panel, dirty);
     }
     if moved_info {
         mark_info_once(
@@ -2155,7 +2155,7 @@ pub(crate) fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, undo: boo
     if let Some(document) = doc_mut(app, key) {
         document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
         let dirty = document.dirty;
-        ui.set_panel_dirty(document.panel, dirty);
+        ui.set_dirty(document.panel, dirty);
     }
     refresh_after_gui_change(app, ui, key);
     status::set_message(
@@ -2200,7 +2200,7 @@ pub(crate) fn redo_parked_new_screen(app: &mut App, ui: &mut Ui<Msg>) -> bool {
         document.gui_save_point = save_point;
         document.dirty = !document.gui_history.is_clean_at(save_point);
         let dirty = document.dirty;
-        ui.set_panel_dirty(document.panel, dirty);
+        ui.set_dirty(document.panel, dirty);
     }
     refresh_after_gui_change(app, ui, &key);
     app.show_document_in_project_tree(ui, &key);
@@ -2263,7 +2263,7 @@ pub(crate) fn revert_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     if let Some(document) = doc_mut(app, key) {
         document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
         let dirty = document.dirty;
-        ui.set_panel_dirty(document.panel, dirty);
+        ui.set_dirty(document.panel, dirty);
     }
     refresh_after_gui_change(app, ui, key);
 }
@@ -2324,7 +2324,7 @@ fn ensure_part_preview(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, part: &str
     }) {
         doc.preview = index;
         doc.render_key = None;
-        ui[doc.preview_combo].select(Some(index));
+        ui[doc.preview_combo].set_selected(Some(index));
     }
 }
 
@@ -2414,7 +2414,7 @@ fn open_part_dialog(app: &mut App, ui: &mut Ui<Msg>, doc: DocKey, default_name: 
     form.add(bevel::Label::new("Part &name:").bounds(12, 16, 90, 14));
     let edit = form.add(
         bevel::Edit::new(&name)
-            .accessible_name("Part name")
+            .with_accessible_name("Part name")
             .max_length(64)
             .bounds(12, 34, width - 24, 21)
             .on_change(|text| {
@@ -2832,7 +2832,7 @@ pub(crate) fn tool_action(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, action:
                 document.gui_history.push(entry);
                 document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
                 let dirty = document.dirty;
-                ui.set_panel_dirty(document.panel, dirty);
+                ui.set_dirty(document.panel, dirty);
             }
             refresh_after_gui_change(app, ui, key);
             status::set_message(ui, app.status, "Reset Screen to the client default");
@@ -3105,7 +3105,7 @@ fn tool_menu_item(caption: &str, doc: &DocKey, action: GuiToolAction) -> bevel::
         action,
     }));
     if let Some(shortcut) = crate::shortcuts::gui_tool_shortcut(action) {
-        item = item.shortcut(shortcut);
+        item = item.with_shortcut(shortcut);
     }
     item
 }
@@ -3249,7 +3249,7 @@ pub(crate) fn handle_gui_message(app: &mut App, ui: &mut Ui<Msg>, message: GuiMs
                 && let Some(state) = document.gui.as_mut()
             {
                 state.preview = index.min(state.previews.len().saturating_sub(1));
-                ui[state.preview_combo].select(Some(state.preview));
+                ui[state.preview_combo].set_selected(Some(state.preview));
             }
             refresh_current(app, ui, &doc);
         }
@@ -3582,7 +3582,7 @@ fn apply_screen_edit(
         });
         document.dirty = !document.gui_history.is_clean_at(document.gui_save_point);
         let dirty = document.dirty;
-        ui.set_panel_dirty(document.panel, dirty);
+        ui.set_dirty(document.panel, dirty);
     }
     if moved_info {
         mark_info_once(
@@ -4030,8 +4030,8 @@ fn handle_parts_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: Mous
                 return;
             };
             if let Some(doc) = document.gui.as_ref() {
-                let y = (ui[doc.parts_scroll].position().y - delta * ROW_HEIGHT).max(0);
-                ui[doc.parts_scroll].scroll_to(Point::new(0, y));
+                let y = (ui[doc.parts_scroll].scroll_position().y - delta * ROW_HEIGHT).max(0);
+                ui[doc.parts_scroll].set_scroll_position(Point::new(0, y));
             }
         }
         return;
@@ -4057,7 +4057,7 @@ fn handle_parts_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: Mous
         .find(|document| &document.key == key)
         .and_then(|document| document.gui.as_ref())
         .map(|doc| {
-            let scroll_y = ui[doc.parts_scroll].position().y;
+            let scroll_y = ui[doc.parts_scroll].scroll_position().y;
             let row = ((event.position.y + scroll_y) / ROW_HEIGHT) as usize;
             (scroll_y, doc.parts_rows.get(row).cloned())
         })
@@ -4225,11 +4225,11 @@ fn ensure_part_visible(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, row_index:
     let row_top = row_index as i32 * ROW_HEIGHT;
     let row_bottom = row_top + ROW_HEIGHT;
     let view_h = doc.parts_view_h.max(1);
-    let mut scroll = ui[doc.parts_scroll].position();
+    let mut scroll = ui[doc.parts_scroll].scroll_position();
     if row_top < scroll.y {
         scroll.y = row_top;
     } else if row_bottom > scroll.y + view_h {
         scroll.y = row_bottom - view_h;
     }
-    ui[doc.parts_scroll].scroll_to(Point::new(0, scroll.y.max(0)));
+    ui[doc.parts_scroll].set_scroll_position(Point::new(0, scroll.y.max(0)));
 }

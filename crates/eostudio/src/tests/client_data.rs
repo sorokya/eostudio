@@ -144,7 +144,7 @@ fn document_panel_title(h: &mut Harness<App>, doc: &DocKey) -> String {
         .find(|document| &document.key == doc)
         .unwrap_or_else(|| panic!("document {doc:?} open"))
         .panel;
-    h.ui()[panel].title().to_owned()
+    h.ui()[panel].caption().to_owned()
 }
 
 fn expand_tree_section(h: &mut Harness<App>, section: &str) {
@@ -247,8 +247,8 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
     // The Text column fills the remaining grid width, leaving only the row
     // border/scrollbar, and follows a document resize.
     let grid_width = |h: &Harness<App>| h.widget_rect(grid).expect("grid visible").width;
-    let text_column = |h: &mut Harness<App>| h.ui()[grid].columns()[1].get_width();
-    assert_eq!(h.ui()[grid].columns()[0].get_width(), 58);
+    let text_column = |h: &mut Harness<App>| h.ui()[grid].columns()[1].width();
+    assert_eq!(h.ui()[grid].columns()[0].width(), 58);
     let initial_text = text_column(&mut h);
     let initial_grid = grid_width(&h);
     assert!(
@@ -262,7 +262,10 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
     save_app_screenshot(&mut h, "m6-a2-edf-grid.png");
 
     let main_form = h.app().form;
-    h.ui().set_form_size(main_form, 1500, 720);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1500, 720)
+    };
     h.paint();
     h.paint();
     let wide_text = text_column(&mut h);
@@ -279,7 +282,10 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         wide_text >= wide_grid - 58 - 24,
         "Text column ({wide_text}) fills the wider grid ({wide_grid})"
     );
-    h.ui().set_form_size(main_form, 1100, 720);
+    {
+        let __r = h.ui().form_rect(main_form).unwrap_or_default();
+        h.ui().set_form_bounds(main_form, __r.x, __r.y, 1100, 720)
+    };
     h.paint();
     h.paint();
 
@@ -1342,7 +1348,7 @@ fn fb5_client_word_filter_edits_as_a_word_list() {
             && !detail.contains("dat0"),
         "word filter header is plain: {detail}"
     );
-    let hint = h.ui()[title_label].hint_text().to_owned();
+    let hint = h.ui()[title_label].hint().to_owned();
     assert!(
         hint.contains("dat003.edf") && hint.to_lowercase().contains("scrambl"),
         "encoding and file name stay in the header tooltip: {hint}"
@@ -1529,7 +1535,7 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     let widths: Vec<i32> = h.ui()[grid]
         .columns()
         .iter()
-        .map(|column| column.get_width())
+        .map(|column| column.width())
         .collect();
     assert_eq!(widths[0], 58, "No. column is narrow");
     let min = *widths[1..].iter().min().expect("language widths");
@@ -1551,13 +1557,13 @@ fn fb5_client_dialog_and_ui_texts_are_multilingual_language_columns() {
     assert!(long_text.chars().count() > 30);
     let long_row = long_line / 2;
     let long_col = 1 + long_line % 2;
-    h.ui()[grid].select(Some((long_row, long_col)));
+    h.ui()[grid].set_selected(Some((long_row, long_col)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: long_row,
     }));
     h.paint();
-    assert_eq!(h.ui()[grid].hint_text(), long_text);
+    assert_eq!(h.ui()[grid].hint(), long_text);
     let (source_title_editor, source_editor) = h
         .app()
         .documents
@@ -1916,7 +1922,7 @@ fn fb5_words_headers_and_tree_captions_have_no_jargon_and_keep_it_in_tooltip() {
                 "{file}: visible header contains {needle:?}: {visible:?}"
             );
         }
-        let hint = h.ui()[title_label].hint_text().to_owned();
+        let hint = h.ui()[title_label].hint().to_owned();
         assert!(
             hint.contains("dat0")
                 && (hint.to_lowercase().contains("plain text")
@@ -1948,7 +1954,7 @@ fn fb5_words_headers_and_tree_captions_have_no_jargon_and_keep_it_in_tooltip() {
         let title = h.ui()[title_label].caption().to_owned();
         let detail = h.ui()[info].caption().to_owned();
         assert_eq!(title, crate::display::help_page_title(&stem));
-        let visible = format!("{}\n{title}\n{detail}", h.ui()[panel].title()).to_lowercase();
+        let visible = format!("{}\n{title}\n{detail}", h.ui()[panel].caption()).to_lowercase();
         for needle in ["help/", ".txt", "dat0", "scrambl", "variant", "encoding"] {
             assert!(
                 !visible.contains(needle),
@@ -1997,7 +2003,11 @@ fn fb5_client_string_screenshots() {
             return;
         };
         let main_form = h.app().form;
-        h.ui().set_form_size(main_form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(main_form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
         h.paint();
 
@@ -2043,7 +2053,7 @@ fn fb5_client_string_screenshots() {
         let column_widths: Vec<i32> = h.ui()[grid]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .collect();
         assert_eq!(
             column_widths.len(),
@@ -2101,7 +2111,7 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
         assert_eq!(columns.len(), column_count, "{file}: columns");
         assert_eq!(columns[0].caption(), first_caption, "{file}: number column");
         assert_eq!(
-            h.ui()[grid].get_row_height(0),
+            h.ui()[grid].row_height(0),
             crate::list_style::TEXT_ROW_HEIGHT,
             "{file}: one single-line row height across list documents"
         );
@@ -2139,7 +2149,7 @@ fn w9_strings_toolbars_and_grid_look_are_consistent() {
         // the full remaining width instead of reserving a 22 px marker strip.
         if column_count == 2 && file != "strings/dat003.toml" {
             let rect = h.widget_rect(grid).expect("grid visible");
-            let text_width = columns[1].get_width();
+            let text_width = columns[1].width();
             assert!(
                 text_width >= rect.width - 58 - 32,
                 "{file}: text column fills the grid without an indicator strip: {text_width} in {}",
@@ -2613,7 +2623,7 @@ fn w9_detail_pane_edits_full_text_and_refuses_invalid_input() {
         row: 0,
     }));
     h.paint();
-    h.ui()[dialog_grid].select(Some((0, 2)));
+    h.ui()[dialog_grid].set_selected(Some((0, 2)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 0,
@@ -2735,7 +2745,7 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     let next_text = h.ui()[grid].cell(next_row, 1);
 
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((clip_row, 1)));
+    h.ui()[grid].set_selected(Some((clip_row, 1)));
     h.send(Msg::Menu(MenuMsg::Copy));
     h.paint();
     assert_eq!(
@@ -2757,7 +2767,7 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     assert_eq!(h.ui()[grid].rows(), total);
     assert_eq!(h.ui()[grid].cell(clip_row, 1), line_one);
 
-    h.ui()[grid].select(Some((clip_row - 1, 1)));
+    h.ui()[grid].set_selected(Some((clip_row - 1, 1)));
     assert!(h.has_focus(grid), "strings grid keeps focus after undo");
     h.send(Msg::Menu(MenuMsg::Paste));
     h.paint();
@@ -2771,7 +2781,7 @@ fn w6_strings_grid_edit_menu_clipboard_copy_cut_paste_delete() {
     h.paint();
     assert_eq!(h.ui()[grid].rows(), total);
 
-    h.ui()[grid].select(Some((clip_row, 1)));
+    h.ui()[grid].set_selected(Some((clip_row, 1)));
     h.send(Msg::Menu(MenuMsg::Cut));
     h.paint();
     assert_eq!(
@@ -2899,7 +2909,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     assert!(total > 4);
 
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((2, 1)));
+    h.ui()[grid].set_selected(Some((2, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 2,
@@ -2923,7 +2933,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
         original
     );
 
-    h.ui()[grid].select(Some((3, 1)));
+    h.ui()[grid].set_selected(Some((3, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 3,
@@ -2946,7 +2956,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     );
 
     // The Delete and Ctrl+V keys follow the same in-place rules.
-    h.ui()[grid].select(Some((1, 1)));
+    h.ui()[grid].set_selected(Some((1, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 1,
@@ -2963,7 +2973,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     assert_eq!(after_key_delete[1], "");
     h.send(Msg::Menu(MenuMsg::Undo));
     h.paint();
-    h.ui()[grid].select(Some((1, 1)));
+    h.ui()[grid].set_selected(Some((1, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 1,
@@ -2982,7 +2992,7 @@ fn r2_content_fixed_lines_paste_and_delete_do_not_shift() {
     h.send(Msg::Menu(MenuMsg::Undo));
     h.paint();
 
-    h.ui()[grid].select(Some((total - 1, 1)));
+    h.ui()[grid].set_selected(Some((total - 1, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: total - 1,
@@ -3269,7 +3279,11 @@ fn r2_content_text_and_sheet_editor_screenshots() {
             return;
         };
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
         h.paint();
         for (doc, name) in [
@@ -3356,7 +3370,7 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
     // Copy dialog 1 (a full grid row) and paste it on dialog 5: every language
     // column is overwritten in place, one undo step, no row count change.
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
@@ -3366,7 +3380,7 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
     h.paint();
     assert!(h.clipboard().contains('\t'), "a copied row is tabbed");
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((4, 1)));
+    h.ui()[grid].set_selected(Some((4, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 4,
@@ -3404,7 +3418,7 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
     // Plain text from another program splits on tabs and line breaks from the
     // selected cell, and still changes the files in one undo step.
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((2, 3)));
+    h.ui()[grid].set_selected(Some((2, 3)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 2,
@@ -3435,7 +3449,7 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         .client_files
         .clone();
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((137, 1)));
+    h.ui()[grid].set_selected(Some((137, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 137,
@@ -3460,7 +3474,7 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
         "status explains the refused block: {status:?}"
     );
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((2, 2)));
+    h.ui()[grid].set_selected(Some((2, 2)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 2,
@@ -3477,7 +3491,7 @@ fn r2_group_paste_is_a_block_in_place_and_refuses_overflow() {
 
     // A line break in the detail pane is refused and never shifts later rows.
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((0, 2)));
+    h.ui()[grid].set_selected(Some((0, 2)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
@@ -3529,7 +3543,7 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
     };
     assert!(before_visible >= 1);
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 0,
@@ -3610,7 +3624,7 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
     h.paint();
     let credit_grid = r2_strings_doc(&h, &credits).grid;
     h.focus_widget(credit_grid);
-    h.ui()[credit_grid].select(Some((0, 1)));
+    h.ui()[credit_grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: credits.clone(),
         row: 0,
@@ -3646,7 +3660,7 @@ fn r2_keep_filter_when_clearing_removing_or_moving_filtered_rows() {
         .position(|index| *index == 27)
         .expect("the 28th line matches the line-number filter");
     h.focus_widget(credit_grid);
-    h.ui()[credit_grid].select(Some((moved_row, 1)));
+    h.ui()[credit_grid].set_selected(Some((moved_row, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: credits.clone(),
         row: moved_row,
@@ -3684,7 +3698,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
     let select_rows = |h: &mut Harness<App>, from: usize, to: usize| {
         let grid = r2_strings_doc(h, &dialog).grid;
         h.focus_widget(grid);
-        h.ui()[grid].select(Some((from, 1)));
+        h.ui()[grid].set_selected(Some((from, 1)));
         for _ in from..to {
             h.press_key(InputKey::Down, Modifiers::SHIFT);
         }
@@ -3772,7 +3786,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
     let credit_grid = r2_strings_doc(&h, &credits).grid;
     let credit_lines = project_edf(&current_project(&h), "strings/dat001.toml").lines;
     h.focus_widget(credit_grid);
-    h.ui()[credit_grid].select(Some((1, 1)));
+    h.ui()[credit_grid].set_selected(Some((1, 1)));
     h.press_key(InputKey::Down, Modifiers::SHIFT);
     h.press_key(InputKey::Down, Modifiers::SHIFT);
     h.paint();
@@ -3794,7 +3808,7 @@ fn r2_clear_remove_and_row_menu_follow_multi_row_selection() {
 
     // Row menu Remove keeps a multi-row selection inside it and removes the whole selection.
     h.focus_widget(credit_grid);
-    h.ui()[credit_grid].select(Some((1, 1)));
+    h.ui()[credit_grid].set_selected(Some((1, 1)));
     h.press_key(InputKey::Down, Modifiers::SHIFT);
     h.paint();
     h.send(Msg::Strings(StringsMsg::RowContext {
@@ -3868,7 +3882,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
     );
     let grid = r2_strings_doc(&h, &dialog).grid;
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 0,
@@ -3923,7 +3937,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
         .clone();
     let last_visual = visible.len() - 1;
     h.focus_widget(grid);
-    h.ui()[grid].select(Some((last_visual, 1)));
+    h.ui()[grid].set_selected(Some((last_visual, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: last_visual,
@@ -3971,7 +3985,7 @@ fn r2_group_and_song_paste_under_filter_use_visible_rows() {
     let (sfirst, ssecond) = (song_visible[0], song_visible[1]);
     let song_grid = r2_strings_doc(&h, &songs).grid;
     h.focus_widget(song_grid);
-    h.ui()[song_grid].select(Some((0, 1)));
+    h.ui()[song_grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: songs.clone(),
         row: 0,
@@ -4019,7 +4033,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     let paste_at = |h: &mut Harness<App>, row: usize, col: usize, text: &str| {
         let grid = r2_strings_doc(h, &dialog).grid;
         h.focus_widget(grid);
-        h.ui()[grid].select(Some((row, col)));
+        h.ui()[grid].set_selected(Some((row, col)));
         h.send(Msg::Strings(StringsMsg::SelectLine {
             doc: dialog.clone(),
             row,
@@ -4070,7 +4084,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     let song_baseline = project_edf(&current_project(&h), "strings/dat004.toml").lines;
     let song_grid = r2_strings_doc(&h, &songs).grid;
     h.focus_widget(song_grid);
-    h.ui()[song_grid].select(Some((2, 1)));
+    h.ui()[song_grid].set_selected(Some((2, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: songs.clone(),
         row: 2,
@@ -4095,7 +4109,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     let credit_baseline = project_edf(&current_project(&h), "strings/dat001.toml").lines;
     let credit_grid = r2_strings_doc(&h, &credits).grid;
     h.focus_widget(credit_grid);
-    h.ui()[credit_grid].select(Some((1, 1)));
+    h.ui()[credit_grid].set_selected(Some((1, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: credits.clone(),
         row: 1,
@@ -4127,7 +4141,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     let words_before = word_list(&h);
     let filter_grid = r2_strings_doc(&h, &filter).grid;
     h.focus_widget(filter_grid);
-    h.ui()[filter_grid].select(Some((0, 1)));
+    h.ui()[filter_grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: filter.clone(),
         row: 0,
@@ -4154,7 +4168,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     }));
     h.paint();
     h.focus_widget(dialog_grid);
-    h.ui()[dialog_grid].select(Some((2, 1)));
+    h.ui()[dialog_grid].set_selected(Some((2, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 2,
@@ -4162,7 +4176,7 @@ fn r2_paste_ignores_one_trailing_line_break_from_other_programs() {
     h.paint();
     h.send(Msg::Menu(MenuMsg::Copy));
     h.paint();
-    h.ui()[dialog_grid].select(Some((5, 1)));
+    h.ui()[dialog_grid].set_selected(Some((5, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: dialog.clone(),
         row: 5,
@@ -4262,7 +4276,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         "source and translation sit side by side: {source_rect:?} / {target_rect:?}"
     );
 
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
@@ -4314,7 +4328,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
     h.paint();
 
     // Ctrl+Enter saves the translation and moves to the next missing one.
-    h.ui()[grid].select(Some((0, 4)));
+    h.ui()[grid].set_selected(Some((0, 4)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
@@ -4343,7 +4357,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
     assert_eq!(h.ui()[detail_editor].text(), "");
 
     // Each side has its own language chooser.
-    h.ui()[grid].select(Some((0, 1)));
+    h.ui()[grid].set_selected(Some((0, 1)));
     h.send(Msg::Strings(StringsMsg::SelectLine {
         doc: doc.clone(),
         row: 0,
@@ -4355,7 +4369,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
     }));
     h.paint();
     let portuguese = project_edf(&current_project(&h), "strings/dat011.toml");
-    assert_eq!(h.ui()[target_combo].selection(), Some(3));
+    assert_eq!(h.ui()[target_combo].selected(), Some(3));
     assert_eq!(h.ui()[target_title_editor].text(), portuguese.lines[0]);
     assert_eq!(h.ui()[detail_editor].text(), portuguese.lines[1]);
     h.send(Msg::Strings(StringsMsg::SourceLanguage {
@@ -4363,7 +4377,7 @@ fn r4_translations_side_by_side_filter_progress_shortcuts_and_warnings() {
         row: 1,
     }));
     h.paint();
-    assert_eq!(h.ui()[source_combo].selection(), Some(1));
+    assert_eq!(h.ui()[source_combo].selected(), Some(1));
     assert_eq!(h.ui()[source_title_editor].text(), "Hallo");
     assert_eq!(h.ui()[source_editor].text(), "Probeer later");
 
@@ -4606,7 +4620,7 @@ fn r4_help_buttons_completion_picker_create_page_and_preview_follow() {
     }));
     h.paint();
     assert!(
-        h.ui()[scroll].position().y > 0,
+        h.ui()[scroll].scroll_position().y > 0,
         "preview scrolls to the caret line"
     );
 }
@@ -4758,7 +4772,7 @@ fn r4_translations_review_layout_title_message_languages_and_splitter() {
         h.ui()[grid]
             .columns()
             .iter()
-            .map(|c| c.get_width())
+            .map(|c| c.width())
             .sum::<i32>()
             <= grid_rect.width + 12,
         "two language columns fit at 1024 without cut-off columns"
@@ -5134,7 +5148,11 @@ fn r4_help_review_source_fills_height_and_width_left_by_preview() {
             return;
         };
         let main_form = h.app().form;
-        h.ui().set_form_size(main_form, width, height);
+        {
+            let __r = h.ui().form_rect(main_form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(main_form, __r.x, __r.y, width, height)
+        };
         h.paint();
         let doc = DocKey::Text("help/index.txt".to_owned());
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));

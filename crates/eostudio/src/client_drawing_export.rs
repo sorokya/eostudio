@@ -68,17 +68,17 @@ fn show_dialog(
     form.add(Label::new("&Format:").bounds(14, 50, 104, 14));
     let format_combo = form.add(
         ComboBox::new()
-            .accessible_name("Format")
+            .with_accessible_name("Format")
             .style(ComboStyle::DropDownList)
             .items(ClientDrawingFormat::ALL.iter().map(|format| format.label()))
-            .selected(format_index)
+            .with_selected(format_index)
             .bounds(126, 46, 260, 21)
             .on_change(|row| Msg::ClientDrawing(ClientDrawingMsg::ExportFormat(row.unwrap_or(0)))),
     );
     form.add(Label::new("&Output Folder:").bounds(14, 80, 104, 14));
     let output_edit = form.add(
         Edit::new(output)
-            .accessible_name("Output folder")
+            .with_accessible_name("Output folder")
             .bounds(126, 76, width - 126 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::ClientDrawing(ClientDrawingMsg::ExportOutput(text))),
     );
@@ -96,7 +96,7 @@ fn show_dialog(
             groups,
             CheckBox::new(category.label())
                 .checked(categories.contains(category))
-                .hint(format!("Include {} in the export", category.label()))
+                .with_hint(format!("Include {} in the export", category.label()))
                 .bounds(14 + col as i32 * 292, 22 + row as i32 * 21, 280, 17)
                 .on_change(move |checked| {
                     Msg::ClientDrawing(ClientDrawingMsg::ExportCategory { index, checked })
@@ -110,7 +110,7 @@ fn show_dialog(
     let changed_check = form.add(
         CheckBox::new("Only values changed from the client default")
             .checked(changed_only)
-            .hint("Write only the values that differ from the preset defaults")
+            .with_hint("Write only the values that differ from the preset defaults")
             .bounds(14, 236, 360, 17)
             .on_change(|checked| Msg::ClientDrawing(ClientDrawingMsg::ExportChangedOnly(checked))),
     );
@@ -132,7 +132,7 @@ fn show_dialog(
             .modal_result(ModalResult::Cancel)
             .bounds(width - 14 - 78, height - 38, 78, 23),
     );
-    form.ui()[output_edit].select(0, 0);
+    form.ui()[output_edit].set_selection(0, 0);
     form.ui().focus(output_edit);
     let dialog = ClientDrawingExportDialog {
         form: form.id(),
@@ -162,10 +162,10 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ClientDrawingExportDialog
         output_text
     });
     if !ui.has_focus(dialog.output_edit) {
-        ui[dialog.output_edit].select(0, 0);
+        ui[dialog.output_edit].set_selection(0, 0);
     }
-    if ui[dialog.format_combo].selection() != Some(dialog.format_index) {
-        ui[dialog.format_combo].select(Some(dialog.format_index));
+    if ui[dialog.format_combo].selected() != Some(dialog.format_index) {
+        ui[dialog.format_combo].set_selected(Some(dialog.format_index));
     }
     for (index, category) in ClientCategory::ALL.iter().enumerate() {
         let checked = dialog.categories.contains(category);

@@ -922,7 +922,7 @@ impl App {
                     ui[dialog.ok].set_enabled(true);
                 }
             } else {
-                ui.message_box(
+                ui.message_dialog(
                     self.form,
                     &message,
                     "Build",
@@ -989,7 +989,7 @@ impl App {
                     ui[dialog.ok].set_enabled(true);
                 }
             } else {
-                ui.message_box(
+                ui.message_dialog(
                     self.form,
                     &message,
                     "Build",
@@ -1396,7 +1396,7 @@ impl App {
                     ui[dialog.status_label].set_caption("Export failed. See Output for details.");
                     ui[dialog.ok].set_enabled(true);
                 } else {
-                    ui.message_box(
+                    ui.message_dialog(
                         self.form,
                         "The build could not be completed.\n\nSee Output for details, then try again.",
                         "Build",

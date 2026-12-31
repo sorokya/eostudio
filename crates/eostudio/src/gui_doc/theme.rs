@@ -168,8 +168,8 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
     let reset_button = ui.add(
         root,
         Button::new("Reset to Client Default")
-            .accessible_name("Reset Colors and Text Styles to Client Default")
-            .hint("Remove the project's theme file and use the built-in one again")
+            .with_accessible_name("Reset Colors and Text Styles to Client Default")
+            .with_hint("Remove the project's theme file and use the built-in one again")
             .bounds(540, 10, 160, 23)
             .on_click(Msg::Gui(GuiMsg::ThemeReset {
                 doc: doc_key.clone(),
@@ -179,17 +179,17 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
     let colors_list = ui.add(
         colors_group,
         ListView::new()
-            .accessible_name("Theme colors")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Theme colors")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .images(ImageList::new(14, 14))
+            .with_images(ImageList::new(14, 14))
             .blend_selected_images(false)
-            .column(Column::new("Name").width(120))
-            .column(Column::new("Color").width(86))
-            .column(Column::new("Used By").width(76))
+            .column(Column::new("Name").with_width(120))
+            .column(Column::new("Color").with_width(86))
+            .column(Column::new("Used By").with_width(76))
             .bounds(8, 18, 284, 204)
             .on_change(|row| Msg::Gui(GuiMsg::ThemeSelectColor(row.unwrap_or(0)))),
     );
@@ -197,18 +197,18 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
     let styles_list = ui.add(
         styles_group,
         ListView::new()
-            .accessible_name("Text styles")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Text styles")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .images(ImageList::new(14, 14))
+            .with_images(ImageList::new(14, 14))
             .blend_selected_images(false)
-            .column(Column::new("Style").width(96))
-            .column(Column::new("Face").width(74))
-            .column(Column::new("Size").width(34))
-            .column(Column::new("Color").width(76))
+            .column(Column::new("Style").with_width(96))
+            .column(Column::new("Face").with_width(74))
+            .column(Column::new("Size").with_width(34))
+            .column(Column::new("Color").with_width(76))
             .bounds(8, 18, 284, 204)
             .on_change(|row| Msg::Gui(GuiMsg::ThemeSelectStyle(row.unwrap_or(0)))),
     );
@@ -237,20 +237,20 @@ pub fn build_theme_document(ui: &mut Ui<Msg>, root: Handle<Panel>, key: &DocKey)
     let sample_canvas = ui.add(
         detail_group,
         Canvas::new()
-            .accessible_name("Style sample")
+            .with_accessible_name("Style sample")
             .color(ui.scheme().window)
             .bounds(8, 166, 344, 60),
     );
     let usage_list = ui.add(
         detail_group,
         ListView::new()
-            .accessible_name("Used By")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Used By")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(Column::new("Used By").width(328))
+            .column(Column::new("Used By").with_width(328))
             .bounds(8, 232, 344, 230)
             .on_activate(|row| Msg::Gui(GuiMsg::ThemeUsageActivate(row))),
     );
@@ -354,17 +354,17 @@ fn property_rows(
         let uses = color_usage_targets(data, key).len();
         return vec![
             PropertyRow::read_only("Name", prettify(key))
-                .description("The theme color's name in the interface data."),
+                .with_description("The theme color's name in the interface data."),
             PropertyRow::color("Color", hex_color(hex))
                 .id(PropertyId::new(COLOR_PROP_ID))
                 .color_name(prettify(key))
                 .palette(palette)
                 .dialog()
-                .description("Pick a fixed color for this theme color.")
+                .with_description("Pick a fixed color for this theme color.")
                 .changed(true),
             PropertyRow::text("Color Text", hex)
                 .id(PropertyId::new(COLOR_HEX_ID))
-                .description("The color as #rrggbb."),
+                .with_description("The color as #rrggbb."),
             PropertyRow::read_only(
                 "Used By",
                 if uses == 1 {
@@ -373,7 +373,7 @@ fn property_rows(
                     format!("{uses} places")
                 },
             )
-            .description("The screens and styles that use this color."),
+            .with_description("The screens and styles that use this color."),
         ];
     }
     if let Some(key) = style_key
@@ -388,23 +388,23 @@ fn property_rows(
         let current_color = color_hex(data, &style.color);
         return vec![
             PropertyRow::read_only("Name", prettify(key))
-                .description("The text style's name in the interface data."),
+                .with_description("The text style's name in the interface data."),
             PropertyRow::text("Face", style.face.clone())
                 .id(PropertyId::new(STYLE_FACE_ID))
-                .description("Font face: MS Sans Serif or Arial."),
+                .with_description("Font face: MS Sans Serif or Arial."),
             PropertyRow::integer("Size", style.size, 4, 72)
                 .id(PropertyId::new(STYLE_SIZE_ID))
                 .spin()
-                .description("Point size."),
+                .with_description("Point size."),
             PropertyRow::color("Color", hex_color(&current_color))
                 .id(PropertyId::new(STYLE_COLOR_ID))
                 .color_name(prettify(&style.color))
                 .palette(palette)
                 .dialog()
-                .description("Text color, either a theme color or a fixed color."),
+                .with_description("Text color, either a theme color or a fixed color."),
             PropertyRow::bool("Underline", style.underline)
                 .id(PropertyId::new(STYLE_UNDERLINE_ID))
-                .description("Underline the text."),
+                .with_description("Underline the text."),
         ];
     }
     vec![
@@ -412,7 +412,7 @@ fn property_rows(
             "Nothing selected",
             "Pick a color or a text style from the lists.",
         )
-        .description("The list on the right shows every screen and part that uses it."),
+        .with_description("The list on the right shows every screen and part that uses it."),
     ]
 }
 
@@ -460,7 +460,7 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
         .collect();
     ui[doc.colors_list].set_images(color_images);
     ui[doc.colors_list].set_items(color_rows);
-    ui[doc.colors_list].select(doc.selected_color);
+    ui[doc.colors_list].set_selected(doc.selected_color);
     let mut style_images = ImageList::new(14, 14);
     let style_rows: Vec<ListItem> = data
         .theme
@@ -485,7 +485,7 @@ pub fn refresh_theme_doc(ui: &mut Ui<Msg>, doc: &mut GuiThemeDoc, project: &Proj
         .collect();
     ui[doc.styles_list].set_images(style_images);
     ui[doc.styles_list].set_items(style_rows);
-    ui[doc.styles_list].select(doc.selected_style);
+    ui[doc.styles_list].set_selected(doc.selected_style);
     let color_key = selected_color_key(doc);
     let style_key = selected_style_key(doc);
     let rows = property_rows(&data, color_key.as_deref(), style_key.as_deref());
@@ -651,7 +651,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         app.dock,
         bevel::DockPanel::new(title.as_str())
             .id(id)
-            .hint("gui/theme.toml")
+            .with_hint("gui/theme.toml")
             .preview(preview_tab),
         root,
     );

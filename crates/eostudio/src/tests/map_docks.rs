@@ -411,9 +411,9 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
             track_name,
             "music picker shows the music.toml name"
         );
-        assert_eq!(h.ui()[music_picker].selection(), Some(track_id as usize));
-        assert_eq!(h.ui()[size_handles.0].get_value(), old_width + 1);
-        assert_eq!(h.ui()[size_handles.1].get_value(), old_height + 1);
+        assert_eq!(h.ui()[music_picker].selected(), Some(track_id as usize));
+        assert_eq!(h.ui()[size_handles.0].value(), old_width + 1);
+        assert_eq!(h.ui()[size_handles.1].value(), old_height + 1);
         assert!(
             h.ui()[size_handles.2].caption().is_empty() || !h.ui()[size_handles.2].is_visible(),
             "no warning when every entity is inside the map"
@@ -577,9 +577,9 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         let resize_rect = h
             .widget_rect(size_handles.3)
             .expect("resize button visible in the dock");
-        let current = h.ui()[scroll].position().y;
+        let current = h.ui()[scroll].scroll_position().y;
         let target_y = (current + resize_rect.y - scroll_rect.y - 16).max(0);
-        h.ui()[scroll].scroll_to(Point::new(0, target_y));
+        h.ui()[scroll].set_scroll_position(Point::new(0, target_y));
     }
     h.paint();
     h.click_widget(size_handles.3);
@@ -975,7 +975,7 @@ fn m7_int_editor_and_chest_warning_screenshots() {
         .position(|entry| entry.problem == warning)
         .expect("grouped warning row is visible when errors and info are hidden");
     let list = h.app().problem_state.list;
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     h.paint();
     save_app_screenshot(&mut h, "m7-int-chest-warning.png");
 }
@@ -1764,7 +1764,10 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     wait_project_open(&mut h);
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     h.paint();
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
@@ -2148,7 +2151,10 @@ fn w3_minimap_toggle_viewport_click_centre_and_state_preservation() {
     let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
     wait_project_open(&mut h);
     let form = h.app().form;
-    h.ui().set_form_size(form, 1920, 1080);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
+    };
     h.paint();
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);
@@ -3069,7 +3075,10 @@ fn r2_mappaint_minimap_is_filled_at_1920_and_cold_draw_is_nonblocking() {
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
     let form = h.app().form;
-    h.ui().set_form_size(form, 1920, 1080);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1920, 1080)
+    };
     wait_project_open(&mut h);
     let doc = m47_v1_open_map(&mut h, &map_key);
     w2_settle_thumbs(&mut h);

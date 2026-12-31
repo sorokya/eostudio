@@ -1582,7 +1582,7 @@ fn m6_b2_folder_export_of_multi_resource_entry_offers_png_and_bmp() {
         Some(GfxDialog::ExportFolder(dialog)) => dialog.format_combo,
         _ => panic!("folder export format dialog"),
     };
-    h.ui()[combo].select(Some(1));
+    h.ui()[combo].set_selected(Some(1));
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
     h.paint();
     let bmp_dir = temp.path.join("folder-bmp");
@@ -2071,8 +2071,8 @@ fn r4_libraries_blank_and_copy_of_selected_work_everywhere_and_open_paint() {
         )
     };
     assert!(default_width > 0 && default_height > 0);
-    assert!(h.ui()[width_spin].get_value() == default_width as i32);
-    assert!(h.ui()[height_spin].get_value() == default_height as i32);
+    assert!(h.ui()[width_spin].value() == default_width as i32);
+    assert!(h.ui()[height_spin].value() == default_height as i32);
     assert!(h.ui()[blank_radio].is_checked());
     assert!(h.ui()[blank_radio].is_enabled());
     assert!(h.ui()[copy_radio].is_enabled());
@@ -3291,7 +3291,10 @@ fn r4_libraries_toolbar_one_row_and_clipboard_shortcuts_menu_and_help() {
 
     // Help names both keys in Keyboard and Mouse.
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     h.paint();
     let help_button = h.app().help_button;
     h.click_widget(help_button);

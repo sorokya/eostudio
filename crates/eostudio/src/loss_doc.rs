@@ -385,7 +385,7 @@ impl LossDoc {
             .collect();
         ui[self.list].set_groups(groups);
         ui[self.list].set_sort_indicator(Some((self.sort_column, self.sort_ascending)));
-        let selected = ui[self.list].selection();
+        let selected = ui[self.list].selected();
         self.refresh_detail(ui, selected);
     }
 
@@ -596,7 +596,7 @@ pub fn build_loss_document(
                 header,
                 LinkLabel::new(format!("Show skipped files ({})", import.skipped.len()))
                     .bounds(link_x, y, 190, 16)
-                    .hint("Show the files that were skipped and why")
+                    .with_hint("Show the files that were skipped and why")
                     .on_click(Msg::Work(WorkMsg::LossToggleSkipped)),
             );
             skipped_link = Some(link);
@@ -606,7 +606,7 @@ pub fn build_loss_document(
             header,
             LinkLabel::new("Show details")
                 .bounds(link_x, y, 150, 16)
-                .hint("Show raw counts and import notes")
+                .with_hint("Show raw counts and import notes")
                 .on_click(Msg::Work(WorkMsg::LossToggleDetails)),
         );
         details_link = Some(link);
@@ -640,7 +640,7 @@ pub fn build_loss_document(
                 Label::new(label.clone())
                     .show_accel_char(false)
                     .bounds(18, y, 640, 16)
-                    .hint(label)
+                    .with_hint(label)
                     .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
             );
             header_labels.push(HeaderLabel {
@@ -654,7 +654,7 @@ pub fn build_loss_document(
                 header,
                 LinkLabel::new("Open Folder")
                     .bounds(720, y, 120, 16)
-                    .hint(format!("Open {}", migration.output_dir))
+                    .with_hint(format!("Open {}", migration.output_dir))
                     .anchors(Anchors::RIGHT | Anchors::TOP)
                     .on_click(Msg::Work(WorkMsg::LossOpenFolder(
                         migration.output_dir.clone(),
@@ -686,14 +686,14 @@ pub fn build_loss_document(
             let list = ui.add(
                 panel,
                 ListView::new()
-                    .accessible_name("Skipped files")
-                    .style(ListViewStyle::Report)
+                    .with_accessible_name("Skipped files")
+                    .with_style(ListViewStyle::Report)
                     .row_height(crate::list_style::TEXT_ROW_HEIGHT)
                     .row_select(false)
                     .show_header(true)
                     .align(Align::Client)
-                    .column(Column::new("File").width(240))
-                    .column(Column::new("Reason").width(520)),
+                    .column(Column::new("File").with_width(240))
+                    .column(Column::new("Reason").with_width(520)),
             );
             let items: Vec<ListItem> = import
                 .skipped
@@ -717,7 +717,7 @@ pub fn build_loss_document(
             panel,
             Memo::new(details_text)
                 .read_only(true)
-                .accessible_name("Import details")
+                .with_accessible_name("Import details")
                 .bounds(4, 4, 852, 112)
                 .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
         );
@@ -753,7 +753,7 @@ pub fn build_loss_document(
     let columns = columns_for(&report);
     let with_severity = columns.contains(&LossColumn::Severity);
     let mut list_view = ListView::new()
-        .style(ListViewStyle::Report)
+        .with_style(ListViewStyle::Report)
         .row_height(crate::list_style::TEXT_ROW_HEIGHT)
         .row_select(true)
         .show_header(true)
@@ -765,7 +765,7 @@ pub fn build_loss_document(
         .on_column_click(|column| Msg::Work(WorkMsg::LossSort(column)));
     for column in &columns {
         list_view =
-            list_view.column(Column::new(column.caption()).width(column.width(with_severity)));
+            list_view.column(Column::new(column.caption()).with_width(column.width(with_severity)));
     }
     let list = ui.add(root, list_view);
     let record_labels: Vec<String> = content
@@ -1021,7 +1021,7 @@ impl App {
             return;
         }
         let mut options = FileDialogOptions::new()
-            .title("Save Report")
+            .caption("Save Report")
             .view(FileView::Details)
             .initial_name("loss-report.json")
             .filters([

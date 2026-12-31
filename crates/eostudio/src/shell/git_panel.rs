@@ -288,10 +288,10 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let branch_combo = ui.add(
         top,
         ComboBox::new()
-            .accessible_name("Branch")
+            .with_accessible_name("Branch")
             .style(ComboStyle::DropDownList)
             .items(["(no repository)"])
-            .selected(0)
+            .with_selected(0)
             .bounds(52, 2, 140, 22)
             .on_change(|row| Msg::Git(GitMsg::BranchPicked(row))),
     );
@@ -299,21 +299,21 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         top,
         Button::new("New\u{2026}")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitBranch))
-            .hint("Create a new branch")
+            .with_hint("Create a new branch")
             .bounds(198, 2, 60, 23)
             .on_click(Msg::Git(GitMsg::ShowBranchDialog(GitBranchDialogKind::New))),
     );
     let stage_all_button = ui.add(
         top,
         Button::new("Stage All")
-            .hint("Stage every changed path")
+            .with_hint("Stage every changed path")
             .bounds(264, 2, 72, 23)
             .on_click(Msg::Git(GitMsg::StageAll)),
     );
     let unstage_all_button = ui.add(
         top,
         Button::new("Unstage All")
-            .hint("Unstage every staged path")
+            .with_hint("Unstage every staged path")
             .bounds(342, 2, 82, 23)
             .on_click(Msg::Git(GitMsg::UnstageAll)),
     );
@@ -321,7 +321,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         top,
         Button::new("Pull")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitPull))
-            .hint("Pull changes from the remote")
+            .with_hint("Pull changes from the remote")
             .bounds(430, 2, 62, 23)
             .on_click(Msg::Git(GitMsg::Pull)),
     );
@@ -329,7 +329,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         top,
         Button::new("Push")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitPush))
-            .hint("Push commits to the remote")
+            .with_hint("Push commits to the remote")
             .bounds(498, 2, 62, 23)
             .on_click(Msg::Git(GitMsg::Push)),
     );
@@ -337,14 +337,14 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         top,
         Button::new("Fetch")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitFetch))
-            .hint("Fetch changes from the remote")
+            .with_hint("Fetch changes from the remote")
             .bounds(566, 2, 62, 23)
             .on_click(Msg::Git(GitMsg::Fetch)),
     );
     let refresh_button = ui.add(
         top,
         Button::new("Refresh")
-            .hint("Refresh status and branches")
+            .with_hint("Refresh status and branches")
             .bounds(634, 2, 68, 23)
             .on_click(Msg::Git(GitMsg::Refresh)),
     );
@@ -357,7 +357,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let message_edit = ui.add(
         top,
         Edit::new("")
-            .accessible_name("Commit message")
+            .with_accessible_name("Commit message")
             .bounds(64, 33, 260, 22)
             .on_change(|text| Msg::Git(GitMsg::CommitMessage(text))),
     );
@@ -366,7 +366,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         Button::new("&Commit")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitCommit))
             .enabled(false)
-            .hint(format!(
+            .with_hint(format!(
                 "Commit staged changes ({})",
                 crate::shortcuts::command_key(bevel::Key::Enter)
             ))
@@ -378,7 +378,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         Button::new("&Abort Merge")
             .visible(false)
             .enabled(false)
-            .hint("Cancel the merge and restore the previous state")
+            .with_hint("Cancel the merge and restore the previous state")
             .bounds(426, 33, 90, 23)
             .on_click(Msg::Git(GitMsg::AbortMerge)),
     );
@@ -387,7 +387,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         Button::new("Use &Mine for All")
             .visible(false)
             .enabled(false)
-            .hint("Resolve every conflicted file using your version")
+            .with_hint("Resolve every conflicted file using your version")
             .bounds(524, 33, 112, 23)
             .on_click(Msg::Git(GitMsg::UseMineAll)),
     );
@@ -396,7 +396,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         Button::new("Use &Theirs for All")
             .visible(false)
             .enabled(false)
-            .hint("Resolve every conflicted file using their version")
+            .with_hint("Resolve every conflicted file using their version")
             .bounds(644, 33, 116, 23)
             .on_click(Msg::Git(GitMsg::UseTheirsAll)),
     );
@@ -421,16 +421,16 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let list = ui.add(
         body,
         ListView::new()
-            .accessible_name("Changed files")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Changed files")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .small_images(base_images())
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
             .align(Align::Client)
-            .column(bevel::Column::new("Name").width(560))
-            .column(bevel::Column::new("Status").width(240))
+            .column(bevel::Column::new("Name").with_width(560))
+            .column(bevel::Column::new("Status").with_width(240))
             .virtual_rows(0, |_| ListItem::new(""))
             .on_activate(|row| Msg::Git(GitMsg::ActivateRow(row)))
             .on_context_menu(|row, point| Msg::Git(GitMsg::ContextMenu { row, point })),
@@ -641,17 +641,17 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
     let current = app.git.branches.current.clone();
     if !has_repo {
         ui[branch_combo].set_items(["(no repository)"]);
-        ui[branch_combo].select(Some(0));
+        ui[branch_combo].set_selected(Some(0));
     } else if names.is_empty() {
         ui[branch_combo].set_items(["(no commits)"]);
-        ui[branch_combo].select(Some(0));
+        ui[branch_combo].set_selected(Some(0));
     } else {
         let selected = names
             .iter()
             .position(|name| current.as_deref() == Some(name.as_str()))
             .or(Some(0));
         ui[branch_combo].set_items(names.clone());
-        ui[branch_combo].select(selected);
+        ui[branch_combo].set_selected(selected);
     }
     let has_commits = !names.is_empty();
     app.git.branch_names = names;
@@ -894,7 +894,7 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
         .set_text_color(is_error.then_some(bevel::TextColor::Role(bevel::ColorRole::ErrorText)));
     ui[details_link].set_visible(is_error);
 
-    let selected = ui[list].selection();
+    let selected = ui[list].selected();
     let rows = Arc::new(app.git.rows.clone());
     let closure_rows = rows.clone();
     ui[list].set_virtual_rows(count, move |row| {
@@ -908,9 +908,9 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
     });
     ui[list].set_groups(groups);
     if let Some(row) = selected.filter(|row| *row < count) {
-        ui[list].select(Some(row));
+        ui[list].set_selected(Some(row));
     } else {
-        ui[list].select(None);
+        ui[list].set_selected(None);
     }
     crate::shell::badges::update_git(app, ui);
 }
@@ -2557,7 +2557,7 @@ fn row_context_menu(app: &mut App, ui: &mut Ui<Msg>, row: usize, point: Point) {
         return;
     };
     let client = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
-    ui[list].select(Some(row));
+    ui[list].set_selected(Some(row));
     show_row_context_menu(app, ui, row, client);
 }
 
@@ -2569,7 +2569,7 @@ pub(crate) fn list_keyboard_context_menu(app: &mut App, ui: &mut Ui<Msg>, point:
     if !ui.has_focus(list) {
         return false;
     }
-    let Some(row) = ui[list].selection() else {
+    let Some(row) = ui[list].selected() else {
         return false;
     };
     let Some(rect) = ui.widget_rect(list) else {
@@ -2732,7 +2732,7 @@ pub(crate) fn show_branch_dialog(app: &mut App, ui: &mut Ui<Msg>, kind: GitBranc
                 ComboBox::new()
                     .style(ComboStyle::DropDownList)
                     .items(others.clone())
-                    .selected(0)
+                    .with_selected(0)
                     .enabled(!others.is_empty())
                     .bounds(12, 34, width - 24, 22)
                     .on_change(|row| Msg::Git(GitMsg::BranchDialogSelect(row))),

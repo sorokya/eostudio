@@ -75,6 +75,7 @@ impl PreviewView {
                         true
                     }
                     ScrollZoomAction::None => false,
+                    _ => false,
                 }
             }
             _ => false,

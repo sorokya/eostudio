@@ -1163,6 +1163,7 @@ impl ClientView {
                         }
                     }
                     ScrollZoomAction::None => {}
+                    _ => {}
                 }
             }
             _ => {}
@@ -3574,7 +3575,7 @@ pub fn build_viewport<M: 'static + Send>(
         parent,
         Viewport::new(SceneViewport::new(source))
             .focusable(true)
-            .accessible_name("Client View")
+            .with_accessible_name("Client View")
             .bounds(0, 0, 320, 300)
             .on_mouse(move |event| Some(mouse(ClientViewEvent::Mouse(event))))
             .on_key(move |event| Some(keys(ClientViewEvent::Key(event.clone()))))
@@ -3695,16 +3696,16 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
         bar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
-            .accessible_name("Client Zoom Out")
-            .hint("Zoom out")
+            .with_accessible_name("Client Zoom Out")
+            .with_hint("Zoom out")
             .bounds(0, 1, 18, 22)
             .on_click(action(client_view_action::ClientViewAction::ZoomOut)),
     );
     let zoom = ui.add(
         bar,
         Button::new("200%")
-            .accessible_name("Client View Zoom")
-            .hint("Reset the Client View zoom to 100%")
+            .with_accessible_name("Client View Zoom")
+            .with_hint("Reset the Client View zoom to 100%")
             .bounds(0, 1, 30, 22)
             .on_click(action(client_view_action::ClientViewAction::ResetZoom)),
     );
@@ -3712,8 +3713,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
         bar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
-            .accessible_name("Client Zoom In")
-            .hint("Zoom in")
+            .with_accessible_name("Client Zoom In")
+            .with_hint("Zoom in")
             .bounds(0, 1, 18, 22)
             .on_click(action(client_view_action::ClientViewAction::ZoomIn)),
     );
@@ -3721,8 +3722,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
         bar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::Fit))
-            .accessible_name("Client Fit")
-            .hint("Fit the sample in the Client View")
+            .with_accessible_name("Client Fit")
+            .with_hint("Fit the sample in the Client View")
             .bounds(0, 1, 18, 22)
             .on_click(action(client_view_action::ClientViewAction::Fit)),
     );
@@ -3732,8 +3733,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
             .image(eostudio::icons::image(eostudio::icons::Icon::Grid))
             .toggle(true)
             .checked(false)
-            .accessible_name("Client Grid")
-            .hint("Show or hide the tile grid")
+            .with_accessible_name("Client Grid")
+            .with_hint("Show or hide the tile grid")
             .bounds(0, 1, 18, 22)
             .on_toggle({
                 let action = action.clone();
@@ -3746,8 +3747,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
             .image(eostudio::icons::image(eostudio::icons::Icon::Animate))
             .toggle(true)
             .checked(false)
-            .accessible_name("Client Play")
-            .hint("Play or pause animations")
+            .with_accessible_name("Client Play")
+            .with_hint("Play or pause animations")
             .bounds(0, 1, 18, 22)
             .on_toggle({
                 let action = action.clone();
@@ -3770,8 +3771,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
                 .image(crate::gfx_paint_doc::client_glyph_image(glyph))
                 .toggle(true)
                 .checked(direction == Direction::Down)
-                .accessible_name(format!("Client Direction {name}"))
-                .hint(hint)
+                .with_accessible_name(format!("Client Direction {name}"))
+                .with_hint(hint)
                 .bounds(0, 1, 18, 22)
                 .on_toggle(move |_| {
                     action(client_view_action::ClientViewAction::Direction(direction))
@@ -3786,8 +3787,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
         bar,
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::Maps))
-            .accessible_name("Map and Coordinates")
-            .hint("Choose the sample map and tile")
+            .with_accessible_name("Map and Coordinates")
+            .with_hint("Choose the sample map and tile")
             .bounds(0, 1, 18, 22)
             .on_click(action(client_view_action::ClientViewAction::PickPlace)),
     );
@@ -3797,8 +3798,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
             .image(crate::gfx_paint_doc::client_glyph_image(
                 crate::gfx_paint_doc::ClientGlyph::Dice,
             ))
-            .accessible_name("Random Place")
-            .hint("Move the sample to a random map tile")
+            .with_accessible_name("Random Place")
+            .with_hint("Move the sample to a random map tile")
             .bounds(0, 1, 18, 22)
             .on_click(action(client_view_action::ClientViewAction::RandomPlace)),
     );
@@ -3807,8 +3808,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
         Button::new("")
             .image(eostudio::icons::image(eostudio::icons::Icon::Overlays))
             .visible(false)
-            .accessible_name("Map Layer")
-            .hint("Map layer: Ground")
+            .with_accessible_name("Map Layer")
+            .with_hint("Map layer: Ground")
             .bounds(0, 1, 18, 22)
             .on_click(action(client_view_action::ClientViewAction::NextLayer)),
     );
@@ -3821,8 +3822,8 @@ pub fn build_toolbar<M: 'static + Send + Clone>(
                 ))
                 .toggle(true)
                 .checked(false)
-                .accessible_name("Edit Offsets")
-                .hint("Edit Offsets: drag drawing offsets in the view")
+                .with_accessible_name("Edit Offsets")
+                .with_hint("Edit Offsets: drag drawing offsets in the view")
                 .bounds(0, 1, 18, 22)
                 .on_toggle(move |checked| toggle(checked)),
         )
@@ -4111,7 +4112,7 @@ impl crate::app::App {
                         document.undo.push(command, true);
                         document.dirty = !document.undo.is_clean_at(document.save_point);
                         let (panel, dirty) = (document.panel, document.dirty);
-                        ui.set_panel_dirty(panel, dirty);
+                        ui.set_dirty(panel, dirty);
                     }
                     self.refresh_client_tables_active_doc(ui, doc);
                 }

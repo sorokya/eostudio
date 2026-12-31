@@ -136,7 +136,7 @@ fn show_dialog(
                     form.add_to(
                         scroll,
                         LinkLabel::new(caption.clone())
-                            .hint(caption)
+                            .with_hint(caption)
                             .bounds(4, 4 + row as i32 * 24, width - 48, 18)
                             .on_click(Msg::Quest(QuestMsg::TranslateLossActivate { doc, row })),
                     );

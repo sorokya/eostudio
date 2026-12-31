@@ -223,7 +223,7 @@ pub fn show_import_dialog(
 
     let empty_drop = form.add(
         Canvas::new()
-            .accessible_name("Drop files or folders here")
+            .with_accessible_name("Drop files or folders here")
             .bounds(left, list_y, list_w, list_height)
             .on_files_dropped(|files| Some(Msg::Work(WorkMsg::ImportFilesDropped(files.to_vec())))),
     );
@@ -256,12 +256,12 @@ pub fn show_import_dialog(
     let list = form.add(
         ListView::new()
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
-            .accessible_name("Detected data sets")
+            .with_accessible_name("Detected data sets")
             .row_select(true)
-            .column(Column::new("Data Set").width(SOURCE_COL_W))
-            .column(Column::new("Source File").width(SOURCE_FILE_COL_W))
-            .column(Column::new("Format").width(FORMAT_COL_W))
-            .column(Column::new("Status").width(STATUS_COL_W))
+            .column(Column::new("Data Set").with_width(SOURCE_COL_W))
+            .column(Column::new("Source File").with_width(SOURCE_FILE_COL_W))
+            .column(Column::new("Format").with_width(FORMAT_COL_W))
+            .column(Column::new("Status").with_width(STATUS_COL_W))
             .bounds(left, list_y, list_w, list_height)
             .on_change(|row| Msg::Work(WorkMsg::ImportSelect(row)))
             .on_toggle(|row, checked| Msg::Work(WorkMsg::ImportToggleInclude(row, checked)))
@@ -279,10 +279,10 @@ pub fn show_import_dialog(
     let source_label = form.add(Label::new("Source &File:").bounds(left, source_y + 4, 112, 14));
     let source_combo = form.add(
         ComboBox::new()
-            .accessible_name("Source file")
+            .with_accessible_name("Source file")
             .style(ComboStyle::DropDownList)
             .drop_down_count(12)
-            .selected(0)
+            .with_selected(0)
             .bounds(field_x, source_y, width - field_x - 14, 21)
             .on_change(|row| Msg::Work(WorkMsg::ImportSourceChoice(row.unwrap_or(0)))),
     );
@@ -321,7 +321,7 @@ pub fn show_import_dialog(
     );
     let target_edit = form.add(
         Edit::new(if project_open { "" } else { initial_target })
-            .accessible_name("Project folder")
+            .with_accessible_name("Project folder")
             .visible(!project_open)
             .bounds(
                 field_x,
@@ -347,7 +347,7 @@ pub fn show_import_dialog(
     ));
     let name_edit = form.add(
         Edit::new(if project_open { "" } else { initial_name })
-            .accessible_name("Project name")
+            .with_accessible_name("Project name")
             .visible(!project_open)
             .bounds(field_x, name_y.unwrap_or(0), width - field_x - 14, 21)
             .on_change(|text| Msg::Work(WorkMsg::ImportProjectName(text))),
@@ -360,11 +360,11 @@ pub fn show_import_dialog(
     ));
     let preset_combo = form.add(
         ComboBox::new()
-            .accessible_name("Game version")
+            .with_accessible_name("Game version")
             .visible(false)
             .style(ComboStyle::DropDownList)
             .items(presets::preset_names().iter().copied())
-            .selected(0)
+            .with_selected(0)
             .bounds(field_x, version_y.unwrap_or(0), 190, 21)
             .on_change(|row| Msg::Work(WorkMsg::ImportPreset(row.unwrap_or(0)))),
     );
@@ -392,12 +392,12 @@ pub fn show_import_dialog(
             .show_accel_char(false)
             .bounds(left, progress_y + 2, 112, 14),
     );
-    let progress = form.add(ProgressBar::horizontal().range(0, 100).position(0).bounds(
-        field_x,
-        progress_y,
-        width - field_x - 14,
-        16,
-    ));
+    let progress = form.add(
+        ProgressBar::horizontal()
+            .with_range(0, 100)
+            .with_position(0)
+            .bounds(field_x, progress_y, width - field_x - 14, 16),
+    );
     let status_label = form.add(
         Label::new("")
             .show_accel_char(false)
@@ -416,8 +416,8 @@ pub fn show_import_dialog(
             .modal_result(ModalResult::Cancel)
             .bounds(width - left - 78, buttons_y, 78, 23),
     );
-    form.ui()[target_edit].select(0, 0);
-    form.ui()[name_edit].select(0, 0);
+    form.ui()[target_edit].set_selection(0, 0);
+    form.ui()[name_edit].set_selection(0, 0);
     form.ui().focus(add_files);
     let mut dialog = ImportDialog {
         form: form.id(),
@@ -691,7 +691,7 @@ fn refresh_list(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
         .collect();
     let selected = dialog.selected_row;
     ui[dialog.list].set_items(items);
-    ui[dialog.list].select(selected);
+    ui[dialog.list].set_selected(selected);
 }
 
 fn selected_row(dialog: &ImportDialog) -> Option<&ImportRow> {
@@ -780,10 +780,10 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
         target_text.clone()
     });
     if !ui.has_focus(dialog.target_edit) {
-        ui[dialog.target_edit].select(0, 0);
+        ui[dialog.target_edit].set_selection(0, 0);
     }
     if !ui.has_focus(dialog.name_edit) {
-        ui[dialog.name_edit].select(0, 0);
+        ui[dialog.name_edit].set_selection(0, 0);
     }
 
     if new_project {
@@ -795,7 +795,7 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
                 .as_ref()
                 .and_then(|choice| choices.iter().position(|item| item == choice))
                 .unwrap_or(0);
-            ui[dialog.preset_combo].select(Some(selected));
+            ui[dialog.preset_combo].set_selected(Some(selected));
             ui[dialog.preset_combo]
                 .set_hint("Choose the game version for the new project's schemas.");
         } else if let Some(detected) = &dialog.preset_detection.detected {
@@ -831,7 +831,7 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
         let chosen = row.chosen.min(row.info.candidates.len().saturating_sub(1));
         if row.info.candidates.is_empty() {
             ui[dialog.source_combo].set_items(Vec::<String>::new());
-            ui[dialog.source_combo].select(None);
+            ui[dialog.source_combo].set_selected(None);
             ui[dialog.source_combo].set_enabled(false);
             ui[dialog.source_combo].set_hint("");
         } else {
@@ -848,7 +848,7 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
                 })
                 .collect();
             ui[dialog.source_combo].set_items(labels);
-            ui[dialog.source_combo].select(Some(chosen));
+            ui[dialog.source_combo].set_selected(Some(chosen));
             ui[dialog.source_combo].set_enabled(row.info.candidates.len() > 1);
             let hint = row
                 .info
@@ -871,7 +871,7 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
         }
     } else {
         ui[dialog.source_combo].set_items(Vec::<String>::new());
-        ui[dialog.source_combo].select(None);
+        ui[dialog.source_combo].set_selected(None);
         ui[dialog.source_combo].set_enabled(false);
         ui[dialog.source_combo].set_hint("");
     }
@@ -1031,7 +1031,7 @@ fn show_import_files_dialog(
     initial_dir: Option<&str>,
 ) -> FileDialog<Msg> {
     let mut options = FileDialogOptions::new()
-        .title("Add Files")
+        .caption("Add Files")
         .view(FileView::Details)
         .filters(vec![FileFilter::new("All files (*.*)", ["*.*"])]);
     if let Some(dir) = initial_dir {
@@ -1422,6 +1422,7 @@ impl App {
                     }
                     bevel::FileDialogResult::Save { .. }
                     | bevel::FileDialogResult::Failed { .. } => {}
+                    _ => {}
                 }
             }
             WorkMsg::ImportScanProgress {

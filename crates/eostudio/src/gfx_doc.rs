@@ -138,7 +138,7 @@ impl GfxDocTooltipModel {
             image
         };
         if let Some(image) = image {
-            tooltip = tooltip.image(image);
+            tooltip = tooltip.with_image(image);
         }
         Some(tooltip)
     }
@@ -305,9 +305,9 @@ pub fn build_gfx_document(
     let search = ui.add(
         toolbar,
         Edit::new("")
-            .placeholder("Filter\u{2026}")
-            .accessible_name("Filter graphics")
-            .hint("Filter by id or by a record using it")
+            .with_placeholder("Filter\u{2026}")
+            .with_accessible_name("Filter graphics")
+            .with_hint("Filter by id or by a record using it")
             .bounds(6, 5, 190, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -370,7 +370,7 @@ pub fn build_gfx_document(
     ui.add(
         toolbar,
         Button::new("Open Sheet")
-            .hint("Open the selected graphic as a frame grid")
+            .with_hint("Open the selected graphic as a frame grid")
             .bounds(462, 38, 90, 21)
             .on_click(Msg::Gfx(GfxMsg::OpenSheet {
                 doc: doc_key.clone(),
@@ -427,12 +427,12 @@ pub fn build_gfx_document(
     let list = ui.add(
         body,
         ListView::new()
-            .accessible_name("Graphics")
-            .style(ListViewStyle::LargeIcon)
+            .with_accessible_name("Graphics")
+            .with_style(ListViewStyle::LargeIcon)
             .large_cell_size(GFX_CELL_WIDTH, GFX_CELL_HEIGHT)
             .hide_selection(false)
             .show_header(false)
-            .images(ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE))
+            .with_images(ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE))
             .align(Align::Client)
             .bounds(0, 0, 0, 0)
             .tooltip_for({
@@ -552,7 +552,7 @@ pub fn build_gfx_document(
     if editable_preview {
         preview_builder = preview_builder
             .focusable(true)
-            .accessible_name("Client View")
+            .with_accessible_name("Client View")
             .on_key({
                 let doc = doc_key.clone();
                 move |event| {
@@ -649,10 +649,10 @@ pub fn build_gfx_document(
     let action_combo = ui.add(
         detail,
         ComboBox::new()
-            .accessible_name("Action")
+            .with_accessible_name("Action")
             .style(ComboStyle::DropDownList)
             .items(["Stand", "Walk", "Attack"])
-            .selected(0)
+            .with_selected(0)
             .bounds(244, 100, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -689,10 +689,10 @@ pub fn build_gfx_document(
     let gender_combo = ui.add(
         detail,
         ComboBox::new()
-            .accessible_name("Gender")
+            .with_accessible_name("Gender")
             .style(ComboStyle::DropDownList)
             .items(["Female", "Male"])
-            .selected(0)
+            .with_selected(0)
             .bounds(244, 174, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -812,10 +812,10 @@ pub fn build_gfx_document(
         let combo = ui.add(
             detail,
             ComboBox::new()
-                .accessible_name("Effect Target")
+                .with_accessible_name("Effect Target")
                 .style(ComboStyle::DropDownList)
                 .items(["On Character", "On NPC"])
-                .selected(0)
+                .with_selected(0)
                 .bounds(0, 0, 130, 21)
                 .on_change(move |row| {
                     Msg::Gfx(GfxMsg::DocEffectTarget {
@@ -1066,9 +1066,9 @@ pub fn refresh_list(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     if let Some(selected) = document.selected
         && let Some(row) = document.visible.iter().position(|index| *index == selected)
     {
-        ui[document.list].select(Some(row));
+        ui[document.list].set_selected(Some(row));
     } else {
-        ui[document.list].select(None);
+        ui[document.list].set_selected(None);
     }
     document.top_band = ui[document.list].top_row();
 }
@@ -1184,15 +1184,15 @@ pub(crate) fn place_grid_selection(
     if desired < current {
         // Selecting a row in the desired band scrolls it to the top.
         let aux_row = (desired * cols).min(count - 1);
-        ui[list].select(Some(aux_row));
+        ui[list].set_selected(Some(aux_row));
     } else if desired > current {
         // Selecting a row in the last visible band scrolls exactly `desired`
         // to the top (`band + 1 - page == desired`).
         let aux_band = (desired + page - 1).min(bands - 1);
         let aux_row = (aux_band * cols).min(count - 1);
-        ui[list].select(Some(aux_row));
+        ui[list].set_selected(Some(aux_row));
     }
-    ui[list].select(Some(row));
+    ui[list].set_selected(Some(row));
     ui[list].top_row()
 }
 
@@ -1303,8 +1303,8 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
             EffectTarget::Character => 0,
             EffectTarget::Npc => 1,
         };
-        if ui[combo].selection() != Some(selected) {
-            ui[combo].select(Some(selected));
+        if ui[combo].selected() != Some(selected) {
+            ui[combo].set_selected(Some(selected));
         }
     }
     if ui[document.gender_label].is_visible() != show_bodies {
@@ -1328,7 +1328,7 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
         }
     }
     if show_player {
-        ui[document.action_combo].select(desired.action_row);
+        ui[document.action_combo].set_selected(desired.action_row);
         for (index, direction) in Direction::ALL.iter().enumerate() {
             if let Some(button) = document.direction_buttons.get(index) {
                 let checked = *direction == document.direction;
@@ -1339,7 +1339,7 @@ fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
         }
     }
     if show_bodies {
-        ui[document.gender_combo].select(Some(if document.male { 1 } else { 0 }));
+        ui[document.gender_combo].set_selected(Some(if document.male { 1 } else { 0 }));
     }
     if ui[document.resources_button].is_checked() != document.resources_mode {
         ui[document.resources_button].set_checked(document.resources_mode);
@@ -1553,7 +1553,7 @@ pub fn reload_document(
         {
             let target = row.min(document.visible.len() - 1);
             document.selected = Some(document.visible[target]);
-            ui[document.list].select(Some(target));
+            ui[document.list].set_selected(Some(target));
         }
     } else if let Some(row) = document
         .selected
@@ -1901,8 +1901,8 @@ pub fn refresh_document(
                 EffectTarget::Character => 0,
                 EffectTarget::Npc => 1,
             };
-            if ui[combo].selection() != Some(selected) {
-                ui[combo].select(Some(selected));
+            if ui[combo].selected() != Some(selected) {
+                ui[combo].set_selected(Some(selected));
             }
         }
         return;
@@ -2115,14 +2115,14 @@ pub fn handle_message(
             // If the message did not come from bevel selecting the row, the
             // list's scroll position still reflects the pre-selection view.
             let bevel_selection = if *row == usize::MAX { None } else { Some(*row) };
-            if ui[document.list].selection() != bevel_selection {
+            if ui[document.list].selected() != bevel_selection {
                 document.top_band = ui[document.list].top_row();
             }
             document.preview_hovered = false;
             document.preview_view.reset();
             if *row == usize::MAX {
                 document.selected = None;
-                ui[document.list].select(None);
+                ui[document.list].set_selected(None);
             } else if let Some(entry) = document.visible.get(*row) {
                 document.selected = Some(*entry);
                 document.clock = Clock::default();

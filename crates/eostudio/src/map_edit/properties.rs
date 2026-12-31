@@ -638,10 +638,10 @@ fn populate_dock(
                     body,
                     SpinEdit::new()
                         .range(width_bounds.0, width_bounds.1)
-                        .accessible_name(width_name)
+                        .with_accessible_name(width_name)
                         .bounds(CONTROL_X, y, 46, 21)
                         .anchors(Anchors::LEFT | Anchors::TOP)
-                        .hint(format!("{} in tiles", field_label(width_field))),
+                        .with_hint(format!("{} in tiles", field_label(width_field))),
                 );
                 ui.add(
                     body,
@@ -654,16 +654,16 @@ fn populate_dock(
                     body,
                     SpinEdit::new()
                         .range(height_bounds.0, height_bounds.1)
-                        .accessible_name(height_name)
+                        .with_accessible_name(height_name)
                         .bounds(CONTROL_X + 64, y, 48, 21)
                         .anchors(Anchors::LEFT | Anchors::TOP)
-                        .hint(format!("{} in tiles", field_label(height_field))),
+                        .with_hint(format!("{} in tiles", field_label(height_field))),
                 );
                 ui.add(
                     body,
                     Label::new("Anchor")
                         .show_accel_char(false)
-                        .hint("Which side stays fixed while resizing")
+                        .with_hint("Which side stays fixed while resizing")
                         .bounds(MARGIN, y + 34, LABEL_WIDTH, 14)
                         .anchors(Anchors::LEFT | Anchors::TOP),
                 );
@@ -673,8 +673,8 @@ fn populate_dock(
                     body,
                     Canvas::new()
                         .focusable(true)
-                        .accessible_name("Resize anchor: Top Left")
-                        .accessible_description("Choose which side stays fixed when resizing; arrow keys move the anchor")
+                        .with_accessible_name("Resize anchor: Top Left")
+                        .with_accessible_description("Choose which side stays fixed when resizing; arrow keys move the anchor")
                         .bounds(CONTROL_X, y + 24, ANCHOR_WIDTH, ANCHOR_HEIGHT)
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .on_mouse(move |event| {
@@ -713,8 +713,8 @@ fn populate_dock(
                 let resize = ui.add(
                     body,
                     Button::new("Resize")
-                        .hint("Resize the map and move its contents")
-                        .accessible_description(
+                        .with_hint("Resize the map and move its contents")
+                        .with_accessible_description(
                             "Resize map and move its content from the chosen anchor; anything left outside is removed after confirmation",
                         )
                         .bounds(CONTROL_X + 46, y + 24, 76, 22)
@@ -770,13 +770,13 @@ fn populate_dock(
             let picker = ui.add(
                 body,
                 ComboBox::new()
-                    .accessible_name(field_label(field))
+                    .with_accessible_name(field_label(field))
                     .style(ComboStyle::DropDownList)
                     .drop_down_count(14)
                     .items(track_labels)
-                    .selected(initial_row)
-                    .hint(field_help(field))
-                    .accessible_description(format!(
+                    .with_selected(initial_row)
+                    .with_hint(field_help(field))
+                    .with_accessible_description(format!(
                         "{}\nThe map stores the track number; names come from {MUSIC_FILE}.",
                         field_help_full(field)
                     ))
@@ -817,11 +817,11 @@ fn populate_dock(
                 let combo = ui.add(
                     body,
                     ComboBox::new()
-                        .accessible_name(field_label(control_field))
+                        .with_accessible_name(field_label(control_field))
                         .style(ComboStyle::DropDownList)
                         .items(display_labels)
-                        .selected(initial.unwrap_or(0))
-                        .hint(field_help(control_field))
+                        .with_selected(initial.unwrap_or(0))
+                        .with_hint(field_help(control_field))
                         .bounds(CONTROL_X, y, CONTROL_WIDTH, 21)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                         .on_change({
@@ -874,9 +874,9 @@ fn populate_dock(
                 body,
                 SpinEdit::new()
                     .range(bounds.0, bounds.1)
-                    .value(initial)
-                    .accessible_name(label_text.clone())
-                    .hint(field_help(field))
+                    .with_value(initial)
+                    .with_accessible_name(label_text.clone())
+                    .with_hint(field_help(field))
                     .bounds(
                         CONTROL_X,
                         y + (GRAPHIC_ROW_HEIGHT - 21) / 2,
@@ -900,8 +900,8 @@ fn populate_dock(
             let button = ui.add(
                 body,
                 Button::new("")
-                    .accessible_name(format!("Choose {}", field_label(field)))
-                    .hint("Choose a graphic")
+                    .with_accessible_name(format!("Choose {}", field_label(field)))
+                    .with_hint("Choose a graphic")
                     .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
                         doc: doc.clone(),
                         path: path.clone(),
@@ -917,8 +917,8 @@ fn populate_dock(
             let browse = ui.add(
                 body,
                 Button::new("\u{2026}")
-                    .accessible_name(format!("Browse {}", field_label(field)))
-                    .hint("Open this graphic in the Graphics Browser")
+                    .with_accessible_name(format!("Browse {}", field_label(field)))
+                    .with_hint("Open this graphic in the Graphics Browser")
                     .on_click(Msg::Editor(EditorMsg::BrowseGfx {
                         doc: doc.clone(),
                         path: path.clone(),
@@ -949,7 +949,7 @@ fn populate_dock(
                     body,
                     CheckBox::new(label_text)
                         .checked(header_bool(map, &field.name).unwrap_or(false))
-                        .hint(field_help(field))
+                        .with_hint(field_help(field))
                         .bounds(MARGIN, y + 1, DOCK_WIDTH - 2 * MARGIN, 17)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                         .on_change({
@@ -975,10 +975,10 @@ fn populate_dock(
                 add_label(ui, body, label_text.clone(), MARGIN, y + 3, LABEL_WIDTH);
                 let text = header_string(map, &field.name).unwrap_or_default();
                 let mut builder = Edit::new(text)
-                    .accessible_name(label_text.clone())
-                    .hint(field_help(field));
+                    .with_accessible_name(label_text.clone())
+                    .with_hint(field_help(field));
                 if field.role(&Role::Name) {
-                    builder = builder.placeholder("Unnamed map \u{2014} type a name");
+                    builder = builder.with_placeholder("Unnamed map \u{2014} type a name");
                 }
                 let edit = ui.add(
                     body,
@@ -1012,9 +1012,9 @@ fn populate_dock(
                     body,
                     SpinEdit::new()
                         .range(bounds.0, bounds.1)
-                        .value(initial)
-                        .accessible_name(label_text.clone())
-                        .hint(field_help(field))
+                        .with_value(initial)
+                        .with_accessible_name(label_text.clone())
+                        .with_hint(field_help(field))
                         .bounds(CONTROL_X, y, CONTROL_WIDTH, 21)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                         .on_change({
@@ -1044,11 +1044,11 @@ fn populate_dock(
                 let combo = ui.add(
                     body,
                     ComboBox::new()
-                        .accessible_name(label_text.clone())
+                        .with_accessible_name(label_text.clone())
                         .style(ComboStyle::DropDownList)
                         .items(display_labels)
-                        .selected(initial.unwrap_or(0))
-                        .hint(field_help(field))
+                        .with_selected(initial.unwrap_or(0))
+                        .with_hint(field_help(field))
                         .bounds(CONTROL_X, y, CONTROL_WIDTH, 21)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                         .on_change({
@@ -1092,14 +1092,14 @@ fn populate_dock(
     let leads_list = ui.add(
         body,
         ListView::new()
-            .accessible_name("Leads Here")
-            .style(bevel::ListViewStyle::Report)
+            .with_accessible_name("Leads Here")
+            .with_style(bevel::ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .show_header(true)
             .row_select(true)
             .hide_selection(false)
-            .column(Column::new("Name").width(146))
-            .column(Column::new("Tile").width(82))
+            .column(Column::new("Name").with_width(146))
+            .column(Column::new("Tile").with_width(82))
             .bounds(
                 MARGIN,
                 leads_y + 20,
@@ -1238,7 +1238,7 @@ pub fn refresh(
             }
             HeaderWidget::Int { field, spin } => {
                 let value = map_header_i32(map, field).unwrap_or(0);
-                if ui[*spin].get_value() != value {
+                if ui[*spin].value() != value {
                     ui[*spin].set_value(value);
                 }
             }
@@ -1250,7 +1250,7 @@ pub fn refresh(
                 ..
             } => {
                 let value = map_header_i32(map, field).unwrap_or(0);
-                if ui[*spin].get_value() != value {
+                if ui[*spin].value() != value {
                     ui[*spin].set_value(value);
                 }
                 let hint = if value < 1 {
@@ -1261,7 +1261,7 @@ pub fn refresh(
                         project.gfx_display_name(&info.file)
                     )
                 };
-                if ui[*button].hint_text() != hint {
+                if ui[*button].hint() != hint {
                     ui[*button].set_hint(hint);
                 }
                 if !ui[*button].caption().is_empty() {
@@ -1285,8 +1285,8 @@ pub fn refresh(
             } => {
                 let current = header_value(map, field);
                 let selected = enum_index(schema, enum_name, current, variants);
-                if ui[*combo].selection() != selected {
-                    ui[*combo].select(selected);
+                if ui[*combo].selected() != selected {
+                    ui[*combo].set_selected(selected);
                 }
             }
         }
@@ -1294,14 +1294,14 @@ pub fn refresh(
     if let Some(size) = &dock.size {
         draw_resize_anchor(ui, dock.anchor, size.anchor);
         let anchor_name = format!("Resize anchor: {}", dock.anchor.label());
-        if ui[size.anchor].accessible_name_text() != Some(anchor_name.as_str()) {
+        if ui[size.anchor].accessible_name() != Some(anchor_name.as_str()) {
             ui[size.anchor].set_accessible_name(anchor_name);
         }
         let (width, height) = map_tile_size(map, schema);
-        if ui[size.width].get_value() != width {
+        if ui[size.width].value() != width {
             ui[size.width].set_value(width);
         }
-        if ui[size.height].get_value() != height {
+        if ui[size.height].value() != height {
             ui[size.height].set_value(height);
         }
         let clipped =
@@ -1335,7 +1335,7 @@ pub fn refresh(
         ui[music.picker].set_items(labels);
         let id = header_struct_i32(map, &music.field, &music.id_field).unwrap_or(0);
         let selected = music.track_ids.iter().position(|track| *track == id);
-        ui[music.picker].select(selected);
+        ui[music.picker].set_selected(selected);
         if let (Some(control), Some(control_field)) = (&music.control, &music.control_field) {
             let current = header_struct_value(map, &music.field, control_field);
             let enum_name = schema
@@ -1359,8 +1359,8 @@ pub fn refresh(
                 ),
                 None => None,
             };
-            if ui[*control].selection() != selected {
-                ui[*control].select(selected);
+            if ui[*control].selected() != selected {
+                ui[*control].set_selected(selected);
             }
         }
     }
@@ -1633,13 +1633,13 @@ pub fn show_resize_confirm_dialog(
             .collect();
         form.add(
             ListView::new()
-                .accessible_name("Removed content")
-                .style(bevel::ListViewStyle::Report)
+                .with_accessible_name("Removed content")
+                .with_style(bevel::ListViewStyle::Report)
                 .row_height(crate::list_style::TEXT_ROW_HEIGHT)
                 .show_header(true)
                 .row_select(false)
-                .column(Column::new("Kind").width(kind_width))
-                .column(Column::new("Count").width(count_width))
+                .column(Column::new("Kind").with_width(kind_width))
+                .column(Column::new("Count").with_width(count_width))
                 .items(items)
                 .bounds(12, list_top, list_width, list_height),
         );

@@ -441,7 +441,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         app.dock,
         bevel::DockPanel::new(title.as_str())
             .id(id)
-            .hint(format!("gui/screens/{screen}.toml"))
+            .with_hint(format!("gui/screens/{screen}.toml"))
             .preview(preview_tab),
         root,
     );
@@ -489,30 +489,30 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let current_canvas = ui.add(
         root,
         Canvas::new()
-            .accessible_name("Current screen")
+            .with_accessible_name("Current screen")
             .color(ui.scheme().window)
             .bounds(12, 68, 240, 180),
     );
     let default_canvas = ui.add(
         root,
         Canvas::new()
-            .accessible_name("Client default screen")
+            .with_accessible_name("Client default screen")
             .color(ui.scheme().window)
             .bounds(260, 68, 240, 180),
     );
     let list = ui.add(
         root,
         ListView::new()
-            .accessible_name("Differences")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Differences")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(Column::new("Part").width(180))
-            .column(Column::new("Property").width(120))
-            .column(Column::new("Current").width(150))
-            .column(Column::new("Client Default").width(150))
+            .column(Column::new("Part").with_width(180))
+            .column(Column::new("Property").with_width(120))
+            .column(Column::new("Current").with_width(150))
+            .column(Column::new("Client Default").with_width(150))
             .bounds(12, 260, 700, 200)
             .on_activate(|row| Msg::Gui(GuiMsg::CompareActivate(row))),
     );

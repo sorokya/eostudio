@@ -96,7 +96,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
         app.dock,
         bevel::DockPanel::new(title.as_str())
             .id(id)
-            .hint("gui/messages.toml")
+            .with_hint("gui/messages.toml")
             .preview(preview_tab),
         root,
     );
@@ -139,7 +139,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let trigger_combo = ui.add(
         root,
         ComboBox::new()
-            .accessible_name("Filter by trigger")
+            .with_accessible_name("Filter by trigger")
             .bounds(64, 45, 142, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -154,8 +154,8 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let search = ui.add(
         root,
         Edit::new("")
-            .placeholder("Search messages\u{2026}")
-            .accessible_name("Search messages")
+            .with_placeholder("Search messages\u{2026}")
+            .with_accessible_name("Search messages")
             .bounds(216, 45, 210, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -176,15 +176,17 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let add_kind = ui.add(
         root,
         ComboBox::new()
-            .accessible_name("Map object kind for a new hover message")
+            .with_accessible_name("Map object kind for a new hover message")
             .bounds(520, 45, 92, 21),
     );
     let add_doc = doc_key.clone();
     let add_button = ui.add(
         root,
         Button::new("Add Hover Message")
-            .accessible_name("Add a hover message for the chosen map object")
-            .hint("Adds a hover status message for map objects without one in the original client")
+            .with_accessible_name("Add a hover message for the chosen map object")
+            .with_hint(
+                "Adds a hover status message for map objects without one in the original client",
+            )
             .bounds(618, 44, 140, 23)
             .on_click(Msg::Gui(GuiMsg::Messages(MessagesMsg::AddMap {
                 doc: add_doc,
@@ -193,16 +195,16 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let list = ui.add(
         root,
         ListView::new()
-            .accessible_name("Messages")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Messages")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(Column::new("Message").width(160))
-            .column(Column::new("Trigger").width(64))
-            .column(Column::new("Category").width(90))
-            .column(Column::new("Words").width(240))
+            .column(Column::new("Message").with_width(160))
+            .column(Column::new("Trigger").with_width(64))
+            .column(Column::new("Category").with_width(90))
+            .column(Column::new("Words").with_width(240))
             .bounds(12, 78, 380, 360)
             .on_change({
                 let doc = doc_key.clone();
@@ -251,13 +253,13 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let used_by_list = ui.add(
         details_group,
         ListView::new()
-            .accessible_name("Used By")
-            .style(ListViewStyle::Report)
+            .with_accessible_name("Used By")
+            .with_style(ListViewStyle::Report)
             .row_height(crate::list_style::TEXT_ROW_HEIGHT)
             .row_select(true)
             .hide_selection(false)
             .show_header(true)
-            .column(Column::new("Used By").width(340))
+            .column(Column::new("Used By").with_width(340))
             .bounds(8, 250, 364, 90)
             .on_activate(move |row| {
                 Msg::Gui(GuiMsg::Messages(MessagesMsg::UsageActivate {
@@ -270,8 +272,8 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let make_string = ui.add(
         details_group,
         Button::new("Make It a String")
-            .accessible_name("Make the fixed words of this message a client string")
-            .hint("Only for clients that read the export")
+            .with_accessible_name("Make the fixed words of this message a client string")
+            .with_hint("Only for clients that read the export")
             .bounds(8, 232, 122, 23)
             .on_click(Msg::Gui(GuiMsg::Messages(MessagesMsg::MakeString {
                 doc: make_doc,
@@ -281,7 +283,7 @@ pub(crate) fn open_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, previ
     let open_table = ui.add(
         details_group,
         Button::new("Open String Table")
-            .accessible_name("Open the client string table at this message's string")
+            .with_accessible_name("Open the client string table at this message's string")
             .bounds(136, 232, 126, 23)
             .on_click(Msg::Gui(GuiMsg::Messages(MessagesMsg::OpenTable {
                 doc: open_doc,
@@ -436,7 +438,7 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
             .map(|trigger| trigger_label(*trigger).to_owned()),
     );
     ui[doc.trigger_combo].set_items(trigger_options);
-    ui[doc.trigger_combo].select(Some(
+    ui[doc.trigger_combo].set_selected(Some(
         doc.trigger_filter
             .and_then(|wanted| triggers.iter().position(|trigger| *trigger == wanted))
             .map(|index| index + 1)
@@ -448,7 +450,7 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
         .collect();
     if ui[doc.add_kind].is_empty() {
         ui[doc.add_kind].set_items(kinds);
-        ui[doc.add_kind].select(Some(0));
+        ui[doc.add_kind].set_selected(Some(0));
     }
     let rows = message_rows(&data, project, doc.trigger_filter, &doc.filter);
     doc.keys = rows.iter().map(|row| row.0.clone()).collect();
@@ -474,7 +476,7 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
         .as_ref()
         .and_then(|key| doc.keys.iter().position(|candidate| candidate == key));
     ui[doc.list].set_items(items);
-    ui[doc.list].select(selected_row);
+    ui[doc.list].set_selected(selected_row);
     let total = data.messages.messages.len();
     let shown = doc.keys.len();
     ui[doc.detail].set_caption(format!(
@@ -503,7 +505,7 @@ pub fn refresh(ui: &mut Ui<Msg>, doc: &mut MessagesDoc, project: &Project) {
         let characters = words.chars().count();
         ui[doc.props].set_rows(property_rows(&data, project, message, characters));
         let keep = ui[doc.props].selected();
-        ui[doc.props].select(keep.unwrap_or(PropertyId::new(WORDS_ID)));
+        ui[doc.props].set_selected(keep.unwrap_or(PropertyId::new(WORDS_ID)));
         let text_key = super::content::message_text_key(&data, &message.key);
         ui[doc.make_string].set_enabled(message.fixed && !message.text.contains('{'));
         ui[doc.open_table].set_enabled(text_key.is_some());
@@ -594,22 +596,22 @@ fn property_rows(
             "Message",
             [
                 PropertyRow::read_only("Name", message_name(message))
-                    .description("The message's readable name in the editor."),
+                    .with_description("The message's readable name in the editor."),
                 PropertyRow::text("Words", words)
                     .id(PropertyId::new(WORDS_ID))
-                    .description("The real words shown in the status bar; edits the string table or fixed words in place."),
+                    .with_description("The real words shown in the status bar; edits the string table or fixed words in place."),
                 PropertyRow::choice("Trigger", triggers, trigger_index)
                     .id(PropertyId::new(TRIGGER_ID))
-                    .description("When the client shows this message."),
+                    .with_description("When the client shows this message."),
                 PropertyRow::choice("Category", category_options, category_index)
                     .id(PropertyId::new(CATEGORY_ID))
-                    .description("The bracketed label shown before the words."),
+                    .with_description("The bracketed label shown before the words."),
                 PropertyRow::choice("Map Object", on_options_base(), on_index)
                     .id(PropertyId::new(ON_ID))
-                    .description("For hover or map messages: the map object kind that shows it."),
+                    .with_description("For hover or map messages: the map object kind that shows it."),
                 PropertyRow::bool("Hold", message.hold)
                     .id(PropertyId::new(HOLD_ID))
-                    .description("Keeps later status messages away for a short moment."),
+                    .with_description("Keeps later status messages away for a short moment."),
                 PropertyRow::read_only(
                     "Words Source",
                     if message.fixed {
@@ -620,7 +622,7 @@ fn property_rows(
                         "Message template"
                     },
                 )
-                .description("Where this message's words live."),
+                .with_description("Where this message's words live."),
             ],
         )
         .expanded(true),
@@ -815,7 +817,7 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: MessagesM
                 return;
             };
             let kind = ensure_doc(app, &doc)
-                .map(|state| ui[state.add_kind].selection().unwrap_or(0))
+                .map(|state| ui[state.add_kind].selected().unwrap_or(0))
                 .and_then(|index| MAP_KINDS.get(index).copied())
                 .unwrap_or("npc");
             let words = format!(

@@ -514,7 +514,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
     let groups = h.ui()[list].group_list().to_vec();
     let titles: Vec<String> = groups
         .iter()
-        .map(|group| group.title().to_owned())
+        .map(|group| group.caption().to_owned())
         .collect();
     eprintln!("M5-B wraith result groups: {titles:?}");
     assert!(
@@ -572,7 +572,7 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
         let total: i32 = h.ui()[list]
             .columns()
             .iter()
-            .map(|column| column.get_width())
+            .map(|column| column.width())
             .sum();
         let border = h.ui().theme_metrics().field_border.max(0) * 2;
         assert!(
@@ -817,7 +817,11 @@ fn w4_find_rows_name_records_plain_labels_no_timing_and_screenshots_both_sizes()
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
         h.paint();
         h.press_key(InputKey::Char('f'), command_modifiers());

@@ -980,7 +980,7 @@ fn map_palette_tile_and_spec_grids_use_arrow_keys_and_scroll_selection_into_view
         "End selects the last palette tile"
     );
     assert!(
-        h.ui()[scroll].position().y > 0,
+        h.ui()[scroll].scroll_position().y > 0,
         "moving to the last tile scrolls the palette into view"
     );
     h.press_key(InputKey::Left, Modifiers::NONE);

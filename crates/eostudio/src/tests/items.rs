@@ -182,7 +182,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         general_sections,
         vec!["General", "Requirements", "Equipment"]
     );
-    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 1000));
     h.paint();
     let size_rect = h
         .widget_rect(size_widget)
@@ -191,7 +191,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         size_rect.bottom() <= scroll_rect.bottom() + 200,
         "inventory size widget is reachable: {size_rect:?} in {scroll_rect:?}"
     );
-    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    h.ui()[scroll].set_scroll_position(Point::new(0, 0));
 
     // Wide editors flow scalar fields into two columns, then reflow to one.
     h.send(Msg::Editor(EditorMsg::Resize {
@@ -1535,8 +1535,8 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
             dialog.pieces.clone(),
         )
     };
-    let initial_gender = h.ui()[gender].selection();
-    let initial_hair_row = h.ui()[hair].selection();
+    let initial_gender = h.ui()[gender].selected();
+    let initial_hair_row = h.ui()[hair].selected();
     assert!(
         h.has_focus(gender),
         "dialog opens with keyboard focus on the Gender combo"
@@ -1600,7 +1600,7 @@ fn r6_outfit_dialog_is_real_controls_and_fully_keyboard_operable() {
     assert!(h.has_focus(hair), "Tab reaches Hair");
     choose_combo_with_keyboard(&mut h, hair, 1);
     assert_ne!(
-        h.ui()[hair].selection(),
+        h.ui()[hair].selected(),
         initial_hair_row,
         "hair choice changes"
     );

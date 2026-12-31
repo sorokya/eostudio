@@ -270,7 +270,11 @@ fn fb5_nosim_formulas_layout_screenshots() {
             "project load did not deliver a message"
         );
         let main_form = h.app().form;
-        h.ui().set_form_size(main_form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(main_form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(main_form, __r.x, __r.y, width as i32, height as i32)
+        };
         h.paint();
         h.paint();
         h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
@@ -307,7 +311,10 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             "project load did not deliver a message"
         );
         let form = h.app().form;
-        h.ui().set_form_size(form, width, height);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui().set_form_bounds(form, __r.x, __r.y, width, height)
+        };
         h.paint();
         let doc = DocKey::Formulas;
         h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
@@ -447,9 +454,9 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
             "{label}: plain reset caption"
         );
         assert!(
-            h.ui()[reset_button].hint_text().contains("Hit chance"),
+            h.ui()[reset_button].hint().contains("Hit chance"),
             "{label}: reset tooltip names the selected formula: {}",
-            h.ui()[reset_button].hint_text()
+            h.ui()[reset_button].hint()
         );
         assert!(
             reset_samples_rect.x >= sample_group_rect.x
@@ -459,11 +466,11 @@ fn w8_formula_editor_result_position_reset_and_scrolling_both_sizes() {
         );
         // Long expressions wrap so the whole formula stays readable.
         assert!(
-            h.ui()[expression_edit].word_wrap_on(),
+            h.ui()[expression_edit].is_word_wrap(),
             "{label}: long expressions wrap instead of running off one line"
         );
         assert_eq!(
-            h.ui()[expression_edit].scroll_bars_value(),
+            h.ui()[expression_edit].scroll_bars(),
             bevel::ScrollBars::Vertical,
             "{label}: the expression editor scrolls vertically"
         );
@@ -555,7 +562,10 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
     let mut h = Harness::<App>::new(1100, 760).expect("a GPU adapter");
     assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     let form = h.app().form;
-    h.ui().set_form_size(form, 1100, 760);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1100, 760)
+    };
     let doc = DocKey::Formulas;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     h.paint();
@@ -586,7 +596,7 @@ fn r4_formula_errors_problems_squiggles_wrapping_and_build_refusal() {
         .expect("formulas doc")
         .expression_edit;
     assert!(
-        h.ui()[expr_edit].word_wrap_on(),
+        h.ui()[expr_edit].is_word_wrap(),
         "long formulas wrap instead of running off one line"
     );
     // Variables and functions complete with their meanings, and the clickable
@@ -811,7 +821,10 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
     let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
     assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     let doc = DocKey::Formulas;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     h.paint();
@@ -857,7 +870,7 @@ fn r4_formula_context_scopes_variables_catalog_and_status_meaning() {
         "Maximum HP lists its own inputs first"
     );
     // At 1024 the meaning column fits the full meaning text.
-    let meaning_width = h.ui()[catalog_list].columns()[1].get_width();
+    let meaning_width = h.ui()[catalog_list].columns()[1].width();
     let longest = "Adjusted CON (base, class and equipment).";
     let needed = h.ui().text_size(longest, false).width;
     assert!(

@@ -302,7 +302,7 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
         .iter()
         .position(|&index| selected_compare(&h).rows[index].label == "Name")
         .expect("name row visible");
-    h.ui()[list].select(Some(name_row));
+    h.ui()[list].set_selected(Some(name_row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(name_row))));
     h.paint();
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
@@ -332,7 +332,7 @@ fn r6_compare_records_rows_groups_nested_lists_copy_value_group_and_undo() {
         .iter()
         .position(|&index| selected_compare(&h).rows[index].label == "Minimum damage")
         .expect("stats row visible");
-    h.ui()[list].select(Some(stats_row));
+    h.ui()[list].set_selected(Some(stats_row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(
         stats_row,
     ))));
@@ -454,7 +454,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
                 && selected_compare(&h).rows[index].left == "100 gold"
         })
         .expect("differing buy field visible");
-    h.ui()[list].select(Some(buy_row));
+    h.ui()[list].set_selected(Some(buy_row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(buy_row))));
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
         from: crate::msg::CompareSide::Left,
@@ -517,7 +517,7 @@ fn r6_compare_nested_lists_row_by_row_and_map_properties() {
         .iter()
         .position(|&index| compare.rows[index].label == "Name")
         .expect("map name row visible");
-    h.ui()[map_list].select(Some(name_row));
+    h.ui()[map_list].set_selected(Some(name_row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(name_row))));
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
         from: crate::msg::CompareSide::Left,
@@ -546,7 +546,7 @@ fn r6_compare_from_two_selected_tree_records_and_record_tab_menu() {
     let right_node = h.ui()[tree]
         .find("record:items:steel_sword")
         .expect("right");
-    h.ui()[tree].select_many(vec![left_node, right_node]);
+    h.ui()[tree].set_selected_rows(vec![left_node, right_node]);
     h.paint();
     h.send(Msg::Tree(TreeMsg::ContextAction {
         action: TreeAction::Compare,
@@ -621,7 +621,7 @@ fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
         );
     }
     let list = selected_compare(&h).list;
-    h.ui()[list].select(Some(0));
+    h.ui()[list].set_selected(Some(0));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(0))));
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
         from: crate::msg::CompareSide::Right,
@@ -668,7 +668,7 @@ fn r6_compare_reference_pairing_extra_trade_copies_in_place_one_undo() {
         .iter()
         .position(|&index| selected_compare(&h).rows[index].differs)
         .expect("tail extra row visible");
-    h.ui()[list].select(Some(row));
+    h.ui()[list].set_selected(Some(row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(row))));
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
         from: crate::msg::CompareSide::Right,
@@ -709,7 +709,7 @@ fn r6_compare_group_copy_keeps_name_and_skips_missing_source() {
         .iter()
         .position(|&index| selected_compare(&h).rows[index].label == "Name")
         .expect("Name row");
-    h.ui()[list].select(Some(name_row));
+    h.ui()[list].set_selected(Some(name_row));
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(name_row))));
     h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
         from: crate::msg::CompareSide::Left,
@@ -749,7 +749,7 @@ fn r6_compare_attached_copy_creates_missing_table_in_one_undo() {
                 matches!(&copy.rows[index].copy, crate::compare_doc::CompareCopy::AttachedRow { table: t, .. } if t == table)
             })
             .unwrap_or_else(|| panic!("{table} row visible: {:#?}", copy.rows));
-        h.ui()[list].select(Some(row));
+        h.ui()[list].set_selected(Some(row));
         h.send(Msg::Compare(crate::msg::CompareMsg::Select(Some(row))));
         h.send(Msg::Compare(crate::msg::CompareMsg::Copy {
             from: crate::msg::CompareSide::Left,
@@ -824,7 +824,7 @@ fn r6_compare_only_differences_weight_and_button_labels() {
         format!("{item_off:?}").contains("bold: true"),
         "differing rows are bold when all fields show: {item_off:?}"
     );
-    h.ui()[list].select(None);
+    h.ui()[list].set_selected(None);
     h.send(Msg::Compare(crate::msg::CompareMsg::Select(None)));
     h.paint();
     assert!(!h.ui()[copy_to_right].is_enabled());
@@ -913,7 +913,10 @@ fn r5_compare_only_in_column_fits_the_disambiguated_names_at_1024() {
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     let form = h.app().form;
-    h.ui().set_form_size(form, 1024, 768);
+    {
+        let __r = h.ui().form_rect(form).unwrap_or_default();
+        h.ui().set_form_bounds(form, __r.x, __r.y, 1024, 768)
+    };
     maximize_main_form(&mut h);
     h.paint();
     h.send(Msg::Document(DocumentMsg::Open(compare_key(
@@ -942,7 +945,7 @@ fn r5_compare_only_in_column_fits_the_disambiguated_names_at_1024() {
         "the fixture disambiguates the equal shop names: {status_text:?}"
     );
     let needed = h.ui().text_size(&status_text, false).width + 12;
-    let first_width = h.ui()[list].columns()[0].get_width();
+    let first_width = h.ui()[list].columns()[0].width();
     assert!(
         first_width >= needed,
         "the Difference column takes the width its status text needs at 1024: {first_width} px for {needed} px {status_text:?}"
@@ -963,7 +966,11 @@ fn r6_compare_screenshots_both_sizes() {
             let _ = h.wait_for_message(Duration::from_millis(50));
         }
         let form = h.app().form;
-        h.ui().set_form_size(form, width as i32, height as i32);
+        {
+            let __r = h.ui().form_rect(form).unwrap_or_default();
+            h.ui()
+                .set_form_bounds(form, __r.x, __r.y, width as i32, height as i32)
+        };
         maximize_main_form(&mut h);
         h.paint();
         h.send(Msg::Document(DocumentMsg::Open(compare_key(
@@ -976,7 +983,7 @@ fn r6_compare_screenshots_both_sizes() {
         let compare = selected_compare(&h);
         let list = compare.list;
         if !compare.visible.is_empty() {
-            h.ui()[list].select(Some(0));
+            h.ui()[list].set_selected(Some(0));
         }
         h.paint();
         h.paint();
