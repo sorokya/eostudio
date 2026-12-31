@@ -1656,6 +1656,41 @@ pub(super) fn m46_show_tooltip(
     lines
 }
 
+/// The centre of row `row` in an open combo box's popup list, in desktop coordinates.
+pub(super) fn combo_popup_row_point(
+    h: &mut Harness<App>,
+    combo: bevel::Handle<bevel::ComboBox<Msg>>,
+    row: usize,
+) -> Point {
+    let popup = h.ui().popup_rect(0).expect("combo list popup is open");
+    let count = h.ui()[combo].len();
+    assert!(row < count, "combo has row {row} of {count}");
+    let shown = count.clamp(1, 8) as i32;
+    let row_height = (popup.height - 2) / shown;
+    assert!(row_height > 0, "combo rows have a positive height");
+    let client = h
+        .form_client_rect(h.app().form)
+        .expect("main form client rect");
+    Point::new(
+        client.x + popup.x + popup.width / 2,
+        client.y + popup.y + 1 + row as i32 * row_height + row_height / 2,
+    )
+}
+
+/// Opens `combo` with a real mouse click on its field and checks the list is down.
+pub(super) fn open_combo_with_mouse(
+    h: &mut Harness<App>,
+    combo: bevel::Handle<bevel::ComboBox<Msg>>,
+) {
+    let r = h.widget_rect(combo).expect("combo visible");
+    h.click(Point::new(r.x + r.width / 2, r.y + r.height / 2));
+    h.paint();
+    assert!(
+        h.ui()[combo].is_dropped_down(),
+        "clicking the combo opens its list"
+    );
+}
+
 pub(super) fn g1_import_project(
     label: &str,
 ) -> Option<(Harness<App>, TempDir, TestHooks, std::sync::Arc<Project>)> {

@@ -1466,7 +1466,7 @@ impl ClientGroup {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Npc => "NPC Graphics",
-            Self::Effect => "Spell Effects",
+            Self::Effect => "Effects",
             Self::Weapon => "Weapon Graphics",
             Self::Hat => "Hat Graphics",
             Self::Shield => "Shield Graphics",

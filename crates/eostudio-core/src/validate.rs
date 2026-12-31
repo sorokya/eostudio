@@ -753,7 +753,7 @@ fn validate_client_drawing(
                         path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
                     },
                     format!(
-                        "Spell effect {}: {label} layer is on but gfx024 has no picture {resource}",
+                        "Effect {}: {label} layer is on but gfx024 has no picture {resource}",
                         effect.id
                     ),
                 );
@@ -780,7 +780,7 @@ fn entry_label(entry: &crate::client_tables::WalkEntry) -> String {
     use crate::client_tables::ClientGroup;
     match entry.group {
         ClientGroup::Npc => format!("NPC graphic {}", entry.key),
-        ClientGroup::Effect => format!("Spell effect {}", entry.key),
+        ClientGroup::Effect => format!("Effect {}", entry.key),
         ClientGroup::Weapon => format!("Weapon graphic {}", entry.key),
         ClientGroup::Hat => format!("Hat graphic {}", entry.key),
         ClientGroup::Shield => format!("Shield graphic {}", entry.key),
@@ -819,7 +819,7 @@ pub fn validate_client_drawing_pictures(
                 Location::File {
                     path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
                 },
-                format!("Spell effect {}: frames must be at least 1", effect.id),
+                format!("Effect {}: frames must be at least 1", effect.id),
             );
             continue;
         }
@@ -865,7 +865,7 @@ pub fn validate_client_drawing_pictures(
                         path: crate::client_tables::CLIENT_TABLES_FILE.to_owned(),
                     },
                     format!(
-                        "Spell effect {}: {label} layer picture {resource} does not have {} frames: {reason}",
+                        "Effect {}: {label} layer picture {resource} does not have {} frames: {reason}",
                         effect.id, effect.frames
                     ),
                 );
