@@ -34,7 +34,10 @@ use super::EoservError;
 
 /// Classifies an EOSERV/etheos EO+ quest path (`quests/%05i.eqf`) to its id.
 pub fn classify_eoserv_path(path: &str) -> Option<u32> {
-    let lower = crate::paths::lower_path(path);
+    classify_eoserv_path_lower(&crate::paths::lower_path(path))
+}
+
+pub(crate) fn classify_eoserv_path_lower(lower: &str) -> Option<u32> {
     let rest = lower.strip_prefix("quests/")?;
     if rest.contains('/') {
         return None;
@@ -52,7 +55,10 @@ pub fn classify_eoserv_path(path: &str) -> Option<u32> {
 /// `.` of the file name as a signed id; the project only stores non-negative
 /// ids, so negative names are reported as not imported.
 pub fn classify_deep_path(path: &str) -> Option<u32> {
-    let lower = crate::paths::lower_path(path);
+    classify_deep_path_lower(&crate::paths::lower_path(path))
+}
+
+pub(crate) fn classify_deep_path_lower(lower: &str) -> Option<u32> {
     let rest = lower.strip_prefix("quests/")?;
     if rest.contains('/') {
         return None;

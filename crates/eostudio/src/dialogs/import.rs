@@ -16,9 +16,8 @@ use bevel::{
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::schema::presets;
 use eostudio_formats::import_flow::{
-    DataSetId, DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
-    add_builtin_arenas_row, add_not_imported_row, dataset_exists_in_project, detect_file_with,
-    discover_with,
+    DataSetId, DetectedFile, Detector, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
+    add_builtin_arenas_row, add_not_imported_row, dataset_exists_in_project, discover_with,
 };
 use eostudio_formats::scan;
 
@@ -560,16 +559,7 @@ fn displayed_scanned_relative(file: &scan::ScannedFile) -> String {
 }
 
 pub(crate) fn import_scan_status_text(folder: &str, files: usize) -> String {
-    let noun = if files == 1 { "file" } else { "files" };
-    let digits = files.to_string();
-    let mut count = String::new();
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            count.push(',');
-        }
-        count.push(ch);
-    }
-    format!("Looking through {folder}\u{2026} {count} {noun}")
+    scan::scan_status_text(folder, files)
 }
 
 fn candidate_identity(
@@ -1103,12 +1093,13 @@ impl App {
                     files,
                 }));
             };
+            let recognizer = scan::Recognizer::new(project.as_deref());
             let outcome = scan::scan_import_paths(
                 fs.as_ref(),
                 &path_strings,
                 &options,
                 &cancel_for_task,
-                |relative| scan::recognizes_data(relative, project.as_deref()),
+                |relative| recognizer.recognizes(relative),
                 &mut progress,
             );
             if cancel_for_task.load(Ordering::Relaxed) {
@@ -1122,6 +1113,8 @@ impl App {
             } else if outcome.stop == Some(scan::ImportScanStop::Cancelled) {
                 Err(String::new())
             } else {
+                let detector =
+                    Detector::with_map(project.as_deref(), recognizer.file_map().clone());
                 let mut detected = Vec::new();
                 for input in outcome.files {
                     let relative = displayed_scanned_relative(&input.file);
@@ -1132,7 +1125,7 @@ impl App {
                         bytes: input.bytes,
                         modified: input.file.modified_ms,
                     };
-                    detected.push(detect_file_with(&file, project.as_deref()));
+                    detected.push(detector.detect(&file));
                 }
                 let not_imported = outcome
                     .not_imported
@@ -1208,13 +1201,14 @@ impl App {
                     dialog.detected_files.push(file);
                     added += 1;
                 }
-                let mut added_not_imported = 0usize;
-                for name in done.not_imported {
-                    if !dialog.not_imported.contains(&name) {
-                        dialog.not_imported.push(name);
-                        added_not_imported += 1;
-                    }
-                }
+                let before_not_imported = dialog.not_imported.len();
+                dialog.not_imported.extend(done.not_imported);
+                dialog.not_imported.sort();
+                dialog.not_imported.dedup();
+                let added_not_imported = dialog
+                    .not_imported
+                    .len()
+                    .saturating_sub(before_not_imported);
                 if !done.errors.is_empty() {
                     dialog.add_error = Some(done.errors.join(" "));
                 } else if added == 0 && added_not_imported == 0 && !dialog.added_paths.is_empty() {

@@ -8,6 +8,7 @@
 //! format importers (vanilla, client, eoserv, deep, reoserv).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, content_hash, hash_bytes};
@@ -535,14 +536,22 @@ fn normalized_relative(relative: &str) -> String {
         .to_owned()
 }
 
-fn preset_candidates_for(table: &str, layout: &str, bytes: &[u8]) -> (Vec<String>, Option<String>) {
+fn preset_candidates_for(
+    preset_tables: &BTreeMap<String, BTreeMap<String, Schema>>,
+    table: &str,
+    layout: &str,
+    bytes: &[u8],
+) -> (Vec<String>, Option<String>) {
     let mut matched = Vec::new();
     let mut first_error = None;
     for preset in presets::preset_names() {
-        let Some(schema) = presets::load_table(preset, table) else {
+        let Some(schema) = preset_tables
+            .get(*preset)
+            .and_then(|tables| tables.get(table))
+        else {
             continue;
         };
-        match codec::decode(&schema, layout, bytes) {
+        match codec::decode(schema, layout, bytes) {
             Ok(_) => matched.push((*preset).to_owned()),
             Err(error) => {
                 if first_error.is_none() {
@@ -593,13 +602,13 @@ fn is_digits(text: &str) -> bool {
 /// Pure over bytes: the app reads files and walks folders; this never touches
 /// the filesystem.
 pub fn detect_file(input: &InputFile) -> DetectedFile {
-    detect_file_with(input, None)
+    Detector::new(None).detect(input)
 }
 
 /// Detects one file using an open project's schemas when present, otherwise
 /// the built-in presets.
 pub fn detect_file_with(input: &InputFile, project: Option<&Project>) -> DetectedFile {
-    detect_file_impl(input, project)
+    Detector::new(project).detect(input)
 }
 
 /// Detects one file using an open project's schemas when present.
@@ -607,12 +616,70 @@ pub fn detect_file_in_project(input: &InputFile, project: &Project) -> DetectedF
     detect_file_with(input, Some(project))
 }
 
+/// Reusable file detector. Schema file maps and preset schemas are built once
+/// and shared by every file, so detecting a folder does not reparse the
+/// schemas for each path.
+pub struct Detector<'a> {
+    project: Option<&'a Project>,
+    file_map: FileMap,
+    default_strings: OnceLock<ClientStringSchema>,
+    preset_tables: OnceLock<BTreeMap<String, BTreeMap<String, Schema>>>,
+}
+
+impl<'a> Detector<'a> {
+    pub fn new(project: Option<&'a Project>) -> Self {
+        let file_map = match project {
+            Some(project) => FileMap::for_project(project),
+            None => FileMap::for_preset(presets::DEFAULT_PRESET),
+        };
+        Self::with_map(project, file_map)
+    }
+
+    /// Builds a detector reusing a `FileMap` already built from the same
+    /// project (for example by an import scanner).
+    pub fn with_map(project: Option<&'a Project>, file_map: FileMap) -> Self {
+        Self {
+            project,
+            file_map,
+            default_strings: OnceLock::new(),
+            preset_tables: OnceLock::new(),
+        }
+    }
+
+    pub fn detect(&self, input: &InputFile) -> DetectedFile {
+        detect_file_impl(input, self)
+    }
+
+    fn default_strings(&self) -> &ClientStringSchema {
+        self.default_strings.get_or_init(default_string_schema)
+    }
+
+    fn preset_tables(&self) -> &BTreeMap<String, BTreeMap<String, Schema>> {
+        self.preset_tables.get_or_init(|| {
+            let mut all = BTreeMap::new();
+            for (preset, schemas) in presets::load_all() {
+                let mut tables = BTreeMap::new();
+                for schema in schemas {
+                    tables.insert(schema.table.clone(), schema);
+                }
+                all.insert(preset.to_owned(), tables);
+            }
+            all
+        })
+    }
+
+    fn preset_schema(&self, preset: &str, table: &str) -> Option<&Schema> {
+        self.preset_tables()
+            .get(preset)
+            .and_then(|tables| tables.get(table))
+    }
+}
+
 fn match_project_file(
-    project: &Project,
+    map: &FileMap,
     relative: &str,
     lower_name: &str,
 ) -> Option<eostudio_core::schema::FileMatch> {
-    let map = FileMap::for_project(project);
     let rel = crate::paths::lower_path(relative);
     if let Some(matched) = map.classify(&rel) {
         return Some(matched);
@@ -674,7 +741,8 @@ fn match_built_in_file(
     })
 }
 
-fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFile {
+fn detect_file_impl(input: &InputFile, detector: &Detector<'_>) -> DetectedFile {
+    let project = detector.project;
     let relative = normalized_relative(&input.relative);
     let name = basename(&relative).to_owned();
     let lower = name.to_ascii_lowercase();
@@ -694,7 +762,7 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
     // custom) is recognized. Without a project, the built-in preset files are
     // recognized from `pub/` or the root.
     if let Some(project) = project {
-        if let Some(matched) = match_project_file(project, &relative, &lower) {
+        if let Some(matched) = match_project_file(&detector.file_map, &relative, &lower) {
             let table = matched.table.clone();
             let label = table_label(&table, Some(project));
             let decoded = match project.schema(&table) {
@@ -704,8 +772,12 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 None => Err(format!("the project has no {label} schema")),
             };
             if let Err(error) = decoded {
-                let (preset_matched, _) =
-                    preset_candidates_for(&table, &matched.layout, &input.bytes);
+                let (preset_matched, _) = preset_candidates_for(
+                    detector.preset_tables(),
+                    &table,
+                    &matched.layout,
+                    &input.bytes,
+                );
                 if !preset_matched.is_empty() {
                     return not_recognised(
                         input,
@@ -744,12 +816,15 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
             };
         }
     } else {
-        let map = FileMap::for_preset(presets::DEFAULT_PRESET);
-        if let Some(matched) = match_built_in_file(&map, &lower) {
+        if let Some(matched) = match_built_in_file(&detector.file_map, &lower) {
             let table = matched.table.clone();
             let label = table_label(&table, None);
-            let (preset_matched, error) =
-                preset_candidates_for(&table, &matched.layout, &input.bytes);
+            let (preset_matched, error) = preset_candidates_for(
+                detector.preset_tables(),
+                &table,
+                &matched.layout,
+                &input.bytes,
+            );
             if preset_matched.is_empty() {
                 let kind = if matched.layout == deep::DEEP_LAYOUT {
                     "Deep"
@@ -867,7 +942,8 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 None => {
                     if let Some(result) = standard() {
                         if result.is_ok() {
-                            let label = default_string_schema()
+                            let label = detector
+                                .default_strings()
                                 .table(&string_stem)
                                 .map(|table| table.title.clone())
                                 .filter(|title| !title.is_empty())
@@ -893,7 +969,7 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                     format!("Could not read {} as an EDF text file: {error}", input.path),
                 );
             }
-            let strings = default_string_schema();
+            let strings = detector.default_strings();
             let derived = strings
                 .table(&string_stem)
                 .is_some_and(|table| table.is_derived());
@@ -971,18 +1047,20 @@ fn detect_file_impl(input: &InputFile, project: Option<&Project>) -> DetectedFil
                 None => Err("The maps schema is missing.".to_owned()),
             }
         } else {
-            let Some(schema) = presets::load_table(presets::DEFAULT_PRESET, "maps") else {
+            let Some(schema) = detector.preset_schema(presets::DEFAULT_PRESET, "maps") else {
                 return not_recognised(input, "The maps schema is missing.".to_owned());
             };
-            decode_map(&schema, EMF_LAYOUT, &lower, &input.bytes)
+            decode_map(schema, EMF_LAYOUT, &lower, &input.bytes)
                 .map(|_| ())
                 .map_err(|error| error.to_string())
         };
         if let Err(error) = decoded {
             if project.is_some()
-                && presets::load_table(presets::DEFAULT_PRESET, "maps").is_some_and(|schema| {
-                    decode_map(&schema, EMF_LAYOUT, &lower, &input.bytes).is_ok()
-                })
+                && detector
+                    .preset_schema(presets::DEFAULT_PRESET, "maps")
+                    .is_some_and(|schema| {
+                        decode_map(schema, EMF_LAYOUT, &lower, &input.bytes).is_ok()
+                    })
             {
                 return not_recognised(input, standard_layout_reason("Map"));
             }
@@ -1231,9 +1309,7 @@ pub fn discover_with(files: &[DetectedFile], project: Option<&Project>) -> Disco
                     skipped_reason: None,
                     skipped_names: Vec::new(),
                 });
-            if !row.skipped_names.contains(&relative) {
-                row.skipped_names.push(relative);
-            }
+            row.skipped_names.push(relative);
             continue;
         }
         if file.is_skipped() {
@@ -1443,10 +1519,8 @@ pub fn detect(input: &[InputFile]) -> Discovery {
 
 /// Detects a batch of files using an open project's schemas when present.
 pub fn detect_with(input: &[InputFile], project: Option<&Project>) -> Discovery {
-    let files: Vec<DetectedFile> = input
-        .iter()
-        .map(|file| detect_file_with(file, project))
-        .collect();
+    let detector = Detector::new(project);
+    let files: Vec<DetectedFile> = input.iter().map(|file| detector.detect(file)).collect();
     let mut discovery = discover_with(&files, project);
     add_builtin_arenas_row(&mut discovery, &files);
     discovery

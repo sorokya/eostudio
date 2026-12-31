@@ -193,6 +193,7 @@ pub fn legacy_files() -> Vec<FileEntry> {
                     table: (*table).to_owned(),
                     layout: layout.to_owned(),
                     file: legacy.file.to_owned(),
+                    file_lower: legacy.file.to_ascii_lowercase(),
                     split: legacy.split,
                     builds: legacy.builds.to_vec(),
                 });
@@ -467,6 +468,8 @@ pub struct FileEntry {
     pub table: String,
     pub layout: String,
     pub file: String,
+    /// `file` with `/` separators in ASCII lower case, for path matching.
+    file_lower: String,
     pub split: Option<u32>,
     pub builds: Vec<BuildKind>,
 }
@@ -481,14 +484,20 @@ impl FileEntry {
     /// split parts, returning the 1-based part number.
     pub fn matches_path(&self, path: &str) -> Option<u32> {
         let lower = path.replace('\\', "/").to_ascii_lowercase();
-        let base = self.file.replace('\\', "/").to_ascii_lowercase();
+        self.matches_path_lower(&lower)
+    }
+
+    /// Like [`Self::matches_path`] for a path already using `/` separators and
+    /// ASCII lower case.
+    pub fn matches_path_lower(&self, lower: &str) -> Option<u32> {
+        let base = self.file_lower.as_str();
         if self.split.is_none() {
             return (lower == base).then_some(1);
         }
         if lower == base {
             return Some(1);
         }
-        if let Some((prefix, _width, _number, ext)) = split_file_base(&base) {
+        if let Some((prefix, _width, _number, ext)) = split_file_base(base) {
             let rest = lower.strip_prefix(&prefix)?;
             let digits = rest.strip_suffix(&ext)?;
             if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -501,7 +510,7 @@ impl FileEntry {
         // digits before the extension.
         let (stem, ext) = match base.rsplit_once('.') {
             Some((stem, ext)) => (stem, format!(".{ext}")),
-            None => (base.as_str(), String::new()),
+            None => (base, String::new()),
         };
         let rest = lower.strip_prefix(stem)?.strip_suffix(&ext)?;
         if rest.len() == 3 && rest.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -564,27 +573,30 @@ impl FileMap {
 
     /// Classifies `path` to the table and layout that own it (any build).
     pub fn classify(&self, path: &str) -> Option<FileMatch> {
-        for entry in &self.entries {
-            if let Some(part) = entry.matches_path(path) {
-                return Some(FileMatch {
-                    table: entry.table.clone(),
-                    layout: entry.layout.clone(),
-                    part,
-                    path: entry.part_path(part),
-                    entry: entry.clone(),
-                });
-            }
-        }
-        None
+        let lower = path.replace('\\', "/").to_ascii_lowercase();
+        self.entries.iter().find_map(|entry| {
+            entry.matches_path_lower(&lower).map(|part| FileMatch {
+                table: entry.table.clone(),
+                layout: entry.layout.clone(),
+                part,
+                path: entry.part_path(part),
+                entry: entry.clone(),
+            })
+        })
     }
 
     /// Classifies `path` among entries that belong to `build`.
     pub fn classify_for_build(&self, path: &str, build: BuildKind) -> Option<FileMatch> {
+        let lower = path.replace('\\', "/").to_ascii_lowercase();
+        self.classify_lower_for_build(&lower, build)
+    }
+
+    fn classify_lower_for_build(&self, lower: &str, build: BuildKind) -> Option<FileMatch> {
         self.entries
             .iter()
             .filter(|entry| entry.builds.contains(&build))
             .find_map(|entry| {
-                entry.matches_path(path).map(|part| FileMatch {
+                entry.matches_path_lower(lower).map(|part| FileMatch {
                     table: entry.table.clone(),
                     layout: entry.layout.clone(),
                     part,
@@ -597,12 +609,12 @@ impl FileMap {
     /// Like [`Self::classify_for_build`], also accepting a bare root file
     /// name for a `pub/...` entry (the CLI's documented root-or-pub rule).
     pub fn classify_for_build_or_root(&self, path: &str, build: BuildKind) -> Option<FileMatch> {
-        if let Some(matched) = self.classify_for_build(path, build) {
+        let lower = path.replace('\\', "/").to_ascii_lowercase();
+        if let Some(matched) = self.classify_lower_for_build(&lower, build) {
             return Some(matched);
         }
-        let normalized = path.replace('\\', "/");
-        if !normalized.contains('/') {
-            return self.classify_for_build(&format!("pub/{normalized}"), build);
+        if !lower.contains('/') {
+            return self.classify_lower_for_build(&format!("pub/{lower}"), build);
         }
         None
     }
@@ -666,10 +678,12 @@ pub fn file_entry_for_layout(
     let split = layout
         .split
         .or_else(|| legacy_file(&schema.table, layout_name).and_then(|legacy| legacy.split));
+    let file_lower = file.replace('\\', "/").to_ascii_lowercase();
     Some(FileEntry {
         table: schema.table.clone(),
         layout: layout_name.to_owned(),
         file,
+        file_lower,
         split,
         builds: resolved_builds(schema, layout_name, layout),
     })

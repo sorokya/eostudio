@@ -110,7 +110,8 @@ error or skipped row with the reason.
 The Import dialog searches folders in the background, so it stays usable while it works and Cancel
 stops the search without adding part of its result. A folder with more than 200,000 entries stops
 with "This folder holds too many files. Choose the server or client folder itself."; the command
-line stops with the same message.
+line stops with the same message. When a command line folder takes longer than about two seconds
+to search, it prints one "Looking through <folder>… <count> files" line on stderr.
 
 ## After the import
 
