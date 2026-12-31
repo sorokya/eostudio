@@ -2,7 +2,7 @@
 
 The section of a version is copied onto its release page.
 
-## 0.2.0 - unreleased
+## 0.2.0 - 2026-12-30
 
 You can now change everything about your server's data in the schema editor, including map layers and completely new kinds of records. Arenas have a page of their own. This version also fixes a security problem and two bugs that could damage or block a project, so please update.
 
