@@ -20,6 +20,7 @@ dist = true
 
 [dependencies]
 anyhow.workspace = true
+bevel-fonts = { workspace = true, features = ["arial-metric", "ui-sans"] }
 eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf" }
 eostudio-formats = { path = "../eostudio-formats" }

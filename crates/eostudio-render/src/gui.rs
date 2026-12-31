@@ -1939,7 +1939,7 @@ mod tests {
     use eostudio_core::gui::{DrawFill, DrawItem, DrawKind, DrawText};
 
     const SANS: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
-    const ARIAL: &[u8] = include_bytes!("../../../../bevel/assets/fonts/bevel-arial-metric.bvf");
+    const ARIAL: &[u8] = bevel_fonts::ARIAL_METRIC;
 
     #[test]
     fn paints_sprite_fill_text_and_alpha_with_client_rules() {
