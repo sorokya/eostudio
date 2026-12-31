@@ -12,8 +12,6 @@
 //! `eostudio_core::drops::effective_drop_rates` so the odds are preserved,
 //! and every changed drop gets its own loss entry.
 
-use std::collections::BTreeMap;
-
 use eostudio_core::drops::effective_drop_rates;
 use eostudio_core::keys::KeyAllocator;
 use eostudio_core::project::Project;
@@ -152,32 +150,6 @@ fn converted_rates(rows: &[RawDrop]) -> Vec<i64> {
     .into_iter()
     .map(i64::from)
     .collect()
-}
-
-fn format_row(row: &RawDrop, rate: i64) -> String {
-    format!(
-        "{},{},{},{}",
-        row.item,
-        row.min,
-        row.max,
-        rate_to_percent_string(rate)
-    )
-}
-
-fn baseline_entries(parsed: &ParsedDrops) -> BTreeMap<String, String> {
-    let mut baseline = BTreeMap::new();
-    for record in &parsed.records {
-        let rates = converted_rates(&record.rows);
-        let value = record
-            .rows
-            .iter()
-            .zip(rates.iter())
-            .map(|(row, rate)| format_row(row, *rate))
-            .collect::<Vec<_>>()
-            .join(",");
-        baseline.insert(record.npc.to_string(), value);
-    }
-    baseline
 }
 
 fn find_drop_list_field(schema: &Schema) -> Option<&Field> {
@@ -411,10 +383,6 @@ pub(crate) fn import(
     Ok(())
 }
 
-fn managed_key(key: &str) -> bool {
-    key.parse::<i64>().is_ok()
-}
-
 fn export_int(
     field: &Field,
     record: &Record,
@@ -489,7 +457,6 @@ fn drop_owner_id(
 
 fn desired_entries(
     project: &Project,
-    baseline: Option<&BTreeMap<String, String>>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Vec<(String, String)> {
@@ -672,34 +639,34 @@ fn desired_entries(
                 rate_to_percent_string(*eff)
             ));
         }
-        if !parts.is_empty() || baseline.is_some_and(|baseline| baseline.contains_key(&label)) {
+        if !parts.is_empty() {
             desired.push((label, parts.join(",")));
         }
     }
     desired
 }
 
-/// Exports the project's drops as `drops.ini`, preserving a source template
-/// when one exists.
+/// Exports the project's drops as `drops.ini`, written freshly in canonical
+/// order.
 pub(crate) fn export(
     project: &Project,
-    template: Option<&IniDocument>,
     ids: &ExportIds,
     losses: &mut LossReport,
 ) -> Result<Vec<u8>, EoservError> {
-    if let Some(doc) = template {
-        let parsed = parse(doc)?;
-        let baseline = baseline_entries(&parsed);
-        let driver = desired_entries(project, Some(&baseline), ids, losses);
-        Ok(doc.render_updates(&driver, &baseline, &managed_key)?)
-    } else {
-        let driver = desired_entries(project, None, ids, losses);
-        Ok(IniDocument::render_new(
-            &[
-                "NPC drop information (EOSERV / etheos format).",
-                "Format: id = item,min,max,percent",
-            ],
-            &driver,
-        ))
-    }
+    let driver = desired_entries(project, ids, losses);
+    let group_name = |prefix: &str| {
+        prefix
+            .parse::<u32>()
+            .ok()
+            .and_then(|id| super::record_name_by_id(project, "npcs", id))
+    };
+    IniDocument::render_new(
+        &[
+            "NPC drop information (EOSERV / etheos format).",
+            "Format: id = item,min,max,percent groups of four.",
+        ],
+        &driver,
+        &group_name,
+    )
+    .map_err(EoservError::from)
 }

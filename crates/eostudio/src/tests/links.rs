@@ -687,6 +687,7 @@ fn r3_links_import_summary_screenshots_both_sizes() {
             crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![server.clone()]),
         ));
         h.paint();
+        wait_for_import_scan(&mut h);
         h.click_widget(ok);
         let deadline = Instant::now() + Duration::from_secs(120);
         while !(h
@@ -777,6 +778,7 @@ fn r6_import_report_plain_words_screenshots_both_sizes() {
             ]),
         ));
         h.paint();
+        wait_for_import_scan(&mut h);
         h.click_widget(ok);
         let deadline = Instant::now() + Duration::from_secs(120);
         while !(h
@@ -1357,6 +1359,7 @@ fn r7_link_question_not_asked_after_import_into_open_project() {
         server.join("pub/dat001.eif"),
     ])));
     h.paint();
+    wait_for_import_scan(&mut h);
     let row = h
         .app()
         .import_dialog
@@ -1441,6 +1444,7 @@ fn r7_link_question_not_asked_after_new_project_with_import() {
     )));
     h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![server])));
     h.paint();
+    wait_for_import_scan(&mut h);
     h.click_widget(ok);
     let deadline = Instant::now() + Duration::from_secs(180);
     while !(h

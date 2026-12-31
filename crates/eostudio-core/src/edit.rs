@@ -2072,8 +2072,7 @@ fn drop_stale_layers_after_bitmap(
 }
 
 /// Splits a project-root-relative client file path into its in-store key.
-/// Only canonical `client/*` files are editable; `passthrough/*` files are
-/// kept verbatim and are not edited in the studio.
+/// Only canonical `client/*` files are editable.
 fn client_file_relative(path: &str) -> Option<&str> {
     let relative = path.strip_prefix("client/")?;
     (!relative.is_empty()).then_some(relative)

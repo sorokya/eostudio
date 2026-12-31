@@ -1380,6 +1380,7 @@ fn save_continuation_import_runs_after_conflict_resolution_and_cancel_drops_it()
         server.join("pub/dat001.eif"),
     ])));
     h.paint();
+    wait_for_import_scan(&mut h);
     let row_index = h
         .app()
         .import_dialog

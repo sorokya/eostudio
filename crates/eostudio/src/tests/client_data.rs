@@ -1018,30 +1018,19 @@ fn m6_a_command_labels_for_client_files() {
 }
 
 #[test]
-fn m6_a2_passthrough_files_are_not_shown_or_openable() {
+fn m6_a2_unknown_client_files_are_not_stored() {
     let Some((mut h, _temp, _hooks, project)) = load_fixture("m6-a2-passthrough") else {
-        eprintln!(
-            "skipping m6_a2_passthrough_files_are_not_shown_or_openable: test data is missing"
-        );
+        eprintln!("skipping m6_a2_unknown_client_files_are_not_stored: test data is missing");
         return;
     };
-    let passthrough_key = project
-        .passthrough
-        .keys()
-        .find(|key| key.starts_with("client/"))
-        .cloned()
-        .expect("client import keeps unmodeled files under passthrough/client/");
+    assert!(
+        project.legacy_passthrough.is_empty(),
+        "client import stores only files EO Studio edits"
+    );
     let tree = h.app().project_tree;
     assert!(
         h.ui()[tree].find("table:clientfiles").is_none(),
         "there is no Client Files tree section"
-    );
-    let doc = DocKey::Text(format!("passthrough/{passthrough_key}"));
-    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    h.paint();
-    assert!(
-        !h.app().documents.iter().any(|document| document.key == doc),
-        "passthrough documents do not open"
     );
 }
 

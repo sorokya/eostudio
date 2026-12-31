@@ -27,9 +27,7 @@
 //! `crate::eoserv::pubs` instead of duplicating a pub codec.
 //!
 //! Source files are in memory only; nothing is written to the source folder.
-//! Unknown Deep files are kept verbatim under the project's passthrough tree
-//! at `deep/<relative path>` and written back unchanged, so a Deep data
-//! folder round-trips byte for byte.
+//! Unknown Deep files are reported as not imported instead of being copied.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,8 +70,6 @@ pub struct DeepImportReport {
     /// Record counts per schema table.
     pub counts: BTreeMap<String, usize>,
     pub warnings: Vec<String>,
-    /// Original paths kept under `passthrough/deep/` (unknown files).
-    pub passthrough: Vec<String>,
     pub losses: LossReport,
     pub conflicts: crate::ConflictCounts,
     /// References that still point at no record after the linking pass.
@@ -245,7 +241,7 @@ fn bodies_hash(schema: &Schema, layout: &str, records: &[Record]) -> Result<Stri
 /// Client pub files (`pub/dat001.eif`, ...) are imported first through the
 /// EOSERV single-file pub path so item/NPC/spell/class ids resolve. The five
 /// `serv_*.epf` files are then decoded with the project schema's `deep`
-/// layout; unknown files are stored verbatim under `passthrough/deep/`.
+/// layout; unknown files are reported as not imported.
 pub fn import(files: &[DeepFile], project: &mut Project) -> Result<DeepImportReport, DeepError> {
     import_with_policy(files, project, ConflictPolicy::Skip)
 }
@@ -283,7 +279,6 @@ pub(crate) fn import_with_policy_mode(
     let mut map_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut quest_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut server_files: Vec<(DeepFile, FileMatch)> = Vec::new();
-    let mut passthrough: Vec<DeepFile> = Vec::new();
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
     let mut seen_data: BTreeMap<String, String> = BTreeMap::new();
     let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), DeepError> {
@@ -335,8 +330,6 @@ pub(crate) fn import_with_policy_mode(
         } else if let Some(id) = quests::classify_path(&original) {
             claim(&mut seen_paths, &original)?;
             quest_files.push((original, id, file.bytes.clone()));
-        } else {
-            passthrough.push(file.clone());
         }
     }
 
@@ -378,18 +371,6 @@ pub(crate) fn import_with_policy_mode(
 
     let quest_count = quests::import(&quest_files, project, policy, &mut report.conflicts)?;
     report.counts.insert("quests".to_owned(), quest_count);
-
-    for file in passthrough {
-        let relative = format!("deep/{}", file.path);
-        if !report
-            .conflicts
-            .decide(project.passthrough.contains_key(&relative), policy)
-        {
-            continue;
-        }
-        report.passthrough.push(file.path.clone());
-        project.insert_passthrough(relative, file.bytes);
-    }
 
     project.mark_manifest_dirty();
     project.mark_lock_dirty();
@@ -854,7 +835,7 @@ fn owner_label(schema: &Schema, record: &Record, fallback: &str) -> String {
 }
 
 /// Exports the project as Deep server pub files plus the client single-file
-/// pubs and any unknown passthrough files.
+/// pubs.
 pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
     crate::eoserv::assign_export_ids(project, BuildKind::Deep).map_err(map_eoserv_error)?;
     let mut losses = LossReport::new("export", "project", "deep");
@@ -1180,25 +1161,6 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
     }
     for (path, bytes) in quests::export(project, &mut losses)? {
         out.push(DeepFile { path, bytes });
-    }
-
-    // Unknown files kept verbatim under passthrough/deep/.
-    for (relative, bytes) in &project.passthrough {
-        let Some(rest) = relative.strip_prefix("deep/") else {
-            continue;
-        };
-        if export_map
-            .classify_for_build(rest, BuildKind::Deep)
-            .is_some()
-            || maps::classify_path(rest).is_some()
-            || quests::classify_path(rest).is_some()
-        {
-            continue;
-        }
-        out.push(DeepFile {
-            path: rest.to_owned(),
-            bytes: bytes.clone(),
-        });
     }
 
     out.sort_by(|left, right| left.path.cmp(&right.path));

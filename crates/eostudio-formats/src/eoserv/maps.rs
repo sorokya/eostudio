@@ -15,9 +15,8 @@
 //!
 //! Both formats use the same EMF layout, so there are no format-specific
 //! map fields to drop. Non-numeric map files (for example etheos data's
-//! `00005c.emf` variants, which neither server loader opens by id) stay in
-//! the passthrough tree verbatim so an EOSERV/Deep data folder still
-//! round-trips byte for byte.
+//! `00005c.emf` variants, which neither server loader opens by id) are
+//! reported as not imported.
 
 use std::collections::BTreeMap;
 

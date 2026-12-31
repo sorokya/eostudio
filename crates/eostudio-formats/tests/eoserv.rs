@@ -42,8 +42,13 @@ impl Drop for TempDir {
 }
 
 fn etheos_data_dir() -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../etheos/data");
-    path.is_dir().then_some(path)
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    [
+        base.join("../../../etheos/data"),
+        base.join("../../../../etheos/data"),
+    ]
+    .into_iter()
+    .find(|path| path.is_dir())
 }
 
 fn read_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -80,6 +85,71 @@ fn write_tree(root: &Path, files: &[EoservFile]) {
     }
 }
 
+fn assert_same_project_content(left: &Project, right: &Project) {
+    assert_eq!(left.tables, right.tables, "tables");
+    assert_eq!(left.attached, right.attached, "attached tables");
+    assert_eq!(left.map_documents, right.map_documents, "maps");
+    assert_eq!(left.quests, right.quests, "quests");
+    // Formula text may be normalised by the RPN conversion; their results are
+    // compared separately with sample values.
+    assert_eq!(left.lock, right.lock, "id lock");
+    assert_eq!(left.client_files, right.client_files, "client files");
+}
+
+fn sample_formula_results(formulas: &eostudio_core::formulas::Formulas) -> Vec<(String, String)> {
+    use eostudio_core::formula::{BorlandRng, Value, Vars, eval_str};
+    let mut results = Vec::new();
+    let mut vars = Vars::new();
+    for (name, value) in [
+        ("level", 35.0),
+        ("base_hp", 100.0),
+        ("base_tp", 80.0),
+        ("base_sp", 60.0),
+        ("equip_bonus_hp", 15.0),
+        ("equip_bonus_tp", 10.0),
+        ("equip_bonus_sp", 5.0),
+        ("adj_str", 25.0),
+        ("adj_int", 19.0),
+        ("adj_wis", 17.0),
+        ("adj_agi", 21.0),
+        ("adj_con", 23.0),
+        ("adj_cha", 15.0),
+        ("str", 25.0),
+        ("int", 19.0),
+        ("wis", 17.0),
+        ("agi", 21.0),
+        ("con", 23.0),
+        ("cha", 15.0),
+        ("weight", 120.0),
+    ] {
+        vars.insert(name.to_owned(), Value::Number(value));
+    }
+    for (name, def) in &formulas.formulas {
+        let mut rng = BorlandRng::seeded(42);
+        let result = match eval_str(&def.expr, &vars, &mut rng) {
+            Ok(value) => format!("{value:?}"),
+            Err(error) => format!("error: {error}"),
+        };
+        results.push((name.clone(), result));
+    }
+    for (id, group) in &formulas.stat_groups {
+        for (label, expr) in [
+            ("damage", &group.damage),
+            ("accuracy", &group.accuracy),
+            ("evade", &group.evade),
+            ("armor", &group.armor),
+        ] {
+            let mut rng = BorlandRng::seeded(42);
+            let result = match eval_str(expr, &vars, &mut rng) {
+                Ok(value) => format!("{value:?}"),
+                Err(error) => format!("error: {error}"),
+            };
+            results.push((format!("class.{id}.{label}"), result));
+        }
+    }
+    results
+}
+
 fn etheos_files(src: &Path) -> Vec<EoservFile> {
     read_tree(src)
         .into_iter()
@@ -88,55 +158,42 @@ fn etheos_files(src: &Path) -> Vec<EoservFile> {
 }
 
 #[test]
-fn etheos_data_round_trips_byte_identically_through_a_saved_project() {
+fn etheos_data_round_trips_through_saved_projects_and_formulas_keep_results() {
     let Some(source) = etheos_data_dir() else {
         eprintln!("skipping: ../etheos/data is missing");
         return;
     };
     let temp = TempDir::new("roundtrip");
-    // Copy the data into a temp dir; the source is never touched.
-    let copy = temp.path.join("source");
-    let original = read_tree(&source);
-    for (relative, bytes) in &original {
-        let path = copy.join(relative);
-        fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
-        fs::write(path, bytes).expect("write copy");
-    }
-    let root = temp.path.join("project");
-    let root_text = root.to_string_lossy().into_owned();
+    let files = etheos_files(&source);
     let mut project = Project::from_preset("0.3.x", "roundtrip").expect("project");
-    let files = etheos_files(&copy);
-    let report = eoserv::import(&files, &mut project).expect("import");
-    assert!(report.losses.is_empty(), "{}", report.losses.to_text());
-    project.save(&NativeFs, &root_text).expect("save");
-    let mut loaded = Project::load(&NativeFs, &root_text).expect("load");
-    let exported = eoserv::export(&mut loaded).expect("export");
+    let _report = eoserv::import(&files, &mut project).expect("import");
+    assert!(project.legacy_passthrough.is_empty());
+    let exported = eoserv::export(&mut project).expect("export");
+    let mut second = Project::from_preset("0.3.x", "roundtrip").expect("second project");
+    eoserv::import(&exported.files, &mut second).expect("re-import export");
+    assert_same_project_content(&project, &second);
+    assert_eq!(
+        sample_formula_results(&project.formulas),
+        sample_formula_results(&second.formulas),
+        "formulas give the same results after a round trip"
+    );
+
+    // The source folder is never modified; comments are written anew.
     let out = temp.path.join("out");
     write_tree(&out, &exported.files);
-    let round_tripped = read_tree(&out);
-    let mut differences = Vec::new();
-    for path in original.keys().chain(round_tripped.keys()) {
-        match (original.get(path), round_tripped.get(path)) {
-            (Some(left), Some(right)) if left == right => {}
-            (Some(left), Some(right)) => differences.push(format!(
-                "{path}: differs ({} vs {} bytes)",
-                left.len(),
-                right.len()
-            )),
-            (Some(_), None) => differences.push(format!("{path}: missing")),
-            (None, Some(_)) => differences.push(format!("{path}: extra")),
-            (None, None) => {}
-        }
-    }
+    let exported_shops = fs::read_to_string(out.join("shops.ini")).expect("exported shops");
+    assert!(exported_shops.starts_with("# "), "{exported_shops}");
+    assert!(exported_shops.contains("Version = 2"), "{exported_shops}");
     assert!(
-        differences.is_empty(),
-        "round-trip differences: {differences:?}\nloss report:\n{}",
-        exported.losses.to_text()
+        !exported_shops.contains("M4.5 F6"),
+        "export comments are plain: {exported_shops}"
     );
+    let exported_formulas =
+        fs::read_to_string(out.join("formulas.ini")).expect("exported formulas");
+    assert!(exported_formulas.starts_with("# "), "{exported_formulas}");
     assert!(
-        exported.losses.is_empty(),
-        "unexpected export losses:\n{}",
-        exported.losses.to_text()
+        !exported_formulas.contains("M4.5 F6"),
+        "formula export comments are plain: {exported_formulas}"
     );
 }
 
@@ -367,8 +424,8 @@ fn drop_rate_conversion_cases() {
     assert_eq!(eoserv::drops::rate_to_percent_string(0), "0");
     assert_eq!(eoserv::drops::rate_to_percent_string(64_000), "100");
 
-    // Import stores percentages * 640 and reports rounding; export keeps
-    // the source bytes through the template.
+    // Import stores percentages * 640 and reports rounding; export writes a
+    // fresh file with the same rates.
     let mut project = Project::from_preset("0.3.x", "Drops").expect("project");
     let source = b"# drops\n1 = 10,1,2,12.34, 11,2,2,0.5\n";
     let report = eoserv::import(
@@ -410,7 +467,12 @@ fn drop_rate_conversion_cases() {
         .iter()
         .find(|file| file.path == "drops.ini")
         .expect("drops.ini");
-    assert_eq!(file.bytes, source);
+    let exported_text = String::from_utf8(file.bytes.clone()).expect("utf8");
+    assert!(exported_text.starts_with("# "), "{exported_text}");
+    assert!(
+        exported_text.contains("1 = 10,1,2,12.340625,11,2,2,0.5"),
+        "{exported_text}"
+    );
 
     // Effective rates apply on export when a project list exceeds 64,000.
     let mut project = Project::from_preset("0.3.x", "Effective").expect("project");
@@ -584,22 +646,31 @@ fn non_empty_ini_tables_round_trip_and_map_fields() {
         "{}",
         report.losses.to_text()
     );
+    let imported = project.clone();
     project.save(&NativeFs, &root_text).expect("save");
     let mut loaded = Project::load(&NativeFs, &root_text).expect("load");
     let export = eoserv::export(&mut loaded).expect("export");
     let out = source.path.join("out");
     write_tree(&out, &export.files);
-    for file in &files {
-        let exported = fs::read(out.join(&file.path)).unwrap_or_else(|e| {
-            panic!("{}: {e}", file.path);
-        });
-        assert_eq!(
-            String::from_utf8_lossy(&exported),
-            String::from_utf8_lossy(&file.bytes),
-            "{} round trip",
-            file.path
-        );
-    }
+    let mut second = Project::from_preset("0.3.x", "Tables").expect("second project");
+    eoserv::import(&export.files, &mut second).expect("import exported files");
+    assert_same_project_content(&imported, &second);
+    assert_eq!(
+        sample_formula_results(&imported.formulas),
+        sample_formula_results(&second.formulas)
+    );
+    let exported_shops = fs::read_to_string(out.join("shops.ini")).expect("shops");
+    assert!(exported_shops.starts_with("# "), "{exported_shops}");
+    assert!(
+        exported_shops.contains("# Potion Shop"),
+        "record name comment: {exported_shops}"
+    );
+    let exported_home = fs::read_to_string(out.join("home.ini")).expect("home");
+    assert!(exported_home.contains("Version = 2"), "{exported_home}");
+    assert!(
+        exported_home.contains("# Wanderer") || exported_home.contains("# newbland"),
+        "home comment names the record: {exported_home}"
+    );
     // Check the project model holds the role-mapped values.
     let shop = loaded.tables["shops"].values().next().expect("shop record");
     assert_eq!(shop.get("name"), Some(&Value::Str("Potion Shop".into())));

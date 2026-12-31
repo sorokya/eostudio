@@ -393,7 +393,7 @@ pub fn parse_eoserv_ini(text: &str) -> Vec<(String, String)> {
 /// loss entry instead of being silently omitted or changed.
 pub fn formulas_to_eoserv_ini(formulas: &Formulas) -> EoservIniExport {
     let mut text = String::new();
-    text.push_str("# Generated from formulas.toml by EO Studio (M4.5 F6).\n");
+    text.push_str("# Formulas used by EOSERV / etheos, written by EO Studio as RPN tokens.\n");
     text.push_str("# EOSERV evaluates RPN with reversed operand order (`a b op` = `b op a`).\n");
     let mut losses = Vec::new();
 

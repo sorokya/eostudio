@@ -3,9 +3,9 @@
 //! Handles the 0.0.28 client layout: `gfx/*.egf` graphics libraries stored as
 //! one PNG per resource id (with a format-only `_meta.toml`), `data/datNNN.edf`
 //! string tables stored as TOML, `help/*.ehf` pages stored as UTF-8 LF text
-//! plus `help/_meta.toml`, client pubs exported through the Vanilla pub code
-//! path, and everything else under `passthrough/client/`. `config/setup.ini`
-//! is per-user client configuration and is skipped.
+//! plus `help/_meta.toml` and client pubs exported through the Vanilla pub
+//! code path. Files the reader does not understand are not imported.
+//! `config/setup.ini` is per-user client configuration and is skipped.
 //!
 //! Format references: `edf.rs`, `ehf.rs`, `docs/file-formats.md`.
 
@@ -127,8 +127,6 @@ pub struct ClientSkippedFile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClientImportReport {
     pub counts: BTreeMap<String, usize>,
-    /// Original client relative paths stored under `passthrough/client/`.
-    pub passthrough: Vec<String>,
     /// Client files deliberately not stored in the project.
     pub skipped: Vec<ClientSkippedFile>,
     pub gfx: Vec<GfxImportSummary>,
@@ -346,7 +344,6 @@ struct ParsedClientFiles {
     edfs: Vec<(String, String, Vec<u8>)>,
     ehfs: Vec<(String, String, Vec<u8>)>,
     skipped: Vec<ClientSkippedFile>,
-    passthrough: Vec<(String, Vec<u8>)>,
 }
 
 const SETUP_INI_SKIP_REASON: &str = "per-user client configuration, not tracked";
@@ -418,7 +415,6 @@ fn parse_client_files(
         edfs: Vec::new(),
         ehfs: Vec::new(),
         skipped: Vec::new(),
-        passthrough: Vec::new(),
     };
     let mut seen_paths: BTreeMap<String, String> = BTreeMap::new();
     let claim = |seen: &mut BTreeMap<String, String>, original: &str| -> Result<(), ClientError> {
@@ -444,8 +440,6 @@ fn parse_client_files(
             if let Some(stem) = name.strip_suffix(".egf") {
                 claim(&mut seen_paths, &path)?;
                 parsed.gfx.push((stem.to_owned(), path, bytes.to_vec()));
-            } else {
-                parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if let Some(rest) = lower.strip_prefix("data/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
@@ -455,8 +449,6 @@ fn parse_client_files(
             {
                 claim(&mut seen_paths, &path)?;
                 parsed.edfs.push((stem.to_owned(), path, bytes.to_vec()));
-            } else {
-                parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if let Some(rest) = lower.strip_prefix("help/") {
             let name = rest.rsplit('/').next().unwrap_or(rest);
@@ -465,8 +457,6 @@ fn parse_client_files(
                 let original_name = path.rsplit('/').next().unwrap_or(&path);
                 let stem = original_name[..original_name.len() - 4].to_owned();
                 parsed.ehfs.push((stem, path, bytes.to_vec()));
-            } else {
-                parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if lower == "config/setup.ini" {
             claim(&mut seen_paths, &path)?;
@@ -474,8 +464,6 @@ fn parse_client_files(
                 path,
                 reason: SETUP_INI_SKIP_REASON.to_owned(),
             });
-        } else {
-            parsed.passthrough.push((path, bytes.to_vec()));
         }
     }
     Ok(parsed)
@@ -909,21 +897,6 @@ pub(crate) fn import_with_policy_mode(
         .counts
         .insert("gfx_bitmaps".to_owned(), total_bitmaps);
 
-    // 5. Everything else is kept verbatim under passthrough/client/.
-    let mut passthrough_count = 0usize;
-    for (path, bytes) in parsed.passthrough {
-        let relative = format!("client/{path}");
-        let exists = project.passthrough.contains_key(&relative);
-        if !report.conflicts.decide(exists, policy) {
-            continue;
-        }
-        report.passthrough.push(path.clone());
-        project.insert_passthrough(relative, bytes);
-        passthrough_count += 1;
-    }
-    report
-        .counts
-        .insert("passthrough".to_owned(), passthrough_count);
     report.skipped = parsed.skipped;
     if link {
         let final_link = eostudio_core::link::link_project(project);
@@ -1130,19 +1103,6 @@ pub fn export_with_losses(
             path: format!("gfx/{file}.egf"),
             bytes,
         });
-    }
-
-    // 5. Passthrough client files. `config/setup.ini` is per-user configuration
-    // and is never written, even if an older project still has it.
-    for (path, bytes) in &project.passthrough {
-        if let Some(relative) = path.strip_prefix("client/")
-            && relative != "config/setup.ini"
-        {
-            out.push(ClientFile {
-                path: relative.to_owned(),
-                bytes: bytes.clone(),
-            });
-        }
     }
 
     out.sort_by(|left, right| left.path.cmp(&right.path));

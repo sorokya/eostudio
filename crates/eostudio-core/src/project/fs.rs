@@ -19,6 +19,16 @@ pub struct DirEntry {
     pub is_link: bool,
 }
 
+/// Metadata for one file or folder, used by import folder scanning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileMetadata {
+    pub is_file: bool,
+    pub is_dir: bool,
+    pub len: u64,
+    /// Modification time in milliseconds since the Unix epoch, when known.
+    pub modified_ms: Option<u64>,
+}
+
 /// Where a symbolic link or Windows junction points relative to a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkStatus {
@@ -102,6 +112,12 @@ pub trait Fs: Send + Sync {
     }
     fn create_dir_all(&self, path: &str) -> Result<(), FsError>;
     fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError>;
+    /// Metadata for `path` without reading a file's contents. The default
+    /// reports that metadata is unavailable; real and in-memory filesystems
+    /// implement it.
+    fn file_metadata(&self, path: &str) -> Result<FileMetadata, FsError> {
+        Err(FsError::other(path, "file metadata is not available"))
+    }
     fn exists(&self, path: &str) -> Result<bool, FsError>;
     fn remove_file(&self, path: &str) -> Result<(), FsError>;
     /// Removes a temporary save file only when it is old enough that no live
@@ -375,6 +391,28 @@ impl Fs for MemoryFs {
         let key = normalize(path);
         let state = self.lock();
         Ok(state.files.contains_key(&key) || is_dir_in(&state, &key))
+    }
+
+    fn file_metadata(&self, path: &str) -> Result<FileMetadata, FsError> {
+        let key = normalize(path);
+        let state = self.lock();
+        if let Some(bytes) = state.files.get(&key) {
+            return Ok(FileMetadata {
+                is_file: true,
+                is_dir: false,
+                len: bytes.len() as u64,
+                modified_ms: None,
+            });
+        }
+        if is_dir_in(&state, &key) {
+            return Ok(FileMetadata {
+                is_file: false,
+                is_dir: true,
+                len: 0,
+                modified_ms: None,
+            });
+        }
+        Err(FsError::not_found(path))
     }
 
     fn remove_file(&self, path: &str) -> Result<(), FsError> {

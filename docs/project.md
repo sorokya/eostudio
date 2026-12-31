@@ -31,12 +31,10 @@ gfx/client_tables.toml     editable client drawing values (offsets, tables, fixe
 client/strings/datNNN.toml EDF string tables (encoding, lines, trailing_newline)
 client/help/<name>.txt     EHF help pages as UTF-8 text with LF, tags kept as written
 client/help/_meta.toml     per-page encoding / line ending / trailing newline details
-passthrough/server/<path>  server files kept verbatim under their original path
-passthrough/client/<path>  client files kept verbatim under their original path
 .gitignore
-.gitattributes             LF line endings for canonical text, verbatim quests and
-                           passthrough files, ids.lock.toml merge=eostudio-ids and
-                           Git LFS for gfx/**/*.png
+.gitattributes             LF line endings for canonical text and verbatim quests,
+                           ids.lock.toml merge=eostudio-ids and Git LFS for
+                           gfx/**/*.png
 ```
 
 `formulas.toml` holds the project's named combat/progression formulas, class
@@ -50,12 +48,9 @@ Every new project enables Git LFS for `gfx/**/*.png` in `.gitattributes`. If
 `git-lfs` is not installed, project creation still succeeds and prints a plain
 warning (in the New Project status/log in the app, and on stderr from the CLI).
 
-`passthrough/` is scoped by side: server import stores files under
-`passthrough/server/<path>` (for example `passthrough/server/pub/dbb001.ebf`
-and `passthrough/server/maps/00005christmas.emf`) and client import stores
-unmodelled client files under `passthrough/client/<path>` (audio, executables,
-`maps/00001.emf`, and so on). Exporting each side copies only its own scope
-back to the original relative path.
+Imports store only files EO Studio parses; there is no `passthrough/` folder in a new project.
+An old project may still have one: those files open as before, are never deleted or loaded, are
+not written by build or export, and one warning in Problems asks you to remove them.
 
 ## `eostudio.toml`
 
@@ -138,7 +133,7 @@ order = ["iron_sword", "wooden_sword"]
   its folder as consent. An output folder that is or contains `.git` in any
   spelling or link, the project folder itself, a parent of the project, or
   one of the project's own data folders or files (`schema`, every schema
-  table folder, `maps`, `quests`, `gfx`, `client`, `passthrough`, `gui`,
+  table folder, `maps`, `quests`, `gfx`, `client`, `gui`,
   `.eostudio`, `eostudio.toml`, `ids.lock.toml`, `formulas.toml`,
   `music.toml`) is refused always, including with `--allow-outside` and for
   export; the message suggests another folder such as `build/vanilla`. Build
@@ -299,15 +294,16 @@ folder per project in the user settings file (not in the project).
   numbers so export is byte-exact.
 - `config/setup.ini` is per-user client configuration and is not tracked; client
   import skips it and reports it with that reason. Other files under `config/`
-  are stored under `passthrough/client/`.
+  are not imported.
 
 New projects write a `.gitattributes` that keeps canonical project text as LF
 on every platform (`* text=auto eol=lf`, so Git for Windows with
 `core.autocrlf=true` does not check files out as CRLF), keeps quest sources
-(`quests/*.oqf`, `quests/*.eqf`) and `passthrough/**` files byte for byte,
-routes `ids.lock.toml` through the id-lock merge driver, and adds Git LFS for
-`gfx/**/*.png filter=lfs diff=lfs merge=lfs -text`. Existing projects are not
-modified on open; only new projects get the file.
+(`quests/*.oqf`, `quests/*.eqf`) byte for byte, routes `ids.lock.toml` through
+the id-lock merge driver, and adds Git LFS for
+`gfx/**/*.png filter=lfs diff=lfs merge=lfs -text`. `passthrough/**` is no
+longer listed. Existing projects are not modified on open; only new projects
+get the file.
 
 ## Own-id fields
 
@@ -386,12 +382,12 @@ C header or a Rust module (see `docs/project.md` Export section below).
 ## Save behaviour
 
 The project tracks dirtiness per schema file, record, map, quest, client
-text file, graphics PNG / `_meta.toml`, `gfx/client_tables.toml`,
-`formulas.toml` and passthrough file:
+text file, graphics PNG / `_meta.toml`, `gfx/client_tables.toml` and
+`formulas.toml`:
 
 - Saving writes only dirty items, and compares the canonical bytes with the
   existing file first, so an unchanged file is never rewritten.
-- Removed records, maps, quests and passthrough files are deleted.
+- Removed records, maps and quests are deleted. Old files under `passthrough/` are never touched.
 - Attached records are stored inside the owning record's TOML; editing an
   attached section marks the owner dirty.
 - On native targets `Project::load` reads and parses files in parallel with

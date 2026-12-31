@@ -143,6 +143,7 @@ pub enum CommandId {
     ExportVanillaClient,
     ExportEoserv,
     ExportDeep,
+    ExportReoserv,
     ExportClientDrawing,
     ExportGui,
     UpdateSchemas,
@@ -226,6 +227,7 @@ impl CommandId {
         Self::ExportVanillaClient,
         Self::ExportEoserv,
         Self::ExportDeep,
+        Self::ExportReoserv,
         Self::ExportClientDrawing,
         Self::ExportGui,
         Self::UpdateSchemas,
@@ -262,6 +264,7 @@ impl CommandId {
         Self::ExportVanillaClient,
         Self::ExportEoserv,
         Self::ExportDeep,
+        Self::ExportReoserv,
     ];
 }
 
@@ -744,6 +747,13 @@ pub fn spec_for(id: CommandId) -> CommandSpec {
             None,
             Menu(MenuMsg::ExportProject(3)),
         ),
+        CommandId::ExportReoserv => spec(
+            "&REOSERV\u{2026}",
+            None,
+            None,
+            None,
+            Menu(MenuMsg::ExportProject(4)),
+        ),
         CommandId::ExportClientDrawing => spec(
             "Export &Client Drawing\u{2026}",
             None,
@@ -1129,6 +1139,7 @@ pub fn command_enabled(id: CommandId, availability: &CommandAvailability) -> boo
         | CommandId::ExportVanillaClient
         | CommandId::ExportEoserv
         | CommandId::ExportDeep
+        | CommandId::ExportReoserv
         | CommandId::ExportClientDrawing
         | CommandId::ExportGui
         | CommandId::UpdateSchemas

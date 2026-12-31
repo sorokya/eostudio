@@ -22,5 +22,6 @@ pub mod loss;
 pub mod migrate;
 mod paths;
 pub mod reoserv;
+pub mod scan;
 pub mod survey;
 pub mod vanilla;

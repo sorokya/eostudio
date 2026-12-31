@@ -50,7 +50,7 @@ pub fn classify_eoserv_path(path: &str) -> Option<u32> {
 ///
 /// The loader globs `data/quests/*.eqf` and parses the text before the first
 /// `.` of the file name as a signed id; the project only stores non-negative
-/// ids, so negative names are left to passthrough.
+/// ids, so negative names are reported as not imported.
 pub fn classify_deep_path(path: &str) -> Option<u32> {
     let lower = crate::paths::lower_path(path);
     let rest = lower.strip_prefix("quests/")?;

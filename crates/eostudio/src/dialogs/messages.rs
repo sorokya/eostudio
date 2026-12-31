@@ -154,6 +154,17 @@ pub enum WorkMsg {
     /// Files or folders chosen or dropped onto the Import dialog.
     #[allow(dead_code)] // also used by app tests to feed the dialog
     ImportAddPaths(Vec<PathBuf>),
+    /// The background import folder scan found more files.
+    ImportScanProgress {
+        token: u64,
+        folder: String,
+        files: usize,
+    },
+    /// The background import folder scan finished or was stopped.
+    ImportScanFinished {
+        token: u64,
+        result: Result<crate::dialogs::import::ImportScanDone, String>,
+    },
     /// Files were dropped on the Import dialog's list or drop area.
     ImportFilesDropped(Vec<DroppedFile>),
     /// The Add Files file dialog forwarded a user action.

@@ -156,11 +156,16 @@ fn eoserv_arenas_ini_round_trip_keeps_comments_and_reports_bad_spawns() {
         .find(|file| file.path == "arenas.ini")
         .expect("arenas.ini out");
     let text = String::from_utf8(file.bytes.clone()).expect("utf8");
+    assert!(text.starts_with("# Arena spawn information"), "{text}");
     assert!(
-        text.starts_with("# Arena spawn information\n46.enabled = yes\n"),
+        text.contains("# PvP Main Arena\n46.enabled = yes\n"),
         "{text}"
     );
     assert!(text.contains("46.time = 30"), "{text}");
+    assert!(
+        text.contains("46.spawns = 11,44,12,24,13,44,12,17"),
+        "{text}"
+    );
 
     // Re-import the exported file into a clean project with the same map and
     // export it again: the section for map 46 keeps its bytes; the removed
@@ -529,4 +534,42 @@ fn overwrite_never_replaces_an_arena_on_another_map() {
             .count();
         assert_eq!(on_map_46, 1, "{format}");
     }
+}
+
+#[test]
+fn reoserv_export_reimports_to_the_same_project_content() {
+    let mut project = Project::from_preset("0.3.x", "Reoserv Roundtrip").expect("preset");
+    let map_key = add_map(&mut project, "pvp_main_arena", "PvP Main Arena", 46, 40, 50);
+    let schema = project.schema("arenas").expect("schema").clone();
+    let spec = ArenaSpec {
+        map_id: 46,
+        enabled: true,
+        time_ticks: 1504,
+        fighters: 4,
+        places: vec![
+            Place {
+                from_x: 11,
+                from_y: 44,
+                to_x: 12,
+                to_y: 24,
+            },
+            Place {
+                from_x: 13,
+                from_y: 44,
+                to_x: 12,
+                to_y: 17,
+            },
+        ],
+    };
+    let record = arenas::build_record(
+        &schema,
+        &spec,
+        Value::Ref(eostudio_core::record::RefValue::Key(map_key.clone())),
+    );
+    project.insert_record("arenas", map_key, record);
+    let exported = eostudio_formats::reoserv::export(&mut project).expect("export");
+    let mut second = Project::from_preset("0.3.x", "Reoserv Roundtrip").expect("second");
+    add_map(&mut second, "pvp_main_arena", "PvP Main Arena", 46, 40, 50);
+    eostudio_formats::reoserv::import(&exported.files, &mut second).expect("reimport");
+    assert_eq!(project.tables, second.tables);
 }

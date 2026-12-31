@@ -92,7 +92,6 @@ pub(crate) fn import_for_build(
         report.counts.insert(table, count);
     }
     report.warnings.extend(imported.warnings);
-    report.passthrough.extend(imported.passthrough);
     report.conflicts.merge(imported.conflicts);
     report.link.merge_linked(&imported.link);
     Ok(())

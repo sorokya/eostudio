@@ -192,22 +192,21 @@ fn vanilla_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
     assert!(out.contains("items=1"), "{out}");
     assert!(out.contains("maps=1"), "{out}");
     assert!(out.contains("quests=1"), "{out}");
-    assert!(out.contains("2 other files kept unchanged"), "{out}");
+    assert!(
+        out.contains("2 files were not imported because EO Studio doesn't edit them."),
+        "{out}"
+    );
     assert!(
         out.lines().any(|line| line == "  SOUNDS/Theme.WAV"),
-        "other file list should show only the path with two-space indent:\n{out}"
+        "not imported list should show the relative path:\n{out}"
     );
     assert!(out.lines().any(|line| line == "  Docs/ReadMe.TXT"), "{out}");
-    assert!(!out.contains("  passthrough "), "{out}");
-    assert!(!out.contains("passthrough files"), "{out}");
     let manifest = fs::read_to_string(project.join("eostudio.toml")).expect("manifest");
     assert!(manifest.contains("pub/dat001.eif"), "{manifest}");
     assert!(!manifest.contains("PUB/DAT001.EIF"), "{manifest}");
     assert!(
-        project
-            .join("passthrough/server/SOUNDS/Theme.WAV")
-            .is_file(),
-        "unknown files keep their original spelling"
+        !project.join("passthrough").exists(),
+        "unknown files are not stored"
     );
 
     let exported = temp.path.join("exported");
@@ -227,8 +226,8 @@ fn vanilla_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
     assert!(tree.contains_key("pub/dat001.eif"), "{:?}", tree.keys());
     assert!(tree.contains_key("maps/00005.emf"), "{:?}", tree.keys());
     assert!(tree.contains_key("quests/00007.txt"), "{:?}", tree.keys());
-    assert!(tree.contains_key("SOUNDS/Theme.WAV"), "{:?}", tree.keys());
-    assert!(tree.contains_key("Docs/ReadMe.TXT"), "{:?}", tree.keys());
+    assert!(!tree.contains_key("SOUNDS/Theme.WAV"), "{:?}", tree.keys());
+    assert!(!tree.contains_key("Docs/ReadMe.TXT"), "{:?}", tree.keys());
     assert!(
         !tree.keys().any(|path| path == "PUB/DAT001.EIF"
             || path == "Maps/00005.EMF"
@@ -260,17 +259,19 @@ fn client_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
         "import failed:\n{out}\n{}",
         stderr(&output)
     );
-    assert!(out.contains("1 other file kept unchanged"), "{out}");
+    assert!(
+        out.contains("1 file was not imported because EO Studio doesn't edit them."),
+        "{out}"
+    );
     assert!(
         out.lines().any(|line| line == "  SFX/MySound.WAV"),
-        "client import should list other files:\n{out}"
+        "client import should list not imported files:\n{out}"
     );
-    assert!(!out.contains("passthrough files"), "{out}");
     assert!(project.join("client/strings/dat001.toml").is_file());
     assert!(project.join("client/help/Index.txt").is_file());
     assert!(
-        project.join("passthrough/client/SFX/MySound.WAV").is_file(),
-        "unknown files keep their original spelling"
+        !project.join("passthrough").exists(),
+        "unknown files are not stored"
     );
 
     let exported = temp.path.join("exported");
@@ -291,7 +292,7 @@ fn client_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
     assert!(tree.contains_key("gfx/gfx001.egf"), "{:?}", tree.keys());
     assert!(tree.contains_key("data/dat001.edf"), "{:?}", tree.keys());
     assert!(tree.contains_key("help/Index.ehf"), "{:?}", tree.keys());
-    assert!(tree.contains_key("SFX/MySound.WAV"), "{:?}", tree.keys());
+    assert!(!tree.contains_key("SFX/MySound.WAV"), "{:?}", tree.keys());
     assert!(
         !tree.keys().any(|path| path == "PUB/DAT001.EIF"
             || path == "GFX/gfx001.EGF"
@@ -324,18 +325,18 @@ fn eoserv_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
         "import failed:\n{out}\n{}",
         stderr(&output)
     );
-    assert!(out.contains("1 other file kept unchanged"), "{out}");
+    assert!(
+        out.contains("1 file was not imported because EO Studio doesn't edit them."),
+        "{out}"
+    );
     assert!(
         out.lines().any(|line| line == "  Extra/ReadMe.TXT"),
-        "EOSERV import should list other files:\n{out}"
+        "EOSERV import should list not imported files:\n{out}"
     );
-    assert!(!out.contains("passthrough files"), "{out}");
     assert!(project.join("shops").is_dir());
     assert!(
-        project
-            .join("passthrough/eoserv/Extra/ReadMe.TXT")
-            .is_file(),
-        "unknown files keep their original spelling"
+        !project.join("passthrough").exists(),
+        "unknown files are not stored"
     );
 
     let exported = temp.path.join("exported");
@@ -356,7 +357,7 @@ fn eoserv_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
     assert!(tree.contains_key("maps/00005.emf"), "{:?}", tree.keys());
     assert!(tree.contains_key("quests/00007.eqf"), "{:?}", tree.keys());
     assert!(tree.contains_key("shops.ini"), "{:?}", tree.keys());
-    assert!(tree.contains_key("Extra/ReadMe.TXT"), "{:?}", tree.keys());
+    assert!(!tree.contains_key("Extra/ReadMe.TXT"), "{:?}", tree.keys());
     assert!(
         !tree.keys().any(|path| path == "PUB/DAT001.EIF"
             || path == "Maps/00005.EMF"
@@ -390,15 +391,17 @@ fn deep_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
         stderr(&output)
     );
     assert!(out.contains("shops=1"), "{out}");
-    assert!(out.contains("1 other file kept unchanged"), "{out}");
+    assert!(
+        out.contains("1 file was not imported because EO Studio doesn't edit them."),
+        "{out}"
+    );
     assert!(
         out.lines().any(|line| line == "  Other/Note.TXT"),
-        "Deep import should list other files:\n{out}"
+        "Deep import should list not imported files:\n{out}"
     );
-    assert!(!out.contains("passthrough files"), "{out}");
     assert!(
-        project.join("passthrough/deep/Other/Note.TXT").is_file(),
-        "unknown files keep their original spelling"
+        !project.join("passthrough").exists(),
+        "unknown files are not stored"
     );
 
     let exported = temp.path.join("exported");
@@ -419,7 +422,7 @@ fn deep_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
     assert!(tree.contains_key("maps/00005.emf"), "{:?}", tree.keys());
     assert!(tree.contains_key("quests/00007.eqf"), "{:?}", tree.keys());
     assert!(tree.contains_key("pub/serv_shops.epf"), "{:?}", tree.keys());
-    assert!(tree.contains_key("Other/Note.TXT"), "{:?}", tree.keys());
+    assert!(!tree.contains_key("Other/Note.TXT"), "{:?}", tree.keys());
     assert!(
         !tree.keys().any(|path| path == "PUB/DAT001.EIF"
             || path == "Maps/00005.EMF"
@@ -431,7 +434,7 @@ fn deep_import_recognizes_uppercase_paths_and_keeps_unknown_spelling() {
 }
 
 #[test]
-fn eoserv_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
+fn eoserv_copies_outside_pub_are_not_imported_and_pub_with_root_conflicts() {
     let temp = TempDir::new("eoserv-copies");
     let main_items = items_pub_bytes_named("Main Item");
     let copy_items = items_pub_bytes_named("Copy Item");
@@ -459,12 +462,16 @@ fn eoserv_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
         );
         assert!(out.contains("items=1"), "{copy_path}: {out}");
         assert!(
-            out.contains("1 other file kept unchanged"),
+            out.contains("1 file was not imported because EO Studio doesn't edit them."),
             "{copy_path}: {out}"
         );
         assert!(
-            project.join("passthrough/eoserv").join(copy_path).is_file(),
-            "{copy_path}: copy was not kept"
+            out.lines().any(|line| line == format!("  {copy_path}")),
+            "{copy_path}: copy listed: {out}"
+        );
+        assert!(
+            !project.join("passthrough").exists(),
+            "{copy_path}: copy was not stored"
         );
         let exported = temp.path.join(format!("{label}-exported"));
         let output = run(&[
@@ -479,11 +486,7 @@ fn eoserv_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
             stdout(&output),
             stderr(&output)
         );
-        assert_eq!(
-            fs::read(exported.join(copy_path)).expect("exported copy"),
-            copy_items,
-            "{copy_path}: copy bytes changed"
-        );
+        assert!(!exported.join(copy_path).exists());
     }
 
     for (label, root_relative, pub_relative) in [
@@ -539,7 +542,7 @@ fn eoserv_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
 }
 
 #[test]
-fn deep_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
+fn deep_copies_outside_pub_are_not_imported_and_pub_with_root_conflicts() {
     let temp = TempDir::new("deep-copies");
     let main_items = items_pub_bytes_named("Main Item");
     let copy_items = items_pub_bytes_named("Copy Item");
@@ -574,8 +577,12 @@ fn deep_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
         assert!(out.contains("items=1"), "{copy_dir}: {out}");
         assert!(out.contains("shops=1"), "{copy_dir}: {out}");
         assert!(
-            out.contains("2 other files kept unchanged"),
+            out.contains("2 files were not imported because EO Studio doesn't edit them."),
             "{copy_dir}: {out}"
+        );
+        assert!(
+            !project.join("passthrough").exists(),
+            "{copy_dir}: copies were not stored"
         );
         let exported = temp.path.join(format!("{label}-exported"));
         let output = run(&[
@@ -590,16 +597,8 @@ fn deep_copies_outside_pub_are_other_files_and_pub_with_root_conflicts() {
             stdout(&output),
             stderr(&output)
         );
-        assert_eq!(
-            fs::read(exported.join(&item_copy)).expect("exported item copy"),
-            copy_items,
-            "{item_copy}: copy bytes changed"
-        );
-        assert_eq!(
-            fs::read(exported.join(&shop_copy)).expect("exported shop copy"),
-            copy_shops,
-            "{shop_copy}: copy bytes changed"
-        );
+        assert!(!exported.join(&item_copy).exists());
+        assert!(!exported.join(&shop_copy).exists());
     }
 
     for (label, relative, pub_relative, bytes, pub_bytes) in [
@@ -1065,10 +1064,9 @@ fn other_file_summary_is_absent_when_empty_and_cut_with_and_more() {
             stderr(&output)
         );
         assert!(
-            !out.contains("other file"),
-            "{format}: nothing should be printed for no other files:\n{out}"
+            !out.contains("not imported"),
+            "{format}: nothing should be printed when all files are used:\n{out}"
         );
-        assert!(!out.contains("passthrough files"), "{format}: {out}");
     }
 
     let source = temp.path.join("many");
@@ -1089,7 +1087,10 @@ fn other_file_summary_is_absent_when_empty_and_cut_with_and_more() {
         "import with many other files failed:\n{out}\n{}",
         stderr(&output)
     );
-    assert!(out.contains("25 other files kept unchanged"), "{out}");
+    assert!(
+        out.contains("25 files were not imported because EO Studio doesn't edit them."),
+        "{out}"
+    );
     for index in 0..20 {
         assert!(
             out.lines()
@@ -1105,7 +1106,6 @@ fn other_file_summary_is_absent_when_empty_and_cut_with_and_more() {
         out.lines().any(|line| line == "  and 5 more"),
         "cut list should say how many more:\n{out}"
     );
-    assert!(!out.contains("passthrough files"), "{out}");
 }
 
 #[test]
@@ -1143,7 +1143,10 @@ fn real_testdata_import_results_stay_the_same() {
                 && out.contains("quests=36")),
             "{out}"
         );
-        assert!(out.contains("10 other files kept unchanged"), "{out}");
+        assert!(
+            out.contains("10 files were not imported because EO Studio doesn't edit them."),
+            "{out}"
+        );
     }
 
     if let Some(client) = client {
@@ -1161,10 +1164,11 @@ fn real_testdata_import_results_stay_the_same() {
             stderr(&output)
         );
         assert!(out.contains("items=483"), "{out}");
-        assert!(out.contains("passthrough=227"), "{out}");
-        assert!(out.contains("227 other files kept unchanged"), "{out}");
+        assert!(
+            out.contains("227 files were not imported because EO Studio doesn't edit them."),
+            "{out}"
+        );
         assert!(out.contains("  and 207 more"), "{out}");
-        assert!(!out.contains("passthrough files"), "{out}");
         assert!(out.contains("skipped files: 1"), "{out}");
     }
 }

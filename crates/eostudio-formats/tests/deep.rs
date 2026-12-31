@@ -163,7 +163,6 @@ fn sample_project() -> Project {
     talk.insert("messages".into(), Value::List(vec![Value::Struct(message)]));
     project.set_attached("talk", &Key::new("rat").unwrap(), vec![talk]);
 
-    project.insert_passthrough("deep/notes.txt".into(), b"kept verbatim".to_vec());
     project
 }
 
@@ -178,7 +177,10 @@ fn deep_export_import_round_trips_byte_identically_through_a_saved_project() {
     assert!(paths.contains(&"pub/serv_inns.epf"), "{paths:?}");
     assert!(paths.contains(&"pub/serv_chats.epf"), "{paths:?}");
     assert!(paths.contains(&"pub/dat001.eif"), "{paths:?}");
-    assert!(paths.contains(&"notes.txt"), "{paths:?}");
+    assert!(
+        !paths.contains(&"notes.txt"),
+        "unknown files are not exported: {paths:?}"
+    );
     // Exporting the vanilla rate 12346 to Deep reports the rate change.
     assert!(
         first.losses.entries().iter().any(|issue| {
@@ -207,6 +209,13 @@ fn deep_export_import_round_trips_byte_identically_through_a_saved_project() {
         .expect("save project");
     let mut loaded = Project::load(&NativeFs, &root_text).expect("load project");
     let second = deep::export(&mut loaded).expect("export again");
+    // Re-importing the fresh export gives the same project content.
+    let mut third = Project::from_preset("0.3.x", "Deep roundtrip 2").expect("project3");
+    deep::import(&second.files, &mut third).expect("reimport deep");
+    assert_eq!(second_project.tables, third.tables);
+    assert_eq!(second_project.attached, third.attached);
+    assert_eq!(second_project.map_documents, third.map_documents);
+    assert_eq!(second_project.quests, third.quests);
     assert_eq!(
         file_map(&first.files),
         file_map(&second.files),

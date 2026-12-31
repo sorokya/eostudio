@@ -2,7 +2,7 @@
 //!
 //! The app's file watcher passes project-relative paths of files that changed on disk. Each
 //! known path is re-read and applied to the in-memory [`Project`] in place: records (with their
-//! attached tables), maps, quests, client files, passthrough files, schemas, the manifest,
+//! attached tables), maps, quests, client files, schemas, the manifest,
 //! `formulas.toml` and `ids.lock.toml`. Files deleted externally remove their model entry.
 //! Watcher events whose disk content matches the studio's last saved snapshot for that path are
 //! ignored regardless of the current model (so a delayed event from our own save never undoes an
@@ -82,10 +82,6 @@ pub enum ReloadChange {
         relative: String,
         removed: bool,
     },
-    Passthrough {
-        relative: String,
-        removed: bool,
-    },
     Schema {
         table: String,
     },
@@ -111,7 +107,6 @@ impl ReloadChange {
                 | Self::GfxBitmap { removed: true, .. }
                 | Self::GfxLayers { removed: true, .. }
                 | Self::ClientFile { removed: true, .. }
-                | Self::Passthrough { removed: true, .. }
                 | Self::GuiFile { removed: true, .. }
         )
     }
@@ -156,10 +151,6 @@ impl ReloadChange {
             ),
             Self::ClientFile { relative, removed } => format!(
                 "{} client file {relative}",
-                if *removed { "Removed" } else { "Reloaded" }
-            ),
-            Self::Passthrough { relative, removed } => format!(
-                "{} passthrough file {relative}",
                 if *removed { "Removed" } else { "Reloaded" }
             ),
             Self::Schema { table } => format!("Reloaded schema {table}"),
@@ -330,11 +321,6 @@ impl Project {
         self.dirty.deleted_client_files.remove(relative);
     }
 
-    fn clear_passthrough_dirty(&mut self, relative: &str) {
-        self.dirty.passthrough.remove(relative);
-        self.dirty.deleted_passthrough.remove(relative);
-    }
-
     fn note_broken_file(&mut self, relative: &str, text: Option<&str>, message: &str) {
         let broken = super::broken_from_message(relative, text.unwrap_or(""), message);
         self.broken_files.insert(relative.to_owned(), broken);
@@ -453,10 +439,6 @@ impl Project {
         if let Some(rest) = relative.strip_prefix(&format!("{CLIENT_DIR}/")) {
             return self.dirty.client_files.contains(rest)
                 || self.dirty.deleted_client_files.contains(rest);
-        }
-        if let Some(rest) = relative.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
-            return self.dirty.passthrough.contains(rest)
-                || self.dirty.deleted_passthrough.contains(rest);
         }
         if let Some(rest) = relative.strip_prefix("gfx/")
             && let Some((file, leaf)) = rest.split_once('/')
@@ -594,7 +576,7 @@ impl Project {
             return out;
         }
         if rest == PASSTHROUGH_DIR || rest.starts_with(&format!("{PASSTHROUGH_DIR}/")) {
-            for relative in self.passthrough.keys() {
+            for relative in &self.legacy_passthrough {
                 add(format!("{PASSTHROUGH_DIR}/{relative}"));
             }
             return out;
@@ -683,6 +665,15 @@ impl Project {
             if path_is_outside(fs, root, &full) {
                 self.note_broken_file(&relative, None, OUTSIDE_LINK_MESSAGE);
                 report.error(relative, OUTSIDE_LINK_MESSAGE.to_owned());
+                continue;
+            }
+            if let Some(rest) = relative.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
+                // Old passthrough files are only names, never read into memory.
+                if fs.exists(&full).unwrap_or(false) {
+                    self.legacy_passthrough.insert(rest.to_owned());
+                } else {
+                    self.legacy_passthrough.remove(rest);
+                }
                 continue;
             }
             if ignore_own_saves && self.matches_seen_content_normalized(fs, root, &relative) {
@@ -1072,14 +1063,8 @@ impl Project {
                         self.dirty.client_files.remove(rest);
                         self.dirty.deleted_client_files.insert(rest.to_owned());
                     }
-                } else if let Some(rest) = relative.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
-                    if present {
-                        self.dirty.deleted_passthrough.remove(rest);
-                        self.dirty.passthrough.insert(rest.to_owned());
-                    } else {
-                        self.dirty.passthrough.remove(rest);
-                        self.dirty.deleted_passthrough.insert(rest.to_owned());
-                    }
+                } else if relative.starts_with(&format!("{PASSTHROUGH_DIR}/")) {
+                    // Old passthrough files are never written or deleted.
                 } else if let Some(rest) = relative.strip_prefix("gfx/")
                     && let Some((file, leaf)) = rest.split_once('/')
                 {
@@ -2137,40 +2122,13 @@ impl Project {
         fs: &dyn super::Fs,
         path: &str,
         relative: &str,
-        report: &mut ReloadReport,
+        _report: &mut ReloadReport,
     ) {
-        if !fs.exists(path).unwrap_or(false) {
-            let existed = self.passthrough.shift_remove(relative).is_some();
-            let dirty_had = self.dirty.passthrough.contains(relative)
-                || self.dirty.deleted_passthrough.contains(relative);
-            self.clear_passthrough_dirty(relative);
-            if existed || dirty_had {
-                self.touch();
-                report.change(ReloadChange::Passthrough {
-                    relative: relative.to_owned(),
-                    removed: true,
-                });
-            }
-            return;
-        }
-        match fs.read(path) {
-            Ok(bytes) => {
-                let changed = self.passthrough.get(relative) != Some(&bytes);
-                self.broken_files
-                    .remove(&format!("{PASSTHROUGH_DIR}/{relative}"));
-                self.clear_passthrough_dirty(relative);
-                if changed {
-                    self.passthrough.insert(relative.to_owned(), bytes);
-                    self.touch();
-                    report.change(ReloadChange::Passthrough {
-                        relative: relative.to_owned(),
-                        removed: false,
-                    });
-                }
-            }
-            Err(error) => {
-                report.error(format!("{PASSTHROUGH_DIR}/{relative}"), error.to_string());
-            }
+        // Old passthrough files are only names, never read into memory.
+        if fs.exists(path).unwrap_or(false) {
+            self.legacy_passthrough.insert(relative.to_owned());
+        } else {
+            self.legacy_passthrough.remove(relative);
         }
     }
 }
@@ -2264,7 +2222,7 @@ mod tests {
         for relative in project.client_files.keys() {
             out.insert(format!("client/{relative}"));
         }
-        for relative in project.passthrough.keys() {
+        for relative in &project.legacy_passthrough {
             out.insert(format!("passthrough/{relative}"));
         }
         for (file, gfx) in &project.graphics.files {
@@ -2313,8 +2271,12 @@ mod tests {
             }),
         );
         project.insert_client_file("help/index.txt".to_owned(), b"hello\n".to_vec());
-        project.insert_passthrough("server/plugins.txt".to_owned(), b"plugin".to_vec());
-        project.insert_passthrough("client/extra.bin".to_owned(), vec![1, 2, 3]);
+        project
+            .legacy_passthrough
+            .insert("server/plugins.txt".to_owned());
+        project
+            .legacy_passthrough
+            .insert("client/extra.bin".to_owned());
 
         let format = BitmapFormat::default_new();
         let image = Rgba8Image::new(2, 2, [255, 0, 0, 255].repeat(4)).unwrap();

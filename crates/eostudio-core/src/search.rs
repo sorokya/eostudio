@@ -1276,15 +1276,11 @@ mod tests {
     }
 
     #[test]
-    fn search_uses_canonical_client_files_and_ignores_passthrough() {
+    fn search_uses_canonical_client_files_only() {
         let mut project = Project::from_preset("0.3.x", "Search").unwrap();
         project.insert_client_file(
             "help/demo.txt".to_owned(),
             b"<normal>Needle in help\n".to_vec(),
-        );
-        project.insert_passthrough(
-            "client/config/setup.ini".to_owned(),
-            b"Needle=passthrough\n".to_vec(),
         );
         let matches = search(
             &project,
