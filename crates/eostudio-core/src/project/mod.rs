@@ -59,7 +59,8 @@ use eostudio_quest::Catalog;
 
 pub use build_merge::BuildMergeReport;
 pub use fs::{
-    DirEntry, Fs, FsError, LinkStatus, MemoryFs, STALE_TEMP_AGE, is_temp_file_name, is_temp_path,
+    DirEntry, FileMetadata, Fs, FsError, LinkStatus, MemoryFs, STALE_TEMP_AGE, is_temp_file_name,
+    is_temp_path,
 };
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use links::{

@@ -2434,6 +2434,7 @@ fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
 struct ImportSource {
     files: Vec<InputFile>,
     all_paths: Vec<String>,
@@ -2445,132 +2446,70 @@ fn read_import_source(
     format: ImportFormat,
     project: Option<&Project>,
 ) -> Result<ImportSource> {
-    let mut files = Vec::new();
-    let mut all_paths = Vec::new();
-    let mut not_imported = Vec::new();
-    if root.is_file() {
-        let relative = root
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_owned());
-        all_paths.push(relative.clone());
-        if relative.starts_with('.') {
-            not_imported.push(relative);
-        } else if format == ImportFormat::Client
-            && eostudio_formats::scan::is_known_skipped(&relative)
-        {
-            files.push(InputFile {
-                path: relative,
-                bytes: Vec::new(),
-            });
-        } else if format.recognizes(&relative, project) {
-            let bytes =
-                std::fs::read(root).with_context(|| format!("reading {}", root.display()))?;
-            files.push(InputFile {
-                path: relative,
-                bytes,
-            });
-        } else {
-            not_imported.push(relative);
-        }
-        return Ok(ImportSource {
-            files,
-            all_paths,
-            not_imported,
-        });
-    }
-    if !root.is_dir() {
-        bail!("{} is not a directory", root.display());
-    }
-    fn walk(
-        root: &Path,
-        dir: &Path,
-        format: ImportFormat,
-        project: Option<&Project>,
-        files: &mut Vec<InputFile>,
-        all_paths: &mut Vec<String>,
-        not_imported: &mut Vec<String>,
-    ) -> Result<()> {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-            .with_context(|| format!("reading directory {}", dir.display()))?
-            .map(|entry| entry.map(|entry| entry.path()))
-            .collect::<std::io::Result<Vec<_>>>()
-            .with_context(|| format!("reading directory {}", dir.display()))?;
-        entries.sort();
-        let root_text = root.to_string_lossy();
-        for path in entries {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if name.starts_with(".eostudio-tmp-") {
-                continue;
-            }
-            let path_text = path.to_string_lossy();
-            if matches!(
-                <NativeFs as eostudio_core::project::Fs>::link_status(
-                    &NativeFs, &root_text, &path_text
-                ),
-                Ok(eostudio_core::project::LinkStatus::Outside)
-            ) {
-                continue;
-            }
-            let metadata = std::fs::metadata(&path)
-                .with_context(|| format!("reading metadata of {}", path.display()))?;
-            if metadata.is_dir() {
-                if name.starts_with('.') {
-                    // Folders starting with a dot (such as .git) are never walked.
-                    continue;
-                }
-                walk(root, &path, format, project, files, all_paths, not_imported)?;
-            } else if metadata.is_file() {
-                let relative = path.strip_prefix(root).with_context(|| {
-                    format!("{} is not under {}", path.display(), root.display())
-                })?;
-                let relative = relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                all_paths.push(relative.clone());
-                if relative.split('/').any(|part| part.starts_with('.')) {
-                    not_imported.push(relative);
-                    continue;
-                }
-                if format == ImportFormat::Client
-                    && eostudio_formats::scan::is_known_skipped(&relative)
-                {
-                    files.push(InputFile {
-                        path: relative,
-                        bytes: Vec::new(),
-                    });
-                    continue;
-                }
-                if format.recognizes(&relative, project) {
-                    let bytes = std::fs::read(&path)
-                        .with_context(|| format!("reading {}", path.display()))?;
-                    files.push(InputFile {
-                        path: relative,
-                        bytes,
-                    });
-                } else {
-                    not_imported.push(relative);
-                }
-            }
-        }
-        Ok(())
-    }
-    walk(
-        root,
-        root,
+    let root_text = root.to_string_lossy().into_owned();
+    read_import_source_with_limit(
+        &NativeFs,
+        &root_text,
         format,
         project,
-        &mut files,
-        &mut all_paths,
-        &mut not_imported,
-    )?;
+        eostudio_formats::scan::MAX_IMPORT_ENTRIES,
+    )
+}
+
+fn read_import_source_with_limit(
+    fs: &dyn eostudio_core::project::Fs,
+    root: &str,
+    format: ImportFormat,
+    project: Option<&Project>,
+    max_entries: usize,
+) -> Result<ImportSource> {
+    if !fs.exists(root).unwrap_or(false) {
+        bail!("{root} is not a directory");
+    }
+    let options = eostudio_formats::scan::ImportScanOptions {
+        max_entries,
+        client_skipped: format == ImportFormat::Client,
+        report_outside_links: false,
+        ..eostudio_formats::scan::ImportScanOptions::default()
+    };
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut progress = |_folder: &str, _files: usize| {};
+    let scan = eostudio_formats::scan::scan_import_paths(
+        fs,
+        &[root.to_owned()],
+        &options,
+        &cancel,
+        |relative| format.recognizes(relative, project),
+        &mut progress,
+    );
+    match scan.stop {
+        Some(eostudio_formats::scan::ImportScanStop::TooManyFiles) => {
+            bail!("{}", eostudio_formats::scan::TOO_MANY_FILES_MESSAGE);
+        }
+        Some(eostudio_formats::scan::ImportScanStop::Cancelled) => {
+            bail!("the import folder scan was cancelled");
+        }
+        None => {}
+    }
+    if !scan.errors.is_empty() {
+        bail!("{}", scan.errors.join("\n"));
+    }
+    let mut files: Vec<InputFile> = scan
+        .files
+        .into_iter()
+        .map(|input| InputFile {
+            path: input.file.relative,
+            bytes: input.bytes,
+        })
+        .collect();
     files.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut all_paths = scan.all_paths;
     all_paths.sort();
+    let mut not_imported: Vec<String> = scan
+        .not_imported
+        .into_iter()
+        .map(|file| file.relative)
+        .collect();
     not_imported.sort();
     Ok(ImportSource {
         files,
@@ -4077,4 +4016,23 @@ fn non_resource_content(info: &EgfInfo) -> String {
         parts.push(format!("other data dirs: {}", other_dirs.join(", ")));
     }
     parts.join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_core::project::{Fs as _, MemoryFs};
+
+    #[test]
+    fn import_scan_limit_returns_the_plain_message() {
+        let fs = MemoryFs::new();
+        fs.create_dir_all("root").unwrap();
+        for index in 0..4 {
+            fs.write(&format!("root/file{index}.txt"), b"x").unwrap();
+        }
+        let error = read_import_source_with_limit(&fs, "root", ImportFormat::Vanilla, None, 3)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, eostudio_formats::scan::TOO_MANY_FILES_MESSAGE);
+    }
 }

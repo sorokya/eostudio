@@ -22,6 +22,8 @@ impl App {
             WorkMsg::ImportAddFiles
             | WorkMsg::ImportAddFolder
             | WorkMsg::ImportAddPaths(_)
+            | WorkMsg::ImportScanProgress { .. }
+            | WorkMsg::ImportScanFinished { .. }
             | WorkMsg::ImportFilesDropped(_)
             | WorkMsg::ImportFileDialogAction(_)
             | WorkMsg::ImportFileDialogResult(_)

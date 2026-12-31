@@ -88,6 +88,7 @@ fn open_import_dialog(h: &mut Harness<App>) {
 fn add_import_paths(h: &mut Harness<App>, paths: &[PathBuf]) {
     h.send(Msg::Work(WorkMsg::ImportAddPaths(paths.to_vec())));
     h.paint();
+    wait_for_import_scan(h);
 }
 
 fn import_row_index(h: &Harness<App>, label: &str) -> usize {
@@ -2181,7 +2182,7 @@ fn ux_dialogs_screenshot_tour() {
 }
 
 fn format_export_index() -> usize {
-    // EOSERV / etheos export (ExportFormat::ALL order: Vanilla, Client, Eoserv, Deep).
+    // EOSERV / etheos export (ExportFormat::ALL order: Vanilla, Client, Eoserv, Deep, REOSERV).
     2
 }
 
@@ -3793,4 +3794,253 @@ fn old_project_passthrough_files_warn_once_and_stay_untouched() {
         fs::read(root.join("passthrough/server/accounts.db")).expect("leftover"),
         b"SQLite"
     );
+}
+
+struct ImportScanGate {
+    released: std::sync::Mutex<bool>,
+    wake: std::sync::Condvar,
+}
+
+impl ImportScanGate {
+    fn new() -> Self {
+        Self {
+            released: std::sync::Mutex::new(false),
+            wake: std::sync::Condvar::new(),
+        }
+    }
+
+    fn wait(&self) {
+        let mut released = self
+            .released
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while !*released {
+            released = self
+                .wake
+                .wait(released)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    fn release(&self) {
+        let mut released = self
+            .released
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *released = true;
+        self.wake.notify_all();
+    }
+}
+
+struct ImportScanTestFs {
+    inner: eostudio_core::project::MemoryFs,
+    blocked_path: Option<(String, std::sync::Arc<ImportScanGate>)>,
+}
+
+impl eostudio_core::project::Fs for ImportScanTestFs {
+    fn read(&self, path: &str) -> Result<Vec<u8>, eostudio_core::project::FsError> {
+        self.inner.read(path)
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), eostudio_core::project::FsError> {
+        self.inner.write(path, bytes)
+    }
+
+    fn create_dir_all(&self, path: &str) -> Result<(), eostudio_core::project::FsError> {
+        self.inner.create_dir_all(path)
+    }
+
+    fn list_dir(
+        &self,
+        path: &str,
+    ) -> Result<Vec<eostudio_core::project::DirEntry>, eostudio_core::project::FsError> {
+        self.inner.list_dir(path)
+    }
+
+    fn exists(&self, path: &str) -> Result<bool, eostudio_core::project::FsError> {
+        self.inner.exists(path)
+    }
+
+    fn remove_file(&self, path: &str) -> Result<(), eostudio_core::project::FsError> {
+        self.inner.remove_file(path)
+    }
+
+    fn file_metadata(
+        &self,
+        path: &str,
+    ) -> Result<eostudio_core::project::FileMetadata, eostudio_core::project::FsError> {
+        if let Some((blocked, gate)) = &self.blocked_path
+            && blocked == path
+        {
+            gate.wait();
+        }
+        self.inner.file_metadata(path)
+    }
+}
+
+fn wait_for_import_status(h: &mut Harness<App>, needle: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        h.paint();
+        let caption = h
+            .app()
+            .import_dialog
+            .as_ref()
+            .map(|dialog| dialog.status_label)
+            .map(|label| h.ui()[label].caption().to_owned())
+            .unwrap_or_default();
+        if caption.contains(needle) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for import status {needle:?}; last: {caption:?}"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn import_scan_progress_text_formats_thousands() {
+    assert_eq!(
+        crate::dialogs::import::import_scan_status_text("SomeFolder", 12_300),
+        "Looking through SomeFolder\u{2026} 12,300 files"
+    );
+    assert_eq!(
+        crate::dialogs::import::import_scan_status_text("SomeFolder", 1),
+        "Looking through SomeFolder\u{2026} 1 file"
+    );
+}
+
+#[test]
+fn import_scan_runs_in_background_and_cancel_discards_it() {
+    let temp = TempDir::new("import-scan-cancel");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let gate = std::sync::Arc::new(ImportScanGate::new());
+    let fake = std::sync::Arc::new(ImportScanTestFs {
+        inner: eostudio_core::project::MemoryFs::new(),
+        blocked_path: Some(("FakeFolder".to_owned(), gate.clone())),
+    });
+    <eostudio_core::project::MemoryFs as eostudio_core::project::Fs>::create_dir_all(
+        &fake.inner,
+        "FakeFolder",
+    )
+    .expect("root dir");
+    <eostudio_core::project::MemoryFs as eostudio_core::project::Fs>::write(
+        &fake.inner,
+        "FakeFolder/notes.txt",
+        b"private",
+    )
+    .expect("file");
+    let _scan = crate::dialogs::import::set_import_scan_test(Some(fake), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+    open_import_dialog(&mut h);
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![PathBuf::from(
+        "FakeFolder",
+    )])));
+    h.paint();
+    wait_for_import_status(&mut h, "Looking through FakeFolder");
+    {
+        let dialog = h.app().import_dialog.as_ref().expect("dialog open");
+        let (scanning, ok, cancel, rows_empty) = (
+            dialog.scanning(),
+            dialog.ok,
+            dialog.cancel,
+            dialog.rows.is_empty(),
+        );
+        assert!(scanning, "scan is still running in the background");
+        assert!(!h.ui()[ok].is_enabled(), "Import waits for the scan");
+        assert!(h.ui()[cancel].is_enabled(), "Cancel stays usable");
+        assert!(rows_empty, "nothing half-scanned is listed");
+    }
+    let cancel = h.app().import_dialog.as_ref().expect("dialog open").cancel;
+    h.click_widget(cancel);
+    h.paint();
+    assert!(
+        h.app().import_dialog.is_none(),
+        "Cancel closes the dialog and stops the scan"
+    );
+    gate.release();
+}
+
+#[test]
+fn import_scan_adding_another_folder_stops_and_discards_the_first() {
+    let temp = TempDir::new("import-scan-replace");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let gate = std::sync::Arc::new(ImportScanGate::new());
+    let fake = std::sync::Arc::new(ImportScanTestFs {
+        inner: eostudio_core::project::MemoryFs::new(),
+        blocked_path: Some(("FolderA".to_owned(), gate.clone())),
+    });
+    {
+        use eostudio_core::project::{Fs as _, MemoryFs};
+        MemoryFs::create_dir_all(&fake.inner, "FolderA").expect("A");
+        MemoryFs::write(&fake.inner, "FolderA/secretA.txt", b"secret").expect("A file");
+        MemoryFs::create_dir_all(&fake.inner, "FolderB").expect("B");
+        MemoryFs::write(&fake.inner, "FolderB/notes.txt", b"notes").expect("B file");
+    }
+    let _scan = crate::dialogs::import::set_import_scan_test(Some(fake), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+    open_import_dialog(&mut h);
+    let first = PathBuf::from("FolderA");
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![first])));
+    h.paint();
+    wait_for_import_status(&mut h, "Looking through FolderA");
+    let second = PathBuf::from("FolderB");
+    h.send(Msg::Work(WorkMsg::ImportAddPaths(vec![second])));
+    h.paint();
+    wait_for_import_scan(&mut h);
+    gate.release();
+    let dialog = h.app().import_dialog.as_ref().expect("dialog open");
+    assert!(
+        dialog
+            .not_imported
+            .iter()
+            .any(|name| name == "FolderB/notes.txt"),
+        "the new folder finished: {:?}",
+        dialog.not_imported
+    );
+    assert!(
+        !dialog
+            .not_imported
+            .iter()
+            .any(|name| name.contains("secretA")),
+        "the stopped scan left nothing behind: {:?}",
+        dialog.not_imported
+    );
+    assert!(dialog.added_paths.contains("FolderB"));
+    assert!(!dialog.added_paths.contains("FolderA"));
+}
+
+#[test]
+fn import_scan_entry_limit_shows_the_plain_message() {
+    let temp = TempDir::new("import-scan-limit");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let source = temp.path.join("source");
+    fs::create_dir_all(&source).expect("source dir");
+    for index in 0..4 {
+        fs::write(source.join(format!("file{index}.txt")), b"x").expect("file");
+    }
+    let _hooks = TestHooks::set(Some(config), None);
+    let _scan = crate::dialogs::import::set_import_scan_test(None, Some(3));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    h.paint();
+    open_import_dialog(&mut h);
+    add_import_paths(&mut h, std::slice::from_ref(&source));
+    let dialog = h.app().import_dialog.as_ref().expect("dialog open");
+    let ok = dialog.ok;
+    assert_eq!(
+        dialog.add_error.as_deref(),
+        Some("This folder holds too many files. Choose the server or client folder itself.")
+    );
+    assert!(dialog.rows.is_empty(), "nothing partial is listed");
+    assert!(dialog.added_paths.is_empty());
+    assert!(!h.ui()[ok].is_enabled());
 }

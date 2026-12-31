@@ -1225,6 +1225,7 @@ fn r12_import_dialog_other_files_screenshots() {
             server.clone(),
             client.clone(),
         ])));
+        wait_for_import_scan(&mut h);
         settle(&mut h);
         let row = h
             .app()

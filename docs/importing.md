@@ -107,6 +107,11 @@ The command line and the Import dialog report how many files were not imported a
 names, up to 20 on the command line. A file of a known kind that can't be parsed still gives its
 error or skipped row with the reason.
 
+The Import dialog searches folders in the background, so it stays usable while it works and Cancel
+stops the search without adding part of its result. A folder with more than 200,000 entries stops
+with "This folder holds too many files. Choose the server or client folder itself."; the command
+line stops with the same message.
+
 ## After the import
 
 Check **Problems**. Original data has mistakes of its own: the 2013 server data, for instance, has

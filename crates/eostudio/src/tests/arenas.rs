@@ -855,6 +855,7 @@ fn arena_import_dialog_offers_builtin_arenas_unchecked() {
         crate::dialogs::messages::WorkMsg::ImportAddPaths(vec![server.to_path_buf()]),
     ));
     h.paint();
+    wait_for_import_scan(&mut h);
     h.paint();
     let row = {
         let dialog = h.app().import_dialog.as_ref().expect("import dialog");

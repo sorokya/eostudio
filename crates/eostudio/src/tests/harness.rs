@@ -382,6 +382,24 @@ where
     }
 }
 
+/// Waits until the Import dialog's background folder scan stops running.
+pub(super) fn wait_for_import_scan(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        h.paint();
+        let scanning = h
+            .app()
+            .import_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.scanning());
+        if !scanning {
+            return;
+        }
+        assert!(Instant::now() < deadline, "import folder scan timed out");
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+}
+
 /// Waits for a background save to finish and show `message` in the status bar.
 pub(super) fn wait_for_save_message(h: &mut Harness<App>, message: &str) {
     let deadline = Instant::now() + Duration::from_secs(60);

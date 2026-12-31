@@ -5,13 +5,15 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevel::{
     BorderStyle, Button, Canvas, Column, ComboBox, ComboStyle, Edit, FileDialog, FileDialogOptions,
     FileFilter, FileView, FormId, Handle, Label, ListItem, ListView, ModalResult, Point,
     ProgressBar, RadioButton, Rect, Ui,
 };
-use eostudio_core::project::{Fs, LinkStatus, NativeFs, Project};
+use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::schema::presets;
 use eostudio_formats::import_flow::{
     DataSetId, DetectedFile, DiscoveryRow, InputFile, PresetDetection, SourceCandidate,
@@ -94,6 +96,11 @@ pub struct ImportDialog {
     pub name: String,
     pub job_token: Option<u64>,
     pub running: bool,
+    pub scan_task: Option<bevel::Task>,
+    pub scan_cancel: Option<Arc<AtomicBool>>,
+    pub scan_token: Option<u64>,
+    pub scan_folder: String,
+    pub scan_files: usize,
     pub last_error: String,
     pub add_error: Option<String>,
     pub touched: bool,
@@ -103,6 +110,30 @@ impl ImportDialog {
     pub fn clear_errors(&mut self) {
         self.last_error.clear();
         self.add_error = None;
+    }
+
+    /// Whether a background folder scan is still running for this dialog.
+    pub fn scanning(&self) -> bool {
+        self.scan_token.is_some()
+    }
+
+    /// Stops the background scan and discards anything it has not committed.
+    pub fn cancel_scan(&mut self) {
+        if let Some(cancel) = self.scan_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        if let Some(task) = self.scan_task.take() {
+            task.abort();
+        }
+        self.scan_token = None;
+        self.scan_folder.clear();
+        self.scan_files = 0;
+    }
+}
+
+impl Drop for ImportDialog {
+    fn drop(&mut self) {
+        self.cancel_scan();
     }
 }
 
@@ -438,6 +469,11 @@ pub fn show_import_dialog(
         name: initial_name.trim().to_owned(),
         job_token: None,
         running: false,
+        scan_task: None,
+        scan_cancel: None,
+        scan_token: None,
+        scan_folder: String::new(),
+        scan_files: 0,
         last_error: String::new(),
         add_error: None,
         touched: false,
@@ -446,211 +482,94 @@ pub fn show_import_dialog(
     dialog
 }
 
-fn scan_modified(meta: &std::fs::Metadata) -> Option<u64> {
-    meta.modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+/// One completed background scan, ready to merge into the dialog.
+#[derive(Debug, Clone)]
+pub(crate) struct ImportScanDone {
+    pub paths: Vec<String>,
+    pub detected: Vec<DetectedFile>,
+    pub not_imported: Vec<String>,
+    pub errors: Vec<String>,
 }
 
-fn read_source_file(
-    source_path: &Path,
-    relative: String,
-    origin: &str,
-    out: &mut Vec<InputFile>,
-    errors: &mut Vec<String>,
-) {
-    let metadata = match std::fs::metadata(source_path) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            errors.push(format!("Could not read {}: {error}", source_path.display()));
-            return;
-        }
-    };
-    if !metadata.is_file() {
-        errors.push(format!("{} is not a file.", source_path.display()));
-        return;
-    }
-    match std::fs::read(source_path) {
-        Ok(bytes) => out.push(InputFile {
-            path: source_path.to_string_lossy().into_owned(),
-            relative,
-            origin: origin.to_owned(),
-            bytes,
-            modified: scan_modified(&metadata),
-        }),
-        Err(error) => errors.push(format!("Could not read {}: {error}", source_path.display())),
+#[cfg(test)]
+thread_local! {
+    static TEST_IMPORT_SCAN_FS: std::cell::RefCell<Option<Arc<dyn Fs>>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_IMPORT_SCAN_LIMIT: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Test hook: use `fs` and an optional small entry limit for the next import
+/// dialog scans on this test thread.
+#[cfg(test)]
+pub(crate) struct ImportScanTestGuard;
+
+#[cfg(test)]
+impl Drop for ImportScanTestGuard {
+    fn drop(&mut self) {
+        TEST_IMPORT_SCAN_FS.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+        TEST_IMPORT_SCAN_LIMIT.with(|slot| slot.set(None));
     }
 }
 
-fn push_known_skipped_file(
-    source_path: &Path,
-    relative: String,
-    origin: &str,
-    metadata: &std::fs::Metadata,
-    out: &mut Vec<InputFile>,
-) {
-    out.push(InputFile {
-        path: source_path.to_string_lossy().into_owned(),
-        relative,
-        origin: origin.to_owned(),
-        bytes: Vec::new(),
-        modified: scan_modified(metadata),
+#[cfg(test)]
+pub(crate) fn set_import_scan_test(
+    fs: Option<Arc<dyn Fs>>,
+    max_entries: Option<usize>,
+) -> ImportScanTestGuard {
+    TEST_IMPORT_SCAN_FS.with(|slot| {
+        *slot.borrow_mut() = fs;
     });
+    TEST_IMPORT_SCAN_LIMIT.with(|slot| slot.set(max_entries));
+    ImportScanTestGuard
 }
 
-fn relative_parts(root: &Path, path: &Path) -> Vec<String> {
-    path.strip_prefix(root)
-        .map(|relative| {
-            relative
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_else(|_| {
-            path.file_name()
-                .map(|name| vec![name.to_string_lossy().into_owned()])
-                .unwrap_or_default()
-        })
+fn import_scan_fs() -> Arc<dyn Fs> {
+    #[cfg(test)]
+    if let Some(fs) = TEST_IMPORT_SCAN_FS.with(|slot| slot.borrow().clone()) {
+        return fs;
+    }
+    Arc::new(NativeFs)
 }
 
-fn display_relative(root: &Path, inner: &str) -> String {
-    let folder = root
+fn import_scan_limit() -> usize {
+    #[cfg(test)]
+    if let Some(limit) = TEST_IMPORT_SCAN_LIMIT.with(|slot| slot.get()) {
+        return limit;
+    }
+    scan::MAX_IMPORT_ENTRIES
+}
+
+/// The path shown in the dialog for a scanned file: a single added file keeps
+/// its name; files inside an added folder are prefixed with the folder name.
+fn displayed_scanned_relative(file: &scan::ScannedFile) -> String {
+    if !file.in_folder {
+        return file.relative.clone();
+    }
+    let folder = Path::new(&file.origin)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty());
-    match (folder, inner.is_empty()) {
-        (Some(folder), false) => format!("{folder}/{inner}"),
+    match (folder, file.relative.is_empty()) {
+        (Some(folder), false) => format!("{folder}/{}", file.relative),
         (Some(folder), true) => folder,
-        (None, _) => inner.to_owned(),
+        (None, _) => file.relative.clone(),
     }
 }
 
-fn scan_folder(
-    root: &Path,
-    dir: &Path,
-    origin: &str,
-    project: Option<&Project>,
-    out: &mut Vec<InputFile>,
-    not_imported: &mut Vec<String>,
-    errors: &mut Vec<String>,
-) {
-    let mut entries: Vec<PathBuf> = match std::fs::read_dir(dir) {
-        Ok(entries) => {
-            let mut out = Vec::new();
-            let mut errors_in_dir = Vec::new();
-            for entry in entries {
-                match entry {
-                    Ok(entry) => out.push(entry.path()),
-                    Err(error) => errors_in_dir.push(format!(
-                        "Could not read a folder entry in {}: {error}",
-                        dir.display()
-                    )),
-                }
-            }
-            errors.extend(errors_in_dir);
-            out
+pub(crate) fn import_scan_status_text(folder: &str, files: usize) -> String {
+    let noun = if files == 1 { "file" } else { "files" };
+    let digits = files.to_string();
+    let mut count = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            count.push(',');
         }
-        Err(error) => {
-            errors.push(format!("Could not read folder {}: {error}", dir.display()));
-            return;
-        }
-    };
-    entries.sort();
-    let root_text = root.to_string_lossy().into_owned();
-    for path in entries {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if name.starts_with(".eostudio-tmp-") {
-            continue;
-        }
-        let path_text = path.to_string_lossy();
-        if matches!(
-            NativeFs.link_status(&root_text, &path_text),
-            Ok(LinkStatus::Outside)
-        ) {
-            errors.push(format!(
-                "{} leads outside the chosen folder and was not read.",
-                path.display()
-            ));
-            continue;
-        }
-        let metadata = match std::fs::metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                errors.push(format!("Could not read {}: {error}", path.display()));
-                continue;
-            }
-        };
-        if metadata.is_dir() {
-            if name.starts_with('.') {
-                // Hidden folders (including .git) are never walked.
-                continue;
-            }
-            scan_folder(root, &path, origin, project, out, not_imported, errors);
-        } else if metadata.is_file() {
-            let parts = relative_parts(root, &path);
-            let inner = parts.join("/");
-            let displayed = display_relative(root, &inner);
-            if parts.iter().any(|part| part.starts_with('.')) {
-                not_imported.push(displayed);
-                continue;
-            }
-            if scan::is_known_skipped(&inner) {
-                push_known_skipped_file(&path, displayed, origin, &metadata, out);
-                continue;
-            }
-            if scan::recognizes_data(&inner, project) {
-                read_source_file(&path, displayed, origin, out, errors);
-            } else {
-                not_imported.push(displayed);
-            }
-        }
+        count.push(ch);
     }
-}
-
-fn scan_path(
-    path: &Path,
-    project: Option<&Project>,
-    out: &mut Vec<InputFile>,
-    not_imported: &mut Vec<String>,
-    errors: &mut Vec<String>,
-) {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if name.starts_with(".eostudio-tmp-") {
-        return;
-    }
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            errors.push(format!("Could not read {}: {error}", path.display()));
-            return;
-        }
-    };
-    let origin = path.to_string_lossy().into_owned();
-    if metadata.is_dir() {
-        scan_folder(path, path, &origin, project, out, not_imported, errors);
-    } else if metadata.is_file() {
-        if name.starts_with('.') {
-            not_imported.push(name);
-            return;
-        }
-        if scan::is_known_skipped(&name) {
-            push_known_skipped_file(path, name, &origin, &metadata, out);
-        } else if scan::recognizes_data(&name, project) {
-            read_source_file(path, name, &origin, out, errors);
-        } else {
-            not_imported.push(name);
-        }
-    } else {
-        errors.push(format!("{} is not a file or folder.", path.display()));
-    }
+    format!("Looking through {folder}\u{2026} {count} {noun}")
 }
 
 fn candidate_identity(
@@ -1034,6 +953,14 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
         ui[dialog.ok].set_enabled(false);
         return;
     }
+    if dialog.scanning() {
+        ui[dialog.ok].set_enabled(false);
+        ui[dialog.status_label].set_caption(import_scan_status_text(
+            &dialog.scan_folder,
+            dialog.scan_files,
+        ));
+        return;
+    }
     let validation = validation_message(dialog);
     ui[dialog.ok].set_enabled(validation.is_ok());
     let caption = if !dialog.last_error.is_empty() {
@@ -1124,63 +1051,188 @@ fn show_import_files_dialog(
 
 impl App {
     pub(crate) fn add_import_paths(&mut self, ui: &mut Ui<Msg>, paths: &[PathBuf]) {
+        if self.import_dialog.is_none() {
+            return;
+        }
+        if let Some(dialog) = self.import_dialog.as_mut() {
+            dialog.cancel_scan();
+            dialog.clear_errors();
+        }
+        if paths.is_empty() {
+            if let Some(dialog) = self.import_dialog.as_mut() {
+                update_dialog(ui, dialog);
+            }
+            return;
+        }
+        let token = self.import_scan_next_token;
+        self.import_scan_next_token = self.import_scan_next_token.wrapping_add(1);
+        let path_strings: Vec<String> = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        let folder = path_strings
+            .first()
+            .and_then(|path| Path::new(path).file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "folder".to_owned());
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        let fs = import_scan_fs();
+        let max_entries = import_scan_limit();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_for_task = cancel.clone();
+        let sender = ui.sender();
+        if let Some(dialog) = self.import_dialog.as_mut() {
+            dialog.scan_token = Some(token);
+            dialog.scan_cancel = Some(cancel);
+            dialog.scan_folder = folder;
+            dialog.scan_files = 0;
+            update_dialog(ui, dialog);
+        }
+        let task = ui.spawn(async move {
+            let options = scan::ImportScanOptions {
+                max_entries,
+                client_skipped: true,
+                report_outside_links: true,
+                ..scan::ImportScanOptions::default()
+            };
+            let mut progress = |folder: &str, files: usize| {
+                sender.send(Msg::Work(WorkMsg::ImportScanProgress {
+                    token,
+                    folder: folder.to_owned(),
+                    files,
+                }));
+            };
+            let outcome = scan::scan_import_paths(
+                fs.as_ref(),
+                &path_strings,
+                &options,
+                &cancel_for_task,
+                |relative| scan::recognizes_data(relative, project.as_deref()),
+                &mut progress,
+            );
+            if cancel_for_task.load(Ordering::Relaxed) {
+                return Msg::Work(WorkMsg::ImportScanFinished {
+                    token,
+                    result: Err(String::new()),
+                });
+            }
+            let result = if outcome.stop == Some(scan::ImportScanStop::TooManyFiles) {
+                Err(scan::TOO_MANY_FILES_MESSAGE.to_owned())
+            } else if outcome.stop == Some(scan::ImportScanStop::Cancelled) {
+                Err(String::new())
+            } else {
+                let mut detected = Vec::new();
+                for input in outcome.files {
+                    let relative = displayed_scanned_relative(&input.file);
+                    let file = InputFile {
+                        path: input.file.path,
+                        relative,
+                        origin: input.file.origin,
+                        bytes: input.bytes,
+                        modified: input.file.modified_ms,
+                    };
+                    detected.push(detect_file_with(&file, project.as_deref()));
+                }
+                let not_imported = outcome
+                    .not_imported
+                    .iter()
+                    .map(displayed_scanned_relative)
+                    .collect();
+                Ok(ImportScanDone {
+                    paths: path_strings,
+                    detected,
+                    not_imported,
+                    errors: outcome.errors,
+                })
+            };
+            Msg::Work(WorkMsg::ImportScanFinished { token, result })
+        });
+        if let Some(dialog) = self.import_dialog.as_mut() {
+            dialog.scan_task = Some(task);
+        }
+    }
+
+    pub(crate) fn handle_import_scan_progress(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        token: u64,
+        folder: String,
+        files: usize,
+    ) {
+        let Some(dialog) = self.import_dialog.as_mut() else {
+            return;
+        };
+        if dialog.scan_token != Some(token) {
+            return;
+        }
+        dialog.scan_folder = folder;
+        dialog.scan_files = files;
+        update_dialog(ui, dialog);
+    }
+
+    pub(crate) fn finish_import_scan(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        token: u64,
+        result: Result<ImportScanDone, String>,
+    ) {
+        let project = self.open.as_ref().map(|open| open.project.clone());
         let Some(mut dialog) = self.import_dialog.take() else {
             return;
         };
-        let project = self.open.as_ref().map(|open| open.project.clone());
-        let mut inputs = Vec::new();
-        let mut not_imported = Vec::new();
-        let mut errors = Vec::new();
-        for path in paths {
-            let key = path.to_string_lossy().into_owned();
-            if dialog.added_paths.contains(&key) {
-                continue;
-            }
-            let before = inputs.len();
-            let before_not = not_imported.len();
-            scan_path(
-                path,
-                project.as_deref(),
-                &mut inputs,
-                &mut not_imported,
-                &mut errors,
-            );
-            if inputs.len() == before && not_imported.len() == before_not && errors.is_empty() {
-                errors.push(format!("No files were found in {key}."));
-            }
-            dialog.added_paths.insert(key);
+        if dialog.scan_token != Some(token) {
+            self.import_dialog = Some(dialog);
+            return;
         }
-        let existing: BTreeSet<String> = dialog
-            .detected_files
-            .iter()
-            .map(|file| file.source_path.clone())
-            .collect();
-        let mut added = 0usize;
-        for input in inputs {
-            if existing.contains(&input.path) {
-                continue;
+        dialog.scan_task = None;
+        dialog.scan_cancel = None;
+        dialog.scan_token = None;
+        dialog.scan_folder.clear();
+        dialog.scan_files = 0;
+        match result {
+            Ok(done) => {
+                for path in done.paths {
+                    dialog.added_paths.insert(path);
+                }
+                let existing: BTreeSet<String> = dialog
+                    .detected_files
+                    .iter()
+                    .map(|file| file.source_path.clone())
+                    .collect();
+                let mut added = 0usize;
+                for file in done.detected {
+                    if existing.contains(&file.source_path) {
+                        continue;
+                    }
+                    dialog.detected_files.push(file);
+                    added += 1;
+                }
+                let mut added_not_imported = 0usize;
+                for name in done.not_imported {
+                    if !dialog.not_imported.contains(&name) {
+                        dialog.not_imported.push(name);
+                        added_not_imported += 1;
+                    }
+                }
+                if !done.errors.is_empty() {
+                    dialog.add_error = Some(done.errors.join(" "));
+                } else if added == 0 && added_not_imported == 0 && !dialog.added_paths.is_empty() {
+                    dialog.add_error = Some("No new files were found to import.".to_owned());
+                } else {
+                    dialog.add_error = None;
+                }
+                dialog.last_error.clear();
+                dialog.touched = true;
+                rebuild_rows(&mut dialog, project.as_deref());
             }
-            dialog
-                .detected_files
-                .push(detect_file_with(&input, project.as_deref()));
-            added += 1;
-        }
-        let added_not_imported = not_imported.len();
-        for name in not_imported {
-            if !dialog.not_imported.contains(&name) {
-                dialog.not_imported.push(name);
+            Err(error) => {
+                if !error.is_empty() {
+                    dialog.add_error = Some(error);
+                }
+                dialog.touched = true;
             }
         }
-        if !errors.is_empty() {
-            dialog.add_error = Some(errors.join(" "));
-        } else if added == 0 && added_not_imported == 0 && !paths.is_empty() {
-            dialog.add_error = Some("No new files were found to import.".to_owned());
-        } else {
-            dialog.add_error = None;
-        }
-        dialog.last_error.clear();
-        dialog.touched = true;
-        rebuild_rows(&mut dialog, project.as_deref());
         update_dialog(ui, &mut dialog);
         self.import_dialog = Some(dialog);
     }
@@ -1355,6 +1407,14 @@ impl App {
                     self.add_import_paths(ui, &[PathBuf::from(path)]);
                 }
             }
+            WorkMsg::ImportScanProgress {
+                token,
+                folder,
+                files,
+            } => self.handle_import_scan_progress(ui, token, folder, files),
+            WorkMsg::ImportScanFinished { token, result } => {
+                self.finish_import_scan(ui, token, result);
+            }
             WorkMsg::ImportProjectFolder(text) => {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.target = text;
@@ -1435,9 +1495,10 @@ impl App {
             WorkMsg::ImportStart => self.start_import_from_dialog(ui),
             WorkMsg::ImportResult(result) => {
                 if result != ModalResult::Ok
-                    && let Some(dialog) = self.import_dialog.take()
+                    && let Some(mut dialog) = self.import_dialog.take()
                     && !dialog.running
                 {
+                    dialog.cancel_scan();
                     ui.close(dialog.form);
                 }
             }

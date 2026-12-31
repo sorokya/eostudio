@@ -4854,6 +4854,7 @@ fn command_palette_filters_fuzzy_and_runs_add_shop() {
         "Import\u{2026}",
         "Export Vanilla Server\u{2026}",
         "Export Deep (EoPub serv_*.epf)\u{2026}",
+        "Export REOSERV\u{2026}",
     ] {
         assert!(
             labels.iter().any(|label| label == expected),
@@ -7587,5 +7588,39 @@ fn r3_badges_and_keyboard_mouse_help_screenshots() {
         save_app_screenshot(&mut h, &format!("r3-shell-keyboard-mouse-{width}.png"));
         h.press_key(InputKey::Escape, Modifiers::NONE);
         h.paint();
+    }
+}
+
+#[test]
+fn project_export_menu_offers_all_five_formats_including_reoserv() {
+    let menu = crate::shell::menus::main_menu(&[], &[]);
+    let project = menu
+        .items()
+        .iter()
+        .find(|item| item.caption() == "&Project")
+        .and_then(bevel::MenuItem::submenu)
+        .expect("Project submenu");
+    let export = project
+        .items()
+        .iter()
+        .find(|item| item.caption() == "&Export")
+        .and_then(bevel::MenuItem::submenu)
+        .expect("Project > Export submenu");
+    let captions: Vec<String> = export
+        .items()
+        .iter()
+        .map(|item| crate::shell::commands::plain_caption(item.caption()))
+        .collect();
+    for wanted in [
+        "Vanilla Server\u{2026}",
+        "Vanilla Client\u{2026}",
+        "EOSERV / etheos\u{2026}",
+        "Deep (EoPub serv_*.epf)\u{2026}",
+        "REOSERV\u{2026}",
+    ] {
+        assert!(
+            captions.iter().any(|caption| caption == wanted),
+            "Export menu is missing {wanted:?}: {captions:?}"
+        );
     }
 }
