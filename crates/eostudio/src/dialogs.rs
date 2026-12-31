@@ -56,6 +56,7 @@ use crate::quest_doc::new_quest::QuestStartingPoint;
 pub struct OpenProjectDialog {
     pub form: FormId,
     pub edit: Handle<Edit<Msg>>,
+    pub ok: Handle<Button<Msg>>,
 }
 
 /// Shows the modal Open Project dialog with the recent-projects list and a Browse… button.
@@ -143,7 +144,7 @@ pub fn show_open_project_dialog(
                 .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
         );
     }
-    form.add(
+    let ok = form.add(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
@@ -162,6 +163,7 @@ pub fn show_open_project_dialog(
     OpenProjectDialog {
         form: form.id(),
         edit,
+        ok,
     }
 }
 

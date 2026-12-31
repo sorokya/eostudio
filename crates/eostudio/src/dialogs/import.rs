@@ -786,6 +786,14 @@ fn other_kind_description(id: &DataSetId) -> &'static str {
     }
 }
 
+/// Puts the keyboard focus on Import when the added files and choices enable it, so Enter
+/// confirms instead of opening the picker again.
+pub(crate) fn focus_continue_if_enabled(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
+    if ui[dialog.ok].is_enabled() {
+        ui.focus(dialog.ok);
+    }
+}
+
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &mut ImportDialog) {
     let empty = dialog.rows.is_empty();
     ui[dialog.empty_drop].set_visible(empty);
@@ -1297,6 +1305,9 @@ impl App {
                 let _ = self.import_file_dialog.take();
                 if let bevel::FileDialogResult::Open { path, .. } = result {
                     self.add_import_paths(ui, &[PathBuf::from(path)]);
+                    if let Some(dialog) = self.import_dialog.as_ref() {
+                        focus_continue_if_enabled(ui, dialog);
+                    }
                 }
             }
             WorkMsg::ImportProjectFolder(text) => {

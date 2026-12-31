@@ -233,6 +233,14 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
     }
 }
 
+/// Puts the keyboard focus on Create when the chosen folder makes the dialog ready to
+/// continue, so Enter confirms instead of opening the picker again.
+pub(crate) fn focus_continue_if_enabled(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
+    if ui[dialog.ok].is_enabled() {
+        ui.focus(dialog.ok);
+    }
+}
+
 /// A `git` command for the GUI app. On Windows a console program spawned from a GUI
 /// process would otherwise flash a console window, so quiet it.
 pub(crate) fn git_command() -> Command {

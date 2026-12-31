@@ -696,3 +696,98 @@ fn linux_quick_cancel_after_owner_closed_opens_nothing() {
         "no fallback file dialog form is visible"
     );
 }
+
+#[test]
+fn choosing_a_path_focuses_the_continue_button() {
+    let (mut h, temp, _hooks) = start_app("r12-native-continue");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+
+    // Open Project: Browse picks a manifest, so OK takes the focus and Enter confirms.
+    let form = open_project_dialog(&mut h);
+    let browse = button_in(&mut h, form, "Browse\u{2026}").expect("Browse button");
+    h.focus_widget(browse);
+    h.click_widget(browse);
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(temp.path.join("chosen-project/eostudio.toml")),
+    );
+    let ok = button_in(&mut h, form, "OK").expect("OK button");
+    assert!(h.ui()[ok].is_enabled());
+    assert!(
+        h.has_focus(ok),
+        "Open Project focuses OK after Browse chooses a file"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(!h.app().open_dialog, "Escape closes Open Project");
+
+    // New Project: Browse picks a fresh folder, so Create takes the focus.
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    settle(&mut h);
+    let form = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project dialog")
+        .form;
+    let browse = button_in(&mut h, form, "Browse\u{2026}").expect("Browse button");
+    h.focus_widget(browse);
+    h.click_widget(browse);
+    let folder = temp.path.join("chosen-new-project");
+    answer(&mut h, &fake, PickerOutcome::Picked(folder));
+    let create = button_in(&mut h, form, "Create").expect("Create button");
+    assert!(h.ui()[create].is_enabled());
+    assert!(
+        h.has_focus(create),
+        "New Project focuses Create after Browse chooses a folder"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().new_project_dialog.is_none());
+}
+
+#[test]
+fn import_browse_focuses_import_when_it_is_enabled() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping import_browse_focuses_import_when_it_is_enabled: server data missing");
+        return;
+    };
+    let (mut h, temp, _hooks) = start_app("r12-native-import-continue");
+    h.use_virtual_clock();
+    let fake = install_fake_picker(&mut h);
+    h.send(Msg::Menu(MenuMsg::ImportProject));
+    settle(&mut h);
+    let form = h.app().import_dialog.as_ref().expect("Import dialog").form;
+
+    // Add Files chooses one recognised file. The target folder is still empty, so Import
+    // stays disabled and does not take focus yet.
+    let add_files = button_in(&mut h, form, "Add Files\u{2026}").expect("Add Files button");
+    h.focus_widget(add_files);
+    h.click_widget(add_files);
+    answer(
+        &mut h,
+        &fake,
+        PickerOutcome::Picked(server.join("pub/dat001.eif")),
+    );
+    let import = button_in(&mut h, form, "Import").expect("Import button");
+    assert!(!h.ui()[import].is_enabled(), "new project needs a folder");
+    assert!(!h.has_focus(import), "disabled Import is not focused");
+
+    // Browse chooses the project folder, enabling Import and moving focus to it.
+    let browse = button_in(&mut h, form, "Browse\u{2026}").expect("Browse button");
+    h.focus_widget(browse);
+    h.click_widget(browse);
+    let target = temp.path.join("chosen-import-target");
+    answer(&mut h, &fake, PickerOutcome::Picked(target));
+    let import = button_in(&mut h, form, "Import").expect("Import button");
+    assert!(h.ui()[import].is_enabled());
+    assert!(
+        h.has_focus(import),
+        "Import focuses Import after Browse chooses the project folder"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().import_dialog.is_none());
+}
