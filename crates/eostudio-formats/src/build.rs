@@ -315,11 +315,10 @@ pub fn run_export(
             }));
         }
         TargetFormat::Client => {
-            let exported =
-                client::export(project, options.fs, options.project_root).map_err(Box::new)?;
-            losses =
-                vanilla::missing_file_losses(project, eostudio_core::schema::BuildKind::Client);
-            files.extend(exported.into_iter().map(|file| BuildFile {
+            let exported = client::export_with_losses(project, options.fs, options.project_root)
+                .map_err(Box::new)?;
+            losses = exported.losses;
+            files.extend(exported.files.into_iter().map(|file| BuildFile {
                 path: file.path,
                 bytes: file.bytes,
             }));

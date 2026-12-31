@@ -32,6 +32,7 @@ use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
 use crate::dialogs::{
     self, GfxDialog, GfxExportFormat, GfxFilePick, GfxFilePurpose, GfxFolderPick,
+    GfxSheetFolderPurpose,
 };
 use crate::documents::DocKey;
 use crate::gfx_doc::{self, GfxUsage};
@@ -1835,6 +1836,7 @@ impl App {
         let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_ref() else {
             return;
         };
+        let owner = dialog.form;
         let title = if dialog.sheet_mode {
             format!(
                 "Choose Sheet Image for {} #{}",
@@ -1852,13 +1854,8 @@ impl App {
                 dialog.entry_id
             )
         };
-        let file_dialog = dialogs::show_gfx_open_image_dialog(
-            ui,
-            self.form,
-            &title,
-            initial_dir.as_deref(),
-            None,
-        );
+        let file_dialog =
+            dialogs::show_gfx_open_image_dialog(ui, owner, &title, initial_dir.as_deref(), None);
         self.gfx_file_dialog = Some(GfxFilePick {
             dialog: file_dialog,
             purpose: GfxFilePurpose::AddSlot { slot },
@@ -1877,7 +1874,24 @@ impl App {
         let Some(pick) = self.gfx_file_dialog.take() else {
             return;
         };
-        ui.close(pick.dialog.form());
+        if let Some(form) = pick.dialog.form() {
+            ui.close(form);
+        }
+        let asked_doc_gone = match &pick.purpose {
+            GfxFilePurpose::SheetReplace { doc } => {
+                !self.documents.iter().any(|document| &document.key == doc)
+            }
+            GfxFilePurpose::Replace { file, .. } | GfxFilePurpose::ExportBitmap { file, .. } => {
+                !self
+                    .documents
+                    .iter()
+                    .any(|document| matches!(&document.key, DocKey::Gfx(open) if open == file))
+            }
+            GfxFilePurpose::AddSlot { .. } => false,
+        };
+        if asked_doc_gone {
+            return;
+        }
         match (&pick.purpose, &result) {
             (
                 GfxFilePurpose::Replace { .. }
@@ -1994,7 +2008,21 @@ impl App {
         let Some(pick) = self.gfx_folder_dialog.take() else {
             return;
         };
-        ui.close(pick.dialog.form());
+        if let Some(form) = pick.dialog.form() {
+            ui.close(form);
+        }
+        let asked_doc_gone = match &pick.sheet {
+            Some(GfxSheetFolderPurpose::Frames { doc, .. }) => {
+                !self.documents.iter().any(|document| &document.key == doc)
+            }
+            None => !self
+                .documents
+                .iter()
+                .any(|document| matches!(&document.key, DocKey::Gfx(open) if open == &pick.file)),
+        };
+        if asked_doc_gone {
+            return;
+        }
         let FolderDialogResult::Folder { path } = result else {
             return;
         };

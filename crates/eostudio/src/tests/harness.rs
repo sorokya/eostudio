@@ -57,6 +57,15 @@ pub(super) use crate::msg::{
 };
 pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
 
+/// Installs a fake native picker on the harness and returns it for recording requests and
+/// answering them. Tests that do not install one use bevel's own dialogs (the headless
+/// harness has no native window for a system picker).
+pub(super) fn install_fake_picker(h: &mut Harness<App>) -> bevel::testing::FakePicker {
+    let fake = bevel::testing::FakePicker::new();
+    h.set_native_picker(Box::new(fake.clone()));
+    fake
+}
+
 /// Git's null configuration file: `NUL` on Windows, `/dev/null` elsewhere.
 pub(super) fn null_config_path() -> &'static str {
     if cfg!(windows) { "NUL" } else { "/dev/null" }

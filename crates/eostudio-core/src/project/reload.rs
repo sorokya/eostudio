@@ -1626,6 +1626,16 @@ impl Project {
         {
             return;
         }
+        let manifest_changed = if let Some(before) = self.schemas.get(table).cloned() {
+            crate::schema_edit::manifest_sync::migrate_manifest_for_schema(
+                self, table, &before, &schema, true,
+            )
+        } else {
+            false
+        };
+        if manifest_changed {
+            self.mark_manifest_dirty();
+        }
         self.schemas.insert(table.to_owned(), schema);
         self.schema_files
             .insert(table.to_owned(), source.into_bytes());

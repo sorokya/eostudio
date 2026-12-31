@@ -28,7 +28,7 @@
       </div>
     </div>
   </div>
-  <div class="bar"><span>Version 0.1.0 for Windows, macOS and Linux</span> <a href="#get">Download</a> <a href="https://github.com/sorokya/eostudio">Source code</a></div>
+  <div class="bar"><span>Version 0.2.0 for Windows, macOS and Linux</span> <a href="#get">Download</a> <a href="https://github.com/sorokya/eostudio">Source code</a></div>
 </header>
 
 <div id="columns">
@@ -38,6 +38,7 @@
     <li><a href="#maps"><img src="media/icons/maps.png" width="16" height="16" alt="">Maps</a></li>
     <li><a href="#warps"><img src="media/icons/back.png" width="16" height="16" alt="">Warps</a></li>
     <li><a href="#records"><img src="media/icons/items.png" width="16" height="16" alt="">Items, NPCs and Shops</a></li>
+    <li><a href="#arenas"><img src="media/icons/arena.png" width="16" height="16" alt="">Arenas</a></li>
     <li><a href="#schema"><img src="media/icons/schemas.png" width="16" height="16" alt="">Your Own Fields</a></li>
     <li><a href="#quests"><img src="media/icons/quests.png" width="16" height="16" alt="">Quests</a></li>
     <li><a href="#graphics"><img src="media/icons/graphics.png" width="16" height="16" alt="">Graphics</a></li>
@@ -59,9 +60,9 @@
   <table class="facts">
     <caption>At a glance</caption>
     <tr><th>Runs on</th><td>Windows, macOS and Linux</td></tr>
-    <tr><th>Works with</th><td>Original server and client, EOSERV, Deep</td></tr>
+    <tr><th>Works with</th><td>Original server and client, EOSERV, REOSERV, Deep</td></tr>
     <tr><th>Price</th><td>Free, MIT license</td></tr>
-    <tr><th>Status</th><td>Version 0.1.0, the first release</td></tr>
+    <tr><th>Status</th><td>Version 0.2.0</td></tr>
   </table>
 </section>
 
@@ -125,6 +126,24 @@
   </figure>
 </section>
 
+<section id="arenas">
+  <h2><img src="media/icons/arena.png" width="16" height="16" alt="">Arenas</h2>
+  <div class="split">
+    <div class="text">
+      <p>An arena sends waiting players onto the arena floor every round. EO Studio shows both on the map: who waits where, and where each of them starts. Drag a tile to move it.</p>
+    </div>
+    <ul class="notes">
+      <li>Time between rounds, and how many fighters a new round waits for</li>
+      <li>Import and build for EOSERV and REOSERV</li>
+      <li>The five arenas of the original server are included</li>
+    </ul>
+  </div>
+  <figure data-video="arena-move">
+    <img src="media/arena-move.png" width="1024" height="768" alt="The arena page for the PVP Main Arena with waiting and arena tiles on the map and the places list beside it">
+    <figcaption>Dragging an arena tile on the PVP Main Arena. The places list follows.</figcaption>
+  </figure>
+</section>
+
 <section id="schema">
   <h2><img src="media/icons/schemas.png" width="16" height="16" alt="">Your Own Fields</h2>
   <div class="split">
@@ -135,7 +154,8 @@
     <ul class="notes">
       <li>Numbers, text, choices, lists, and links to other records</li>
       <li>Name the reserved item and NPC types, or add new ones</li>
-      <li>Add layers, tile types and objects to maps</li>
+      <li>Add picture layers, tile types and objects such as lights to maps</li>
+      <li>Add new kinds of records, such as pets, with their own file</li>
       <li>See the bytes of a real record while you change its layout</li>
       <li>Schemas are plain text files in your project</li>
     </ul>
@@ -143,6 +163,10 @@
   <figure data-video="schema-field">
     <img src="media/schema-field.png" width="1032" height="678" alt="The items schema with a new Mana Regen field, and the Normal Sword item form on its Stats tab with Mana Regen set to 12">
     <figcaption>A new stat, added to the items' schema and set on a sword.</figcaption>
+  </figure>
+  <figure>
+    <img src="media/schema-layers.png" width="1032" height="678" alt="The Maps schema on its Layers page with the new Lights object layer selected">
+    <figcaption>A new kind of map object. It appears in the map editor at once.</figcaption>
   </figure>
   <p><a href="https://github.com/sorokya/eostudio/blob/master/docs/custom-fields.md">How to add your own fields</a></p>
 </section>
@@ -241,8 +265,9 @@
     <tbody>
       <tr><td>Original server (0.0.28)</td><td>Yes</td><td>Yes</td><td>Same bytes</td></tr>
       <tr><td>Client files and graphics</td><td>Yes</td><td>Yes</td><td>Same pictures and data, smaller graphics files</td></tr>
-      <tr><td>EOSERV</td><td>Yes</td><td>Yes</td><td>Same bytes</td></tr>
+      <tr><td>EOSERV</td><td>Yes</td><td>Yes</td><td>Same data; text files are written anew</td></tr>
       <tr><td>Deep</td><td>Yes</td><td>Yes</td><td>Same bytes</td></tr>
+      <tr><td>REOSERV</td><td>Yes</td><td>Yes</td><td>Same data; text files are written anew</td></tr>
     </tbody>
   </table>
   <div class="text">

@@ -869,6 +869,20 @@ fn colors_and_text_styles_document_lists_usage_and_edits_with_undo() {
 }
 
 #[test]
+fn theme_swatches_are_plain_squares_with_a_contrasting_border() {
+    let black = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0x000000));
+    assert_eq!((black.width(), black.height()), (14, 14));
+    assert_eq!(black.pixel(0, 0), bevel::Color::rgb(0xffffff));
+    assert_eq!(black.pixel(1, 1), bevel::Color::rgb(0x000000));
+    assert_eq!(black.pixel(12, 12), bevel::Color::rgb(0x000000));
+    let white = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0xffffff));
+    assert_eq!(white.pixel(0, 0), bevel::Color::rgb(0x000000));
+    assert_eq!(white.pixel(1, 1), bevel::Color::rgb(0xffffff));
+    let near_background = crate::gui_doc::theme::swatch_image(bevel::Color::rgb(0x2a2a2a));
+    assert_eq!(near_background.pixel(0, 0), bevel::Color::rgb(0xffffff));
+}
+
+#[test]
 fn show_click_areas_outlines_parts_and_problems_jump_to_the_part() {
     let Some((mut h, _temp, _hooks)) = open_project("gui-areas", 1280, 900) else {
         return;
@@ -6174,5 +6188,53 @@ fn r11_create_review_screenshots() {
             drop(h);
             drop(hooks);
         }
+    }
+}
+
+#[test]
+#[ignore = "theme swatch review screenshots (run with --ignored)"]
+fn r12_dialogs_theme_swatch_review_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping r12_dialogs_theme_swatch_review_screenshots: test data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        return;
+    };
+    let temp = TempDir::new("r12-theme-shots");
+    let project_dir = temp.path.join("project");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    for (label, scheme, width, height) in [
+        ("classic-light-1024x768", "Windows Standard", 1024, 768),
+        ("classic-light-900x700", "Windows Standard", 900, 700),
+        ("classic-dark-1024x768", "Classic Dark", 1024, 768),
+        ("classic-dark-900x700", "Classic Dark", 900, 700),
+    ] {
+        let config = temp.path.join(format!("config-{label}"));
+        fs::create_dir_all(&config).expect("config dir");
+        let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        Settings {
+            theme: "Classic".to_owned(),
+            color_scheme: scheme.to_owned(),
+            reopen_last_project: false,
+            ..Settings::default()
+        }
+        .save()
+        .expect("save settings");
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(100));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::GuiTheme)));
+        settle(&mut h);
+        h.send(Msg::Gui(GuiMsg::ThemeSelectColor(0)));
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("r12-dialogs-theme-{label}.png"));
+        drop(h);
+        drop(hooks);
     }
 }
